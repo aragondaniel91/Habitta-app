@@ -76,16 +76,25 @@ describe('HelpCenterPage', () => {
     }
   });
 
-  it('wires both rendered Back and Volver controls to onBack without child-index assumptions', () => {
+  it('wires both rendered Regresar and Volver controls to onBack without child-index assumptions', () => {
     const onBack = vi.fn();
     const page = HelpCenterPage({ topicId: 'module-help.dashboard', onBack });
-    const back = findButton(page, 'Back');
+    const regresar = findButton(page, 'Regresar');
     const volver = findButton(page, 'Volver');
 
-    expect(back?.onClick).toBeTypeOf('function');
+    expect(regresar?.onClick).toBeTypeOf('function');
     expect(volver?.onClick).toBeTypeOf('function');
-    back?.onClick?.();
+    regresar?.onClick?.();
     volver?.onClick?.();
     expect(onBack).toHaveBeenCalledTimes(2);
+  });
+
+  it('labels the top navigation control in Spanish and no longer shows the English "Back"', () => {
+    const markup = renderToStaticMarkup(
+      <HelpCenterPage topicId="module-help.dashboard" onBack={vi.fn()} />,
+    );
+
+    expect(markup).toMatch(/<header>\s*<button[^>]*>Regresar<\/button>/);
+    expect(markup).not.toMatch(/>\s*Back\s*</);
   });
 });

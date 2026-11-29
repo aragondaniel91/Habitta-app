@@ -62,7 +62,7 @@ export function HelpCenterPage({ topicId, onBack }: HelpCenterPageProps) {
     <main aria-labelledby="help-center-title" className="module-help-guide">
       <header>
         <button onClick={onBack} type="button">
-          Back
+          Regresar
         </button>
         <span>Centro de ayuda</span>
         <h1 id="help-center-title">{route.title}</h1>
