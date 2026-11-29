@@ -10,6 +10,8 @@ import {
   latestActivity,
   nextEvaluationDelay,
   parseStoredActivity,
+  SIGN_OUT_RETRY_MS,
+  usableStoredActivity,
   type InactivityPhase,
   type InactivityPolicy,
 } from '../../lib/session-inactivity';
@@ -72,7 +74,8 @@ function samePhase(a: InactivityPhase, b: InactivityPhase) {
 
 type UseInactivityTimeoutOptions = {
   enabled: boolean;
-  onTimeout: () => void;
+  /** Ends the session; resolves `true` only once the sign-out succeeded. */
+  onTimeout: () => Promise<boolean>;
   storage: ActivityStorage | null;
   policy: InactivityPolicy;
 };
@@ -81,7 +84,8 @@ type UseInactivityTimeoutOptions = {
  * Tracks interaction and reports the current inactivity phase. While the warning is visible,
  * ambient activity does not dismiss it: only an explicit `staySignedIn()` (or activity recorded by
  * another tab before the deadline) keeps the session. Once the deadline passes nothing can revive
- * it, even an interaction that arrives before the late timer fires.
+ * it, even an interaction that arrives before the late timer fires. If the sign-out itself fails,
+ * the phase stays `expired` and the sign-out is retried until it succeeds.
  */
 export function useInactivityTimeout({
   enabled,
@@ -95,6 +99,7 @@ export function useInactivityTimeout({
   });
   const onTimeoutRef = useRef(onTimeout);
   const staySignedInRef = useRef<() => void>(() => undefined);
+  const retrySignOutRef = useRef<() => void>(() => undefined);
 
   useEffect(() => {
     onTimeoutRef.current = onTimeout;
@@ -104,31 +109,60 @@ export function useInactivityTimeout({
     if (!enabled) {
       setPhase({ kind: 'active', warnInMs: policy.warningMs });
       staySignedInRef.current = () => undefined;
+      retrySignOutRef.current = () => undefined;
       return;
     }
 
     // A stored value means a session already in progress in this browser (reload, another tab);
     // honour it so reopening the app after a long absence still signs out. Otherwise the session
     // has just started.
-    const storedAtStart = readStoredActivity(storage);
-    let lastActivityAt = storedAtStart ?? Date.now();
+    // A future value is unusable and is replaced so other tabs stop reading it.
+    const startedAt = Date.now();
+    const storedAtStart = usableStoredActivity(readStoredActivity(storage), startedAt);
+    let lastActivityAt = storedAtStart ?? startedAt;
     if (storedAtStart === null) writeStoredActivity(storage, lastActivityAt);
     let timer: ReturnType<typeof setTimeout> | undefined;
-    let timedOut = false;
+    // `expired` is terminal for this session: it only ends when the auth state reports signed out
+    // (which disables this effect), never by interaction or by a failed sign-out.
+    let expired = false;
+    let signOutInFlight = false;
+    let disposed = false;
 
-    const evaluate = () => {
+    const attemptSignOut = () => {
+      if (signOutInFlight || disposed) return;
       if (timer !== undefined) clearTimeout(timer);
       timer = undefined;
-      if (timedOut) return;
+      signOutInFlight = true;
+      void Promise.resolve()
+        .then(() => onTimeoutRef.current())
+        .catch(() => false)
+        .then((signedOut) => {
+          signOutInFlight = false;
+          if (!signedOut && !disposed) timer = setTimeout(attemptSignOut, SIGN_OUT_RETRY_MS);
+        });
+    };
+
+    const evaluate = () => {
+      if (expired) {
+        attemptSignOut();
+        return;
+      }
+      if (timer !== undefined) clearTimeout(timer);
+      timer = undefined;
 
       const now = Date.now();
-      lastActivityAt = latestActivity(lastActivityAt, readStoredActivity(storage), now);
+      const stored = readStoredActivity(storage);
+      lastActivityAt = latestActivity(lastActivityAt, stored, now);
+      // Repair a future value so it cannot become "valid" later when the clock reaches it.
+      if (stored !== null && usableStoredActivity(stored, now) === null) {
+        writeStoredActivity(storage, lastActivityAt);
+      }
       const next = evaluateInactivity(lastActivityAt, now, policy);
       setPhase((previous) => (samePhase(previous, next) ? previous : next));
 
       if (next.kind === 'expired') {
-        timedOut = true;
-        onTimeoutRef.current();
+        expired = true;
+        attemptSignOut();
         return;
       }
       const delay = nextEvaluationDelay(next);
@@ -141,7 +175,7 @@ export function useInactivityTimeout({
     };
 
     const handleActivity = (event: Event) => {
-      if (timedOut) return;
+      if (expired) return;
       const now = Date.now();
       const current = evaluateInactivity(
         latestActivity(lastActivityAt, readStoredActivity(storage), now),
@@ -168,7 +202,7 @@ export function useInactivityTimeout({
     };
 
     staySignedInRef.current = () => {
-      if (timedOut) return;
+      if (expired) return;
       const now = Date.now();
       const current = evaluateInactivity(
         latestActivity(lastActivityAt, readStoredActivity(storage), now),
@@ -177,6 +211,10 @@ export function useInactivityTimeout({
       );
       if (current.kind !== 'expired') record(now);
       evaluate();
+    };
+
+    retrySignOutRef.current = () => {
+      if (expired) attemptSignOut();
     };
 
     const listenerOptions: AddEventListenerOptions = { capture: true, passive: true };
@@ -188,6 +226,7 @@ export function useInactivityTimeout({
     evaluate();
 
     return () => {
+      disposed = true;
       if (timer !== undefined) clearTimeout(timer);
       for (const type of [...IMMEDIATE_ACTIVITY_EVENTS, ...AMBIENT_ACTIVITY_EVENTS]) {
         window.removeEventListener(type, handleActivity, listenerOptions);
@@ -195,11 +234,13 @@ export function useInactivityTimeout({
       document.removeEventListener('visibilitychange', handleVisibility);
       window.removeEventListener('storage', handleStorage);
       staySignedInRef.current = () => undefined;
+      retrySignOutRef.current = () => undefined;
     };
   }, [enabled, policy, storage]);
 
   const staySignedIn = useCallback(() => staySignedInRef.current(), []);
-  return { phase, staySignedIn };
+  const retrySignOut = useCallback(() => retrySignOutRef.current(), []);
+  return { phase, staySignedIn, retrySignOut };
 }
 
 type InactivityWarningDialogProps = {
@@ -238,6 +279,39 @@ export function InactivityWarningDialog({
       </DialogFooter>
     </Dialog>
   );
+}
+
+/**
+ * Shown when the session expired but this browser still holds it because the sign-out failed.
+ * It cannot be dismissed: the only way out is a successful sign-out.
+ */
+export function InactivityExpiredDialog({ onRetry }: { onRetry: () => void }) {
+  return (
+    <Dialog
+      closeDisabled
+      description="Tu sesión expiró por inactividad."
+      eyebrow="Sesión expirada"
+      onClose={() => undefined}
+      size="sm"
+      title="Tu sesión expiró"
+    >
+      <DialogBody>
+        <p>
+          Estamos cerrando tu sesión. Si no hay conexión, lo seguiremos intentando automáticamente.
+        </p>
+      </DialogBody>
+      <DialogFooter>
+        <Button autoFocus onClick={onRetry} type="button" variant="primary">
+          Cerrar sesión ahora
+        </Button>
+      </DialogFooter>
+    </Dialog>
+  );
+}
+
+function signOutSucceeded(result: unknown) {
+  if (!result || typeof result !== 'object' || !('error' in result)) return true;
+  return !(result as { error: unknown }).error;
 }
 
 type InactivitySessionGuardProps = {
@@ -279,20 +353,28 @@ export function InactivitySessionGuard({
     };
   }, [auth, storage]);
 
-  const signOutForInactivity = useCallback(() => {
+  const signOutForInactivity = useCallback(async () => {
+    // Marked first: a successful sign-out renders the sign-in screen synchronously from inside
+    // signOut(), and that screen reads the notice on mount. It is only shown when signed out.
     markInactivitySignOut();
-    // Local scope ends this browser's session without signing the person out of other devices.
-    void auth.signOut({ scope: 'local' });
+    try {
+      // Local scope ends this browser's session without signing the person out of other devices.
+      // Supabase reports network and server failures as `{ error }` and keeps the session.
+      return signOutSucceeded(await auth.signOut({ scope: 'local' }));
+    } catch {
+      return false;
+    }
   }, [auth]);
 
-  const { phase, staySignedIn } = useInactivityTimeout({
+  const { phase, staySignedIn, retrySignOut } = useInactivityTimeout({
     enabled: signedIn,
     onTimeout: signOutForInactivity,
     storage,
     policy,
   });
 
-  if (!signedIn || phase.kind !== 'warning') return null;
+  if (!signedIn || phase.kind === 'active') return null;
+  if (phase.kind === 'expired') return <InactivityExpiredDialog onRetry={retrySignOut} />;
   return (
     <InactivityWarningDialog
       onSignOut={() => void auth.signOut()}

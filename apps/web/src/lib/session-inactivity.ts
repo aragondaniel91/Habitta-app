@@ -18,6 +18,9 @@ export const ACTIVITY_RECORD_THROTTLE_MS = 5_000;
 /** While the warning is visible the countdown is refreshed at this cadence. */
 export const WARNING_TICK_MS = 1_000;
 
+/** After an expired session fails to sign out (offline, server error) it is retried this often. */
+export const SIGN_OUT_RETRY_MS = 5_000;
+
 export type InactivityPolicy = {
   warningMs: number;
   timeoutMs: number;
@@ -68,11 +71,22 @@ export function parseStoredActivity(raw: string | null | undefined): number | nu
 }
 
 /**
+ * A stored timestamp is only trusted if it is not in the future. Another tab of the same browser
+ * shares this clock, so a future value is corrupt or tampered with; clamping it to `now` instead
+ * would be re-applied on every evaluation and keep the session alive forever.
+ */
+export function usableStoredActivity(stored: number | null, now: number): number | null {
+  return stored !== null && stored <= now ? stored : null;
+}
+
+/**
  * The most recent interaction known to this tab, considering another tab's stored value.
- * Future values are clamped to `now` so they can never extend a session.
+ * Future stored values are ignored and the local value is clamped to `now` (clock moved
+ * backwards), so neither can extend a session.
  */
 export function latestActivity(local: number, stored: number | null, now: number): number {
-  const candidate = stored === null ? local : Math.max(local, stored);
+  const usable = usableStoredActivity(stored, now);
+  const candidate = usable === null ? local : Math.max(local, usable);
   return Math.min(candidate, now);
 }
 

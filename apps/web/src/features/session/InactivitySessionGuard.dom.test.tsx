@@ -2,7 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { LAST_ACTIVITY_STORAGE_KEY } from '../../lib/session-inactivity';
+import { LAST_ACTIVITY_STORAGE_KEY, SIGN_OUT_RETRY_MS } from '../../lib/session-inactivity';
 import {
   clearInactivitySignOut,
   INACTIVITY_SIGN_OUT_MESSAGE,
@@ -26,7 +26,7 @@ function createFakeAuth(initiallySignedIn = true) {
     session = next;
     for (const listener of listeners) listener(event, next);
   };
-  const signOut = vi.fn(async () => {
+  const signOut = vi.fn(async (): Promise<{ error: { message: string } | null }> => {
     emit('SIGNED_OUT', null);
     return { error: null };
   });
@@ -197,6 +197,86 @@ describe('InactivitySessionGuard', () => {
 
     expect(signOut).toHaveBeenCalledWith({ scope: 'local' });
     expect(storage.data.has(LAST_ACTIVITY_STORAGE_KEY)).toBe(false);
+  });
+
+  it('does not let a future timestamp in storage keep the session alive', async () => {
+    const { auth, signOut } = createFakeAuth();
+    const storage = createMemoryStorage({
+      [LAST_ACTIVITY_STORAGE_KEY]: String(T0 + 60 * MINUTE),
+    });
+    await mount(auth, storage);
+    expect(storage.getItem(LAST_ACTIVITY_STORAGE_KEY)).toBe(String(T0));
+
+    await advance(9 * MINUTE);
+    expect(dialog()).not.toBeNull();
+    await advance(MINUTE);
+    expect(signOut).toHaveBeenCalledWith({ scope: 'local' });
+  });
+
+  it('ignores a future timestamp written by another tab mid-session', async () => {
+    const { auth, signOut } = createFakeAuth();
+    const storage = createMemoryStorage();
+    await mount(auth, storage);
+    await advance(MINUTE);
+
+    storage.setItem(LAST_ACTIVITY_STORAGE_KEY, String(T0 + 60 * MINUTE));
+    await act(async () => {
+      window.dispatchEvent(new StorageEvent('storage', { key: LAST_ACTIVITY_STORAGE_KEY }));
+    });
+    // The corrupt value is replaced by the real last activity.
+    expect(storage.getItem(LAST_ACTIVITY_STORAGE_KEY)).toBe(String(T0));
+    await advance(9 * MINUTE);
+    expect(signOut).toHaveBeenCalledWith({ scope: 'local' });
+  });
+
+  it('keeps blocking and retries when the inactivity sign-out fails', async () => {
+    const { auth, signOut } = createFakeAuth();
+    signOut
+      .mockImplementationOnce(async () => {
+        throw new Error('network down');
+      })
+      .mockImplementationOnce(async () => ({ error: { message: 'Failed to fetch' } }));
+    await mount(auth, createMemoryStorage());
+
+    await advance(10 * MINUTE);
+    expect(signOut).toHaveBeenCalledTimes(1);
+    // The session is still alive locally, so the app must stay blocked rather than usable.
+    expect(dialog()?.textContent).toContain('Tu sesión expiró');
+    expect(button('Seguir conectado')).toBeUndefined();
+
+    // Neither interaction nor dismissal revives it.
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      window.dispatchEvent(new Event('pointerdown'));
+    });
+    expect(dialog()?.textContent).toContain('Tu sesión expiró');
+
+    await advance(SIGN_OUT_RETRY_MS);
+    expect(signOut).toHaveBeenCalledTimes(2);
+    expect(dialog()?.textContent).toContain('Tu sesión expiró');
+
+    await advance(SIGN_OUT_RETRY_MS);
+    expect(signOut).toHaveBeenCalledTimes(3);
+    expect(signOut).toHaveBeenLastCalledWith({ scope: 'local' });
+    expect(dialog()).toBeNull();
+    expect(notice()).toBe('inactive');
+
+    // Once signed out, no further attempts are made.
+    await advance(10 * SIGN_OUT_RETRY_MS);
+    expect(signOut).toHaveBeenCalledTimes(3);
+  });
+
+  it('lets the person retry the inactivity sign-out immediately from the blocking dialog', async () => {
+    const { auth, signOut } = createFakeAuth();
+    signOut.mockImplementationOnce(async () => ({ error: { message: 'Failed to fetch' } }));
+    await mount(auth, createMemoryStorage());
+    await advance(10 * MINUTE);
+    expect(dialog()?.textContent).toContain('Tu sesión expiró');
+
+    await act(async () => button('Cerrar sesión ahora')?.click());
+    expect(signOut).toHaveBeenCalledTimes(2);
+    expect(signOut).toHaveBeenLastCalledWith({ scope: 'local' });
+    expect(dialog()).toBeNull();
   });
 
   it('shares activity with other tabs through storage', async () => {

@@ -77,11 +77,26 @@ describe('session inactivity policy', () => {
     }
   });
 
+  it('ignores a stored timestamp from the future instead of letting it keep the session alive', () => {
+    const future = T0 + 60 * MINUTE;
+    expect(latestActivity(T0, future, T0 + MINUTE)).toBe(T0);
+
+    // Re-reading the same future value on every evaluation must not slide the idle window.
+    let last = T0;
+    const phases: string[] = [];
+    for (const minute of [9, 10, 59]) {
+      const now = T0 + minute * MINUTE;
+      last = latestActivity(last, future, now);
+      phases.push(evaluateInactivity(last, now).kind);
+    }
+    expect(phases).toEqual(['warning', 'expired', 'expired']);
+  });
+
   it('uses the most recent activity across tabs but clamps it to now', () => {
     expect(latestActivity(T0, null, T0 + MINUTE)).toBe(T0);
     expect(latestActivity(T0, T0 + 5_000, T0 + MINUTE)).toBe(T0 + 5_000);
     expect(latestActivity(T0 + 5_000, T0, T0 + MINUTE)).toBe(T0 + 5_000);
-    expect(latestActivity(T0, T0 + 99 * MINUTE, T0 + MINUTE)).toBe(T0 + MINUTE);
+    expect(latestActivity(T0 + 2 * MINUTE, T0, T0 + MINUTE)).toBe(T0 + MINUTE);
   });
 
   it('formats the countdown as m:ss rounding up', () => {
