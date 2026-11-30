@@ -147,8 +147,9 @@ alter table public.payments
 comment on column public.payments.submitted_by_administrator is
   'HAB-629: whether the author was a condominium_admin of the condominium when the payment was '
   'registered. Captured on insert and write-once. Payments pending approval when the column was '
-  'introduced were initialized from the team access history, or from the author role at migration '
-  'time when that history records no later change. Payments already finalized (approved, rejected, '
+  'introduced were initialized from the recorded team history (team events, first incorporation, '
+  'membership creation and accepted invitations), or from the author role at migration time when '
+  'nothing was recorded after the registration. Payments already finalized (approved, rejected, '
   'reversed) at that moment keep null; the approval rule never reads them.';
 
 create or replace function public.capture_payment_submitter_administrator()
@@ -179,15 +180,19 @@ for each row
 execute function public.capture_payment_submitter_administrator();
 
 -- Was the author a condominium_admin of the condominium when it registered the payment?
--- Evidence comes from condominium_team_access_events (HAB-167), the audited history of role
--- changes, suspensions, reactivations and removals. The first such event after the registration
--- tells the membership state at registration time:
---   * role_changed / suspended: from_role is the active role right before the event;
---   * reactivated: the author was suspended, so it held no active role;
---   * removed: from_role is the active role unless the author was already suspended.
--- Without a later event, the role has not changed since the registration, so the role at
--- migration time is used (documented fallback; it is also the only option for changes made before
--- HAB-167 introduced the history).
+-- Only recorded evidence is used. Each recorded point tells the author's team state right before
+-- it:
+--   * condominium_team_access_events (HAB-167): role_changed and suspended carry the active role
+--     in from_role; reactivated means the author was suspended (no active role); removed carries
+--     from_role, which was active unless the point before it is a suspension;
+--   * incorporation into the team, which leaves no team event when an invitation creates the
+--     membership: condominium_team_access_states.first_joined_at (first staff membership ever),
+--     the created_at of the current staff membership row, and an accepted admin invitation that
+--     created a membership (it has no role_changed event of its own and the author had no active
+--     staff membership before it). Before an incorporation the author held no staff role.
+-- The first point after the registration decides. Without any later point the team state has
+-- not changed since the registration, so the role at migration time is used (documented
+-- fallback). Invitations are matched by the author's current email; nothing else is assumed.
 create or replace function public.payment_submitter_was_administrator_at(
   target uuid,
   submitter uuid,
@@ -199,41 +204,77 @@ stable
 set search_path = public
 as $$
 declare
-  next_event public.condominium_team_access_events;
-  previous_event public.condominium_team_access_events;
+  point record;
+  previous_kind text;
 begin
-  select * into next_event
-  from public.condominium_team_access_events e
-  where e.condominium_id = target
-    and e.user_id = submitter
-    and e.event_type in ('role_changed', 'suspended', 'reactivated', 'removed')
-    and e.occurred_at > registered_at
-  order by e.occurred_at, e.id
-  limit 1;
+  for point in
+    with points as (
+      select e.occurred_at as at, e.event_type as kind, e.from_role, 1 as priority
+      from public.condominium_team_access_events e
+      where e.condominium_id = target
+        and e.user_id = submitter
+        and e.event_type in ('role_changed', 'suspended', 'reactivated', 'removed')
+      union all
+      select s.first_joined_at, 'incorporated', null::public.condominium_role, 0
+      from public.condominium_team_access_states s
+      where s.condominium_id = target
+        and s.user_id = submitter
+      union all
+      select cm.created_at, 'incorporated', null::public.condominium_role, 0
+      from public.condominium_memberships cm
+      where cm.condominium_id = target
+        and cm.user_id = submitter
+        and cm.role in ('condominium_admin', 'accountant', 'assistant', 'payment_reviewer')
+      union all
+      select i.accepted_at, 'invitation_accepted', null::public.condominium_role, 0
+      from public.admin_invitations i
+      join auth.users u on u.id = submitter
+      where i.condominium_id = target
+        and i.status = 'accepted'
+        and i.accepted_at is not null
+        and lower(i.email) = lower(u.email)
+        and not exists (
+          select 1
+          from public.condominium_team_access_events e
+          where e.condominium_id = target
+            and e.user_id = submitter
+            and e.metadata ->> 'invitation_id' = i.id::text
+        )
+    )
+    select p.*,
+      (select q.kind
+       from points q
+       where q.at < p.at
+       order by q.at desc, q.priority desc
+       limit 1) as kind_before
+    from points p
+    where p.at > registered_at
+    order by p.at, p.priority, p.kind
+  loop
+    if point.kind = 'invitation_accepted' then
+      -- An acceptance creates a membership only when the author had no active staff role; when
+      -- the author already held the role it changed nothing and is not a point of change.
+      if point.kind_before is null or point.kind_before in ('suspended', 'removed') then
+        return false;
+      end if;
+      continue;
+    end if;
 
-  if next_event.id is null then
-    return public.is_condominium_administrator(target, submitter);
-  end if;
-
-  if next_event.event_type = 'reactivated' then
-    return false;
-  end if;
-
-  if next_event.event_type = 'removed' then
-    select * into previous_event
-    from public.condominium_team_access_events e
-    where e.condominium_id = target
-      and e.user_id = submitter
-      and e.event_type in ('role_changed', 'suspended', 'reactivated', 'removed')
-      and e.occurred_at <= registered_at
-    order by e.occurred_at desc, e.id desc
-    limit 1;
-    if previous_event.event_type = 'suspended' then
+    if point.kind in ('incorporated', 'reactivated') then
       return false;
     end if;
-  end if;
 
-  return next_event.from_role is not distinct from 'condominium_admin'::public.condominium_role;
+    if point.kind = 'removed' then
+      previous_kind := point.kind_before;
+      if previous_kind = 'suspended' then
+        return false;
+      end if;
+    end if;
+
+    return point.from_role is not distinct from 'condominium_admin'::public.condominium_role;
+  end loop;
+
+  return public.is_condominium_administrator(target, submitter);
 end;
 $$;
 
