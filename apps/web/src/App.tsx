@@ -27,6 +27,7 @@ import { platformAdminUrlForHost } from './lib/platform-handoff';
 import {
   allowedRoutes,
   canAccessRoute,
+  ownsCondominiumOrganization,
   RESIDENT_ROLES,
   rolesForCondominium,
   RolesProvider,
@@ -305,15 +306,31 @@ function HabittaApp() {
   useEffect(() => {
     if (!session || workspaceLoading || !selectedCondominiumId) return;
     const activeRoles = rolesForCondominium(memberships, selectedCondominiumId);
-    if (!activeRoles.length || canAccessRoute(currentRoute, activeRoles)) return;
+    const activeOwner = ownsCondominiumOrganization(
+      organizationMemberships,
+      condominiums.find((item) => item.id === selectedCondominiumId)?.organization_id,
+    );
+    if (
+      (!activeRoles.length && !activeOwner) ||
+      canAccessRoute(currentRoute, activeRoles, activeOwner)
+    )
+      return;
 
-    const fallback = allowedRoutes(APP_ROUTES, activeRoles)[0] ?? DEFAULT_ROUTE;
+    const fallback = allowedRoutes(APP_ROUTES, activeRoles, activeOwner)[0] ?? DEFAULT_ROUTE;
     if (window.location.pathname !== fallback.path) {
       window.history.replaceState({}, '', fallback.path);
     }
     setCurrentRoute((current) => (current.key === fallback.key ? current : fallback));
     setUnitStructureView(false);
-  }, [currentRoute, memberships, selectedCondominiumId, session, workspaceLoading]);
+  }, [
+    condominiums,
+    currentRoute,
+    memberships,
+    organizationMemberships,
+    selectedCondominiumId,
+    session,
+    workspaceLoading,
+  ]);
 
   const completePasswordRecovery = () => {
     setPasswordRecoveryMode(false);
@@ -394,13 +411,20 @@ function HabittaApp() {
   const selectedCondominium = condominiums.find((item) => item.id === selectedCondominiumId);
   const condominiumName = selectedCondominium?.name ?? 'Condominio';
   const roles = rolesForCondominium(memberships, selectedCondominiumId);
+  // The organization owner reaches Team in its condominiums even without a role there (HAB-629).
+  const organizationOwner = ownsCondominiumOrganization(
+    organizationMemberships,
+    selectedCondominium?.organization_id,
+  );
   const residentOnly = roles.length > 0 && roles.every((role) => RESIDENT_ROLES.includes(role));
-  const visibleRoutes = allowedRoutes(APP_ROUTES, roles);
+  const visibleRoutes = allowedRoutes(APP_ROUTES, roles, organizationOwner);
   // A deep link to a module this role cannot open lands on the first one it can, so the interface
   // never renders a module the API is going to refuse. The effect above also normalizes the URL.
   const safeFallback =
     visibleRoutes[0] ?? APP_ROUTES.find((route) => route.key === 'dashboard') ?? currentRoute;
-  const activeRoute = canAccessRoute(currentRoute, roles) ? currentRoute : safeFallback;
+  const activeRoute = canAccessRoute(currentRoute, roles, organizationOwner)
+    ? currentRoute
+    : safeFallback;
   const navigateDirectory = (destination: DirectoryDestination, id: string) => {
     // Only offer navigation to a module this condominium membership can open.
     const route = visibleRoutes.find((item) => item.key === destination);

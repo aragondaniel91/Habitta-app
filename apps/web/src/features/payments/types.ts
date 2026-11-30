@@ -21,7 +21,33 @@ export type Payment = {
   reversed_by?: string | null;
   actor_names?: Record<string, string>;
   can_approve?: boolean;
+  /** HAB-629: why the viewer cannot approve, when the API knows it. */
+  approval_requirement?: string;
 };
+
+/**
+ * Copy for a payment the viewer cannot approve. The default is the HAB-455 independent-reviewer
+ * rule; `designated payment approver required` is the HAB-629 rule for several administrators
+ * without a payment reviewer.
+ */
+export const approvalBlockCopy = (requirement?: string) =>
+  requirement === 'designated payment approver required'
+    ? {
+        title: 'Requiere aprobación de un administrador autorizado',
+        detail:
+          'Este pago debe aprobarlo otro administrador autorizado por el propietario de la organización.',
+        nextStep:
+          'Próximo paso: otro administrador autorizado por el propietario de la organización debe validar y aprobar este pago. Quien lo registró no puede aprobarlo cuando el condominio tiene varios administradores.',
+        captureNextStep:
+          'Próximo paso: otro administrador autorizado debe validar y aprobar el pago.',
+      }
+    : {
+        title: 'Requiere aprobación de otro revisor',
+        detail: 'Este pago debe aprobarlo otro revisor.',
+        nextStep:
+          'Próximo paso: otro revisor debe validar y aprobar este pago. El registrador no puede aprobarlo cuando existe un revisor independiente.',
+        captureNextStep: 'Próximo paso: otro revisor debe validar y aprobar el pago.',
+      };
 
 /** Payments persist actor ids; names are resolved from the payment-authorized API surface. */
 export const paymentActorLabel = (

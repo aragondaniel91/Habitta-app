@@ -500,6 +500,126 @@ describe('payment HTTP routes', () => {
       reason: 'independent payment approval required',
     });
   });
+  it('keeps the designated-approver reason on a forbidden approve response (HAB-629)', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string | URL | Request) =>
+        String(input).includes('/auth/v1/user')
+          ? auth()
+          : Response.json(
+              { code: '42501', message: 'designated payment approver required' },
+              { status: 400 },
+            ),
+      ),
+    );
+
+    const response = await app.request(
+      `/v1/condominiums/${condo}/payments/${payment}/approve`,
+      {
+        method: 'POST',
+        headers: { ...token, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ allocations: [] }),
+      },
+      env(),
+    );
+
+    expect(response.status).toBe(403);
+    expect(await response.json()).toEqual({
+      error: 'Forbidden',
+      reason: 'designated payment approver required',
+    });
+  });
+  it('explains who must approve a blocked review-queue payment (HAB-629)', async () => {
+    const calls: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string | URL | Request) => {
+        const url = String(input);
+        calls.push(url);
+        if (url.includes('/auth/v1/user')) return auth();
+        if (url.includes('/rpc/can_review_payments')) return Response.json(true);
+        if (url.includes('/rpc/can_approve_payment')) return Response.json(false);
+        if (url.includes('/rpc/payment_approval_requirement')) {
+          return Response.json('designated payment approver required');
+        }
+        if (url.includes('/rest/v1/payments?')) return Response.json([{ id: payment }]);
+        return Response.json([]);
+      }),
+    );
+
+    const response = await app.request(
+      `/v1/condominiums/${condo}/payments/review-queue`,
+      { headers: token },
+      env(),
+    );
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual([
+      {
+        id: payment,
+        can_approve: false,
+        approval_requirement: 'designated payment approver required',
+      },
+    ]);
+    expect(calls.filter((url) => url.includes('/rpc/payment_approval_requirement'))).toHaveLength(
+      1,
+    );
+  });
+  it('does not look up or forward a requirement when the payment is approvable (HAB-629)', async () => {
+    const calls: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string | URL | Request) => {
+        const url = String(input);
+        calls.push(url);
+        if (url.includes('/auth/v1/user')) return auth();
+        if (url.includes('/rpc/can_approve_payment')) return Response.json(true);
+        if (url.includes('/rest/v1/payments?')) {
+          return Response.json([{ id: payment, status: 'submitted' }]);
+        }
+        return Response.json([]);
+      }),
+    );
+
+    const response = await app.request(
+      `/v1/condominiums/${condo}/payments/${payment}`,
+      { headers: token },
+      env(),
+    );
+
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as Record<string, unknown>;
+    expect(body.can_approve).toBe(true);
+    expect(body).not.toHaveProperty('approval_requirement');
+    expect(calls.some((url) => url.includes('/rpc/payment_approval_requirement'))).toBe(false);
+  });
+  it('never forwards an unknown requirement value to the client (HAB-629)', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string | URL | Request) => {
+        const url = String(input);
+        if (url.includes('/auth/v1/user')) return auth();
+        if (url.includes('/rpc/can_approve_payment')) return Response.json(false);
+        if (url.includes('/rpc/payment_approval_requirement')) {
+          return Response.json('approval denied');
+        }
+        if (url.includes('/rest/v1/payments?')) {
+          return Response.json([{ id: payment, status: 'submitted' }]);
+        }
+        return Response.json([]);
+      }),
+    );
+
+    const response = await app.request(
+      `/v1/condominiums/${condo}/payments/${payment}`,
+      { headers: token },
+      env(),
+    );
+
+    const body = (await response.json()) as Record<string, unknown>;
+    expect(body.can_approve).toBe(false);
+    expect(body).not.toHaveProperty('approval_requirement');
+  });
   it('rejects empty, oversized, and unsupported proofs', async () => {
     vi.stubGlobal(
       'fetch',
