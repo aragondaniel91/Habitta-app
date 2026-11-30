@@ -94,7 +94,7 @@ describe('TeamAccessPage payment approvers (HAB-629)', () => {
     await flush();
   };
 
-  it('lets the principal authorize an active administrator other than themselves', async () => {
+  it('lets the principal authorize active administrators, itself included only explicitly', async () => {
     loadTeamAccess.mockResolvedValue({
       members: [
         member('owner-id', 'condominium_admin'),
@@ -111,12 +111,16 @@ describe('TeamAccessPage payment approvers (HAB-629)', () => {
 
     expect(host.textContent).toContain('Aprobación por administradores autorizados');
     expect(host.textContent).toContain('Aún no hay administradores autorizados');
-    // Only Ana: not the viewer, not an accountant, not a suspended administrator.
+    // Active condominium administrators only: the principal itself (it gets no automatic approval
+    // right, so it must authorize itself explicitly) and Ana; never an accountant or a suspended
+    // administrator.
     const authorize = buttons(host, 'Autorizar aprobación de pagos');
-    expect(authorize).toHaveLength(1);
-    expect(authorize[0]?.closest('article')?.textContent).toContain('Persona ana');
+    expect(authorize.map((button) => button.closest('article')?.textContent)).toEqual([
+      expect.stringContaining('Persona owner-id'),
+      expect.stringContaining('Persona ana'),
+    ]);
 
-    await act(async () => authorize[0]?.click());
+    await act(async () => authorize[1]?.click());
     await flush();
 
     expect(setPaymentApprovalDesignation).toHaveBeenCalledWith({

@@ -34,7 +34,7 @@ export function paymentApprovalPolicyCopy(policy: PaymentApprovalPolicy) {
     return {
       title: 'Aprobación por revisor de pagos',
       description:
-        'Hay un revisor de pagos en este condominio: quien registra un pago no puede aprobarlo y la aprobación corresponde al revisor.',
+        'Hay un revisor de pagos en este condominio: quien registra un pago no puede aprobarlo, y los pagos que registran los administradores solo los aprueba un revisor de pagos.',
       warning: '',
     };
   }
@@ -42,10 +42,10 @@ export function paymentApprovalPolicyCopy(policy: PaymentApprovalPolicy) {
     return {
       title: 'Aprobación por administradores autorizados',
       description:
-        'Hay varios administradores y ningún revisor de pagos: un pago registrado por un administrador debe aprobarlo otro administrador autorizado por el propietario de la organización, o el propio propietario.',
+        'Hay varios administradores y ningún revisor de pagos: un pago registrado por un administrador debe aprobarlo otro administrador autorizado por el propietario de la organización. Ser propietario no da permiso de aprobación: el propietario aprueba solo si también es administrador de este condominio y está autorizado.',
       warning:
         policy.designated_count === 0
-          ? 'Aún no hay administradores autorizados. Mientras tanto, solo el propietario de la organización puede aprobar los pagos que registren los administradores.'
+          ? 'Aún no hay administradores autorizados. Hasta que el propietario de la organización autorice al menos a uno, nadie puede aprobar los pagos que registren los administradores.'
           : '',
     };
   }

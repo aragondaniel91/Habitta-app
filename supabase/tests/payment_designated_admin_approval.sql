@@ -1,9 +1,14 @@
 begin;
-select plan(46);
+select plan(61);
 
 -- HAB-629 founder decision, rule 3: with several administrators and no payment_reviewer, a
 -- payment registered by an administrator needs another administrator authorized by the principal
--- (organization owner). Also re-checks that rules 1, 2/4 and 5 keep their behaviour.
+-- (organization owner). Also checks rules 1, 2/4 and 5 and the Codex audit of #638:
+--   * the owner manages designations without a local role but has no automatic approval right;
+--   * the author's administrator condition is fixed at registration, a later role change of the
+--     author does not move the payment to another rule;
+--   * with an eligible payment_reviewer, an administrator's registration is approved by a
+--     reviewer, never by another administrator.
 --
 -- Cast:
 --   O  principal: organization_owner of org 1 and condominium_admin of C1 (the normal onboarding)
@@ -16,7 +21,7 @@ select plan(46);
 -- C2 is another condominium of org 1 whose only administrator is O (owner + admin = one person).
 -- C4 is a condominium of org 1 where O is NOT a member: its only condominium_admin is G. The owner
 -- keeps the authority to designate there, but is not counted as one of its administrators
--- (founder clarification, 30-nov-2026).
+-- (founder clarification, 30-nov-2026). H joins C4 as a second condominium_admin late in the test.
 
 insert into auth.users(id, instance_id, aud, role, email, encrypted_password, created_at, updated_at)
 select id::uuid, '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated',
@@ -29,7 +34,8 @@ from (values
   ('86290000-0000-0000-0000-00000000000e', 'reviewer@hab629.test'),
   ('86290000-0000-0000-0000-00000000000f', 'resident@hab629.test'),
   ('86290000-0000-0000-0000-000000000010', 'foreign-admin@hab629.test'),
-  ('86290000-0000-0000-0000-000000000011', 'c4-admin@hab629.test')
+  ('86290000-0000-0000-0000-000000000011', 'c4-admin@hab629.test'),
+  ('86290000-0000-0000-0000-000000000012', 'c4-second-admin@hab629.test')
 ) as fixture_users(id, email);
 
 insert into public.organizations(id, name, created_by) values
@@ -163,8 +169,14 @@ select is(
 );
 select is(
   public.payment_approval_requirement('86292000-0000-0000-0000-000000000001', '86295000-0000-0000-0000-000000000002'),
-  null,
-  'the principal may approve another administrator registration without being designated'
+  'designated payment approver required',
+  'the principal gets no automatic approval right: undesignated, it cannot approve P2'
+);
+select throws_ok(
+  $$select public.approve_payment('86292000-0000-0000-0000-000000000001', '86295000-0000-0000-0000-000000000002', '[]'::jsonb)$$,
+  '42501',
+  'designated payment approver required',
+  'the database guard rejects the undesignated principal'
 );
 select is(
   public.set_payment_approval_designation('86292000-0000-0000-0000-000000000001', '86290000-0000-0000-0000-00000000000c', true) ->> 'changed',
@@ -270,6 +282,37 @@ select is(
   'the sole condominium_admin of C4 may approve their own registration (rule 1)'
 );
 
+-- H joins C4: rule 3 now applies there. P7 is registered by H afterwards.
+reset role;
+insert into public.condominium_memberships(condominium_id, user_id, role) values
+  ('86292000-0000-0000-0000-000000000004', '86290000-0000-0000-0000-000000000012', 'condominium_admin');
+insert into public.payments(
+  id, condominium_id, unit_id, submitted_by_user_id, payment_method_id, status, payment_date,
+  original_amount, original_currency_code, payer_name, idempotency_key, submitted_at
+) values
+  ('86295000-0000-0000-0000-000000000007', '86292000-0000-0000-0000-000000000004', '86293000-0000-0000-0000-000000000004',
+   '86290000-0000-0000-0000-000000000012', '86294000-0000-0000-0000-000000000004', 'submitted', current_date, 70.00, 'USD', 'P7', 'hab629-p7', now());
+set local role authenticated;
+
+select set_config('request.jwt.claim.sub', '86290000-0000-0000-0000-00000000000a', true);
+select is(
+  public.payment_approval_requirement('86292000-0000-0000-0000-000000000004', '86295000-0000-0000-0000-000000000007'),
+  'designated payment approver required',
+  'the owner without a role in C4 has no automatic approval right under rule 3'
+);
+select throws_ok(
+  $$select public.approve_payment('86292000-0000-0000-0000-000000000004', '86295000-0000-0000-0000-000000000007', '[]'::jsonb)$$,
+  '42501',
+  'designated payment approver required',
+  'the database guard rejects the owner without a role in C4'
+);
+select set_config('request.jwt.claim.sub', '86290000-0000-0000-0000-000000000011', true);
+select is(
+  public.payment_approval_requirement('86292000-0000-0000-0000-000000000004', '86295000-0000-0000-0000-000000000007'),
+  null,
+  'G, designated by the owner who holds no role in C4, may approve the H registration'
+);
+
 -- In C1 the owner does exercise condominium_admin, so it is counted there. Read as O: under RLS a
 -- member only sees its own memberships.
 select set_config('request.jwt.claim.sub', '86290000-0000-0000-0000-00000000000a', true);
@@ -286,6 +329,15 @@ select is(
 select lives_ok(
   $$select public.set_payment_approval_designation('86292000-0000-0000-0000-000000000001', '86290000-0000-0000-0000-00000000000b', true)$$,
   'the principal designates the author A as well'
+);
+select lives_ok(
+  $$select public.set_payment_approval_designation('86292000-0000-0000-0000-000000000001', '86290000-0000-0000-0000-00000000000a', true)$$,
+  'the principal, a condominium_admin of C1, designates itself explicitly'
+);
+select is(
+  public.payment_approval_requirement('86292000-0000-0000-0000-000000000001', '86295000-0000-0000-0000-000000000002'),
+  null,
+  'once designated like any administrator, the principal may approve P2'
 );
 select set_config('request.jwt.claim.sub', '86290000-0000-0000-0000-00000000000b', true);
 select is(
@@ -329,8 +381,24 @@ select is(
    from public.condominium_team_access_events
    where condominium_id = '86292000-0000-0000-0000-000000000001'
      and event_type like 'payment_approver_%'),
-  '{payment_approver_designated,payment_approver_designated,payment_approver_revoked,payment_approver_revoked}',
+  '{payment_approver_designated,payment_approver_designated,payment_approver_designated,payment_approver_revoked,payment_approver_revoked}',
   'every designation and revocation is audited in the team events'
+);
+-- The author condition is fixed at registration (Codex audit of #638).
+select is(
+  (select array_agg(submitted_by_administrator order by idempotency_key)::text
+   from public.payments
+   where id in ('86295000-0000-0000-0000-000000000002', '86295000-0000-0000-0000-000000000003')),
+  '{t,f}',
+  'P2 keeps that its author was an administrator although A is now accountant; P3 was a resident'
+);
+update public.payments
+set submitted_by_administrator = false
+where id = '86295000-0000-0000-0000-000000000002';
+select is(
+  (select submitted_by_administrator from public.payments where id = '86295000-0000-0000-0000-000000000002'),
+  true,
+  'the captured author condition cannot be rewritten afterwards'
 );
 select is(
   (select actor_user_id from public.condominium_team_access_events
@@ -350,6 +418,21 @@ select throws_ok(
   null,
   'a non-administrator membership can never carry a designation'
 );
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '86290000-0000-0000-0000-00000000000d', true);
+select is(
+  public.payment_approval_requirement('86292000-0000-0000-0000-000000000001', '86295000-0000-0000-0000-000000000002'),
+  'designated payment approver required',
+  'after the author left the administrator role, rule 3 still applies to P2 for a non-designated administrator'
+);
+select throws_ok(
+  $$select public.approve_payment('86292000-0000-0000-0000-000000000001', '86295000-0000-0000-0000-000000000002', '[]'::jsonb)$$,
+  '42501',
+  'designated payment approver required',
+  'the database guard keeps rule 3 for P2 after the author role change'
+);
+reset role;
+
 select is(
   (select approved_by from public.payments where id = '86295000-0000-0000-0000-000000000001'),
   '86290000-0000-0000-0000-00000000000c'::uuid,
@@ -375,14 +458,40 @@ select is(
 );
 select is(
   public.payment_approval_requirement('86292000-0000-0000-0000-000000000001', '86295000-0000-0000-0000-000000000004'),
+  'independent payment approval required',
+  'rules 2/4: with an eligible reviewer another administrator cannot approve an administrator registration'
+);
+select throws_ok(
+  $$select public.approve_payment('86292000-0000-0000-0000-000000000001', '86295000-0000-0000-0000-000000000004', '[]'::jsonb)$$,
+  '42501',
+  'independent payment approval required',
+  'the database guard rejects another administrator while a reviewer exists'
+);
+select is(
+  public.payment_approval_requirement('86292000-0000-0000-0000-000000000001', '86295000-0000-0000-0000-000000000003'),
   null,
-  'rules 2/4 are unchanged: a non-author administrator may still approve'
+  'a resident registration keeps the HAB-455 path: an administrator may approve it'
 );
 select set_config('request.jwt.claim.sub', '86290000-0000-0000-0000-00000000000a', true);
+select is(
+  public.payment_approval_requirement('86292000-0000-0000-0000-000000000001', '86295000-0000-0000-0000-000000000002'),
+  'independent payment approval required',
+  'a designated administrator does not replace the reviewer either'
+);
 select is(
   public.payment_approval_requirement('86292000-0000-0000-0000-000000000001', '86295000-0000-0000-0000-000000000004'),
   'independent payment approval required',
   'with a reviewer the author is blocked by the independent-review rule'
+);
+select set_config('request.jwt.claim.sub', '86290000-0000-0000-0000-00000000000e', true);
+select is(
+  public.payment_approval_requirement('86292000-0000-0000-0000-000000000001', '86295000-0000-0000-0000-000000000002'),
+  null,
+  'the reviewer may approve P2, registered by a former administrator'
+);
+select lives_ok(
+  $$select public.approve_payment('86292000-0000-0000-0000-000000000001', '86295000-0000-0000-0000-000000000004', '[]'::jsonb)$$,
+  'the reviewer approves P4, registered by the principal'
 );
 
 reset role;
@@ -395,8 +504,9 @@ select ok(
   'anonymous callers cannot reach the new RPCs'
 );
 select ok(
-  not has_function_privilege('authenticated', 'public.payment_approval_block_reason(uuid,uuid,uuid)', 'EXECUTE')
-  and not has_function_privilege('authenticated', 'public.is_authorized_payment_approver(uuid,uuid)', 'EXECUTE'),
+  not has_function_privilege('authenticated', 'public.payment_approval_block_reason(uuid,uuid,boolean,uuid)', 'EXECUTE')
+  and not has_function_privilege('authenticated', 'public.is_authorized_payment_approver(uuid,uuid)', 'EXECUTE')
+  and not has_function_privilege('authenticated', 'public.capture_payment_submitter_administrator()', 'EXECUTE'),
   'internal rule helpers are not callable by clients'
 );
 

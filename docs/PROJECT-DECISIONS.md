@@ -57,10 +57,15 @@ Precisiones confirmadas por el fundador para la regla 3:
 
 - El administrador principal es el propietario de la organización. Tiene autoridad para designar administradores autorizados en los condominios de su organización.
 - Para contar los administradores de un condominio solo cuentan quienes ejercen ese rol en él (`condominium_admin`). El propietario de la organización cuenta únicamente si también es administrador de ese condominio, nunca automáticamente por ser propietario (precisión del fundador, 30 de noviembre de 2026).
-- Pueden aprobar los administradores que el principal designó y el propio principal, nunca el autor del pago.
+- Pueden aprobar los administradores que el principal designó, nunca el autor del pago.
 - Un administrador no designado no puede aprobar el pago de otro administrador.
 - La regla aplica solo a pagos registrados por un administrador; los pagos de residentes siguen como antes.
-- Las reglas 2 y 4 mantienen el comportamiento vigente: con un revisor, quien queda bloqueado es el autor.
+
+Correcciones del fundador tras la auditoría de Codex del PR #638 (30 de noviembre de 2026), que sustituyen a las precisiones anteriores donde difieren:
+
+- El propietario de la organización puede gestionar las designaciones aunque no tenga rol en el condominio, pero no adquiere permisos automáticos de aprobación. Aprueba solo si es administrador de ese condominio y está designado, igual que cualquier otro administrador.
+- La condición del autor (si era administrador) se fija al registrar el pago y se conserva aunque después cambie de rol.
+- Reglas 2 y 4: si existe un revisor de pagos elegible (distinto del autor), el pago registrado por un administrador debe aprobarlo un revisor distinto del autor, no otro administrador. Para los pagos de residentes y de otros roles se mantiene que, con un revisor, solo queda bloqueado el autor.
 
 ## Stack
 

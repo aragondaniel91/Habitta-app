@@ -121,7 +121,7 @@
     {
       "key": "multiAdminOwner",
       "email": "habitta-e2e-multi-owner@example.invalid",
-      "role": "administrator",
+      "role": "organizationOwner",
       "condominium": "multiAdmin"
     },
     {

@@ -4,11 +4,12 @@ import { expect, test, type APIRequestContext, type Page } from '@playwright/tes
 // payment_reviewer. A payment registered by an administrator must be approved by another
 // administrator authorized by the principal (organization owner).
 //
-// Functional journey on the fixture's "multiAdmin" condominium (its own organization; four
-// condominium_admins, one of them the organization owner; no payment_reviewer):
-//   1. the owner authorizes the delegate from the Team screen;
+// Functional journey on the fixture's "multiAdmin" condominium (its own organization; three
+// condominium_admins; no payment_reviewer; the organization owner holds no role there):
+//   1. the owner, without a local role, reaches Team and authorizes the delegate;
 //   2. the author registers and submits a payment and cannot approve it;
-//   3. a non-designated administrator cannot approve it either (API);
+//   3. neither a non-designated administrator nor the owner can approve it (API): being the owner
+//      grants no approval right;
 //   4. the designated delegate approves it from the portal; receipt and ledger reflect it.
 //
 // Local infrastructure only; authenticated traces, screenshots and videos are never recorded.
@@ -69,14 +70,14 @@ async function readRows<T>(request: APIRequestContext, token: string, path: stri
   return (await response.json()) as T[];
 }
 
-async function login(page: Page, email: string) {
+async function login(page: Page, email: string, landing = /\/app\/dashboard/) {
   await page.goto('/');
   await page.getByLabel('Correo electrónico').fill(email);
   await page
     .locator('input[type="password"][autocomplete="current-password"]')
     .fill(fixturePassword);
   await page.getByRole('button', { name: 'Iniciar sesión' }).click();
-  await page.waitForURL(/\/app\/dashboard/);
+  await page.waitForURL(landing);
 }
 
 async function openMovements(page: Page, reference: string) {
@@ -104,17 +105,24 @@ test.describe('Pagos — varios administradores sin revisor (HAB-629, regla 3)',
     const author = await authenticate(request, users.author.email);
     const other = await authenticate(request, users.other.email);
     const delegate = await authenticate(request, users.delegate.email);
+    const owner = await authenticate(request, users.owner.email);
     const run = Date.now();
     const chargeName = `E2E multi admin ${run}`;
     const bankReference = `E2E-MULTI-ADMIN-${run}`;
 
-    // 1. The owner (principal) authorizes the delegate from the Team screen.
+    // 1. The owner (principal), without a role in the condominium, authorizes the delegate from
+    //    the Team screen, the only module its organization ownership opens there.
     const ownerContext = await browser.newContext();
     try {
       const ownerPage = await ownerContext.newPage();
-      await login(ownerPage, users.owner.email);
+      await login(ownerPage, users.owner.email, /\/app\/(dashboard|team)/);
       await ownerPage.goto('/app/team');
+      await expect(ownerPage).toHaveURL(/\/app\/team/);
       await expect(ownerPage.getByText('Aprobación por administradores autorizados')).toBeVisible();
+      // The owner is not one of the condominium's members.
+      await expect(
+        ownerPage.locator('.team-member-list article').filter({ hasText: users.owner.name }),
+      ).toHaveCount(0);
       const delegateRow = ownerPage
         .locator('.team-member-list article')
         .filter({ hasText: users.delegate.name });
@@ -242,6 +250,14 @@ test.describe('Pagos — varios administradores sin revisor (HAB-629, regla 3)',
     });
     expect(otherApproval.status(), await otherApproval.text()).toBe(403);
     expect(await otherApproval.json()).toEqual({ error: 'Forbidden', reason: designatedReason });
+    // The owner has no automatic approval right either.
+    const ownerHeaders = { Authorization: `Bearer ${owner.access_token}` };
+    const ownerApproval = await request.post(`${paymentPath}/approve`, {
+      headers: ownerHeaders,
+      data: { allocations: [] },
+    });
+    expect(ownerApproval.status(), await ownerApproval.text()).toBe(403);
+    expect(await ownerApproval.json()).toEqual({ error: 'Forbidden', reason: designatedReason });
     const ledgerPath = `receivable_ledger_entries?payment_id=eq.${payment!.id}&select=direction,entry_type,amount`;
     expect(await readRows(request, author.access_token, ledgerPath)).toHaveLength(0);
 

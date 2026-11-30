@@ -680,8 +680,7 @@ export function TeamAccessPage({ condominiumId, condominiumName, session }: Prop
 
                         {approvalPolicy?.can_designate &&
                         member.status === 'active' &&
-                        member.role === 'condominium_admin' &&
-                        !isCurrentUser ? (
+                        member.role === 'condominium_admin' ? (
                           <Button
                             disabled={busy}
                             onClick={() => void toggleDesignation(member)}

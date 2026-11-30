@@ -2,27 +2,29 @@
 -- registered.
 --
 --   1. Sole administrator, no payment_reviewer           -> may approve their own registration.
---   2. Administrator with a payment_reviewer             -> the author cannot self-approve.
+--   2. Administrator with a payment_reviewer             -> a payment_reviewer other than the
+--                                                           author approves.
 --   3. Several administrators, no payment_reviewer       -> another administrator authorized by
 --                                                           the principal administrator approves.
 --   4. Several administrators with a payment_reviewer    -> same as 2.
 --   5. Reviewers of other condominiums never take part.
 --
--- Rules 1, 2, 4 and 5 are exactly the HAB-455 behaviour and are not changed: while a distinct
--- payment_reviewer exists only the author is blocked. This migration adds rule 3.
---
--- Interpretation confirmed by the founder for rule 3:
+-- Interpretation confirmed by the founder:
 --   * The principal administrator is the existing organization_owner role. It has the authority
---     to designate authorized approvers in every condominium of its organization.
+--     to designate authorized approvers in every condominium of its organization, with or without
+--     a role in that condominium. Being the owner grants no approval permission by itself: an
+--     owner approves under rule 3 only as a designated condominium_admin of that condominium.
 --   * "Administrators" of a condominium are only the users who exercise that role there: its
---     condominium_admin members. The organization owner counts as an administrator only when it
---     also holds condominium_admin in that condominium, never merely for being the owner
---     (founder clarification, 30-nov-2026). The usual onboarding makes the owner a
---     condominium_admin, so in that case it counts, once.
---   * The rule applies only to payments registered by an administrator; resident payments keep
---     their current approval path.
---   * Authorized approvers are the principal (organization owner) and the condominium_admin
---     members the principal designated, always excluding the author.
+--     condominium_admin members. The organization owner counts only when it also holds
+--     condominium_admin in that condominium, never merely for being the owner.
+--   * Rules 2, 3 and 4 apply only to payments registered by an administrator. Whether the author
+--     was an administrator is captured when the payment is registered and kept for its whole life,
+--     so a later role change of the author does not move the payment to another rule.
+--   * When an eligible payment_reviewer (one who is not the author) exists, an administrator's
+--     registration is approved by a payment_reviewer, never by another administrator (Codex
+--     audit of #638, founder confirmation 30-nov-2026).
+--   * Resident and staff (non-administrator) registrations keep the HAB-455 behaviour: only the
+--     author is blocked while a distinct payment_reviewer exists.
 --
 -- No parallel permission system: the designation is an attribute of the existing
 -- condominium_memberships row, it is managed only by the organization owner, it is audited in the
@@ -117,8 +119,9 @@ as $$
     and cm.role = 'condominium_admin'::public.condominium_role;
 $$;
 
--- Authorized approver under rule 3: the principal (its authority does not depend on holding
--- condominium_admin), or a condominium_admin the principal designated.
+-- Authorized approver under rule 3: a condominium_admin the principal designated. The principal
+-- itself has no automatic approval permission; it can designate itself when it is a
+-- condominium_admin of the condominium, which is explicit and audited like any designation.
 create or replace function public.is_authorized_payment_approver(target uuid, target_user uuid)
 returns boolean
 language sql
@@ -127,31 +130,52 @@ security definer
 set search_path = public
 set row_security = off
 as $$
-  select target_user is not null and (
-    exists (
-      select 1
-      from public.condominiums c
-      join public.organization_memberships om on om.organization_id = c.organization_id
-      where c.id = target
-        and om.user_id = target_user
-        and om.role = 'organization_owner'::public.organization_role
-    )
-    or exists (
-      select 1 from public.condominium_memberships cm
-      where cm.condominium_id = target
-        and cm.user_id = target_user
-        and cm.role = 'condominium_admin'::public.condominium_role
-        and cm.payment_approval_designated_at is not null
-    )
+  select target_user is not null and exists (
+    select 1 from public.condominium_memberships cm
+    where cm.condominium_id = target
+      and cm.user_id = target_user
+      and cm.role = 'condominium_admin'::public.condominium_role
+      and cm.payment_approval_designated_at is not null
   );
 $$;
 
+-- Whether the author was an administrator is fixed when the payment is registered. A row created
+-- before this migration keeps null and falls back to the author's current role.
+alter table public.payments
+  add column if not exists submitted_by_administrator boolean;
+
+create or replace function public.capture_payment_submitter_administrator()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+set row_security = off
+as $$
+begin
+  if tg_op = 'INSERT' then
+    new.submitted_by_administrator :=
+      public.is_condominium_administrator(new.condominium_id, new.submitted_by_user_id);
+  else
+    new.submitted_by_administrator := old.submitted_by_administrator;
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists payments_capture_submitter_administrator on public.payments;
+create trigger payments_capture_submitter_administrator
+before insert or update on public.payments
+for each row
+execute function public.capture_payment_submitter_administrator();
+
 -- Single source of truth for the founder's rules. Returns null when the approver may approve, or
 -- the domain reason that blocks the approval. Only the condominium's own memberships count
--- (rule 5).
+-- (rule 5). submitter_was_administrator is the condition captured at registration; null (a
+-- payment older than this migration) falls back to the author's current role.
 create or replace function public.payment_approval_block_reason(
   target uuid,
   submitter uuid,
+  submitter_was_administrator boolean,
   approver uuid
 )
 returns text
@@ -162,48 +186,80 @@ set search_path = public
 set row_security = off
 as $$
 declare
-  has_reviewer boolean;
+  by_administrator boolean;
+  has_eligible_reviewer boolean;
+  administrator_count bigint;
 begin
+  by_administrator := coalesce(
+    submitter_was_administrator,
+    public.is_condominium_administrator(target, submitter)
+  );
+
   select exists (
     select 1 from public.condominium_memberships cm
     where cm.condominium_id = target
       and cm.role = 'payment_reviewer'::public.condominium_role
-  ) into has_reviewer;
+      and cm.user_id is distinct from submitter
+  ) into has_eligible_reviewer;
 
-  -- Rules 2 and 4 (HAB-455, unchanged): with a distinct payment_reviewer the author is blocked.
-  if approver = submitter and exists (
-    select 1 from public.condominium_memberships cm
-    where cm.condominium_id = target
-      and cm.role = 'payment_reviewer'::public.condominium_role
-      and cm.user_id <> approver
-  ) then
-    return 'independent payment approval required';
+  if has_eligible_reviewer then
+    -- HAB-455, every registration: the author never approves while a distinct reviewer exists.
+    if approver is not distinct from submitter then
+      return 'independent payment approval required';
+    end if;
+    -- Rules 2 and 4: an administrator's registration is approved by a payment_reviewer.
+    if by_administrator and not exists (
+      select 1 from public.condominium_memberships cm
+      where cm.condominium_id = target
+        and cm.user_id = approver
+        and cm.role = 'payment_reviewer'::public.condominium_role
+    ) then
+      return 'independent payment approval required';
+    end if;
+    return null;
   end if;
 
-  -- Rule 3: several administrators and no payment_reviewer, for an administrator's registration.
-  if not has_reviewer
-     and public.is_condominium_administrator(target, submitter)
-     and public.count_condominium_administrators(target) >= 2
-     and (approver = submitter or not public.is_authorized_payment_approver(target, approver)) then
+  if not by_administrator then
+    return null;
+  end if;
+
+  -- The author counts as an administrator of the condominium for its own registration even if
+  -- its role changed afterwards.
+  select count(distinct u.user_id) into administrator_count
+  from (
+    select cm.user_id
+    from public.condominium_memberships cm
+    where cm.condominium_id = target
+      and cm.role = 'condominium_admin'::public.condominium_role
+    union
+    select submitter
+  ) u;
+
+  -- Rule 3: several administrators and no eligible reviewer.
+  if administrator_count >= 2
+     and (approver is not distinct from submitter
+          or not public.is_authorized_payment_approver(target, approver)) then
     return 'designated payment approver required';
   end if;
 
+  -- Rule 1.
   return null;
 end;
 $$;
 
 revoke all on function
   public.clear_payment_approval_designation_on_role_change(),
+  public.capture_payment_submitter_administrator(),
   public.is_condominium_administrator(uuid, uuid),
   public.count_condominium_administrators(uuid),
   public.is_authorized_payment_approver(uuid, uuid),
-  public.payment_approval_block_reason(uuid, uuid, uuid)
+  public.payment_approval_block_reason(uuid, uuid, boolean, uuid)
   from public, anon, authenticated;
 grant execute on function
   public.is_condominium_administrator(uuid, uuid),
   public.count_condominium_administrators(uuid),
   public.is_authorized_payment_approver(uuid, uuid),
-  public.payment_approval_block_reason(uuid, uuid, uuid)
+  public.payment_approval_block_reason(uuid, uuid, boolean, uuid)
   to service_role;
 
 -- The database guard: same trigger and name as HAB-455, now driven by the shared rules.
@@ -221,7 +277,7 @@ begin
      and new.status = 'approved'::public.payment_status
      and new.approved_by is not null then
     reason := public.payment_approval_block_reason(
-      old.condominium_id, old.submitted_by_user_id, new.approved_by
+      old.condominium_id, old.submitted_by_user_id, old.submitted_by_administrator, new.approved_by
     );
     if reason is not null then
       raise exception using errcode = '42501', message = reason;
@@ -264,7 +320,9 @@ begin
     return 'invalid payment status';
   end if;
 
-  return public.payment_approval_block_reason(target, payment.submitted_by_user_id, auth.uid());
+  return public.payment_approval_block_reason(
+    target, payment.submitted_by_user_id, payment.submitted_by_administrator, auth.uid()
+  );
 end;
 $$;
 

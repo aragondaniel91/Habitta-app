@@ -1,6 +1,8 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { paymentFailureMessages } from './features/payments/api';
+import { allowedRoutes, canAccessRoute, ownsCondominiumOrganization } from './lib/roles';
+import { APP_ROUTES } from './navigation';
 import { approvalBlockCopy, type Payment } from './features/payments/types';
 import { paymentApprovalPolicyCopy } from './lib/teamAccess';
 import { ReviewPayment } from './pages/PaymentsDrawersCore';
@@ -104,7 +106,11 @@ describe('HAB-629 designated payment approvers', () => {
       administrator_count: 3,
     });
     expect(designated.title).toBe('Aprobación por administradores autorizados');
-    expect(designated.warning).toContain('solo el propietario de la organización puede aprobar');
+    expect(designated.warning).toContain(
+      'nadie puede aprobar los pagos que registren los administradores',
+    );
+    expect(designated.description).toContain('Ser propietario no da permiso de aprobación');
+    expect(designated.description).not.toContain('o el propio propietario');
     expect(
       paymentApprovalPolicyCopy({
         ...base,
@@ -113,5 +119,26 @@ describe('HAB-629 designated payment approvers', () => {
         designated_count: 1,
       }).warning,
     ).toBe('');
+  });
+
+  it('opens only Team to the organization owner of a condominium where it holds no role', () => {
+    const team = APP_ROUTES.find((route) => route.key === 'team')!;
+    const payments = APP_ROUTES.find((route) => route.key === 'payments')!;
+    expect(allowedRoutes(APP_ROUTES, [], true).map((route) => route.key)).toEqual(['team']);
+    expect(canAccessRoute(payments, [], true)).toBe(false);
+    expect(canAccessRoute(team, [], false)).toBe(false);
+    expect(canAccessRoute(team, ['accountant'], false)).toBe(false);
+    expect(canAccessRoute(team, ['accountant'], true)).toBe(true);
+  });
+
+  it('recognizes the owner only for condominiums of its own organization', () => {
+    const memberships = [
+      { organization_id: 'org-1', role: 'organization_owner' },
+      { organization_id: 'org-2', role: 'organization_member' },
+    ];
+    expect(ownsCondominiumOrganization(memberships, 'org-1')).toBe(true);
+    expect(ownsCondominiumOrganization(memberships, 'org-2')).toBe(false);
+    expect(ownsCondominiumOrganization(memberships, 'org-3')).toBe(false);
+    expect(ownsCondominiumOrganization(memberships, undefined)).toBe(false);
   });
 });

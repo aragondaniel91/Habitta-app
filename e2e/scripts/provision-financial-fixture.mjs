@@ -157,7 +157,9 @@ await insert('organizations', {
 });
 
 // HAB-629: an organization whose owner (the principal administrator) authorizes other
-// administrators to approve payments. Only this organization has an owner in the fixture.
+// administrators to approve payments. Only this organization has an owner in the fixture. The
+// owner holds no role in the multiAdmin condominium: it manages designations from Team without a
+// local role and has no approval right of its own.
 await insert('organizations', {
   id: ids.multiAdminOrganization,
   name: `Habitta Multi Admin E2E [${fixture.fixtureId}]`,
@@ -231,12 +233,8 @@ await insert('condominium_memberships', [
     user_id: crossOrganizationUserId,
     role: 'condominium_admin',
   },
-  // Four administrators and no payment_reviewer: HAB-629 rule 3 applies.
-  {
-    condominium_id: ids.multiAdminCondominium,
-    user_id: multiAdminOwnerId,
-    role: 'condominium_admin',
-  },
+  // Three administrators and no payment_reviewer: HAB-629 rule 3 applies. The organization
+  // owner is deliberately not a member of this condominium.
   {
     condominium_id: ids.multiAdminCondominium,
     user_id: multiAdminAuthorId,
