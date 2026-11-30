@@ -21,10 +21,13 @@ import {
   createAdminInvitation,
   loadTeamAccess,
   manageTeamMember,
+  paymentApprovalPolicyCopy,
   revokeAdminInvitation,
+  setPaymentApprovalDesignation,
   type AdminInvitation,
   type AdminInvitationDelivery,
   type AdministrativeRole,
+  type PaymentApprovalPolicy,
   type TeamMember,
 } from '../lib/teamAccess';
 import '../team-access.css';
@@ -38,6 +41,7 @@ type Props = {
 type TeamData = {
   members: TeamMember[];
   invitations: AdminInvitation[];
+  paymentApprovalPolicy?: PaymentApprovalPolicy | null;
 };
 
 type PendingMemberAction = {
@@ -349,6 +353,36 @@ export function TeamAccessPage({ condominiumId, condominiumName, session }: Prop
     }
   };
 
+  // HAB-629: the organization owner authorizes administrators to approve payments that other
+  // administrators register. The designation lives on the existing team membership.
+  const toggleDesignation = async (member: TeamMember) => {
+    const actionScope = condominiumId;
+    const designated = !member.payment_approval_designated;
+    setMemberBusyId(member.user_id);
+    setError('');
+    setMessage('');
+    setDeliveryWarning('');
+    try {
+      await setPaymentApprovalDesignation({ condominiumId, userId: member.user_id, designated });
+      if (!ownsScope(actionScope)) return;
+      setMessage(
+        designated
+          ? `${member.full_name ?? member.email} ahora puede aprobar pagos registrados por otros administradores.`
+          : `${member.full_name ?? member.email} ya no puede aprobar pagos registrados por otros administradores.`,
+      );
+      await load();
+    } catch (requestError) {
+      if (!ownsScope(actionScope)) return;
+      setError(
+        requestError instanceof Error
+          ? requestError.message
+          : 'No se pudo actualizar la autorización de pagos.',
+      );
+    } finally {
+      if (ownsScope(actionScope)) setMemberBusyId('');
+    }
+  };
+
   if (!scopedData && (loading || dataScope !== condominiumId)) {
     return (
       <div className="team-access-page" aria-label="Cargando equipo y accesos">
@@ -372,6 +406,8 @@ export function TeamAccessPage({ condominiumId, condominiumName, session }: Prop
     );
   }
 
+  const approvalPolicy = scopedData.paymentApprovalPolicy ?? null;
+  const approvalPolicyCopy = approvalPolicy ? paymentApprovalPolicyCopy(approvalPolicy) : null;
   const pendingMemberName = pendingMemberAction
     ? (pendingMemberAction.member.full_name ?? pendingMemberAction.member.email)
     : '';
@@ -532,6 +568,16 @@ export function TeamAccessPage({ condominiumId, condominiumName, session }: Prop
               <Badge tone="success">{activeMembers} activos</Badge>
             </div>
 
+            {approvalPolicyCopy ? (
+              <div className="team-payment-approval-policy" role="note">
+                <strong>{approvalPolicyCopy.title}</strong>
+                <p>{approvalPolicyCopy.description}</p>
+                {approvalPolicyCopy.warning ? (
+                  <p className="team-member-hint">{approvalPolicyCopy.warning}</p>
+                ) : null}
+              </div>
+            ) : null}
+
             {scopedData.members.length ? (
               <div className="team-member-list">
                 {scopedData.members.map((member) => {
@@ -563,6 +609,9 @@ export function TeamAccessPage({ condominiumId, condominiumName, session }: Prop
                       <Badge tone={member.status === 'active' ? 'success' : 'warning'}>
                         {member.status === 'active' ? 'Activo' : 'Suspendido'}
                       </Badge>
+                      {member.payment_approval_designated ? (
+                        <Badge tone="info">Aprueba pagos de administradores</Badge>
+                      ) : null}
 
                       <div className="team-member-controls">
                         <Select
@@ -628,6 +677,22 @@ export function TeamAccessPage({ condominiumId, condominiumName, session }: Prop
                         >
                           Quitar acceso
                         </Button>
+
+                        {approvalPolicy?.can_designate &&
+                        member.status === 'active' &&
+                        member.role === 'condominium_admin' ? (
+                          <Button
+                            disabled={busy}
+                            onClick={() => void toggleDesignation(member)}
+                            size="sm"
+                            type="button"
+                            variant="secondary"
+                          >
+                            {member.payment_approval_designated
+                              ? 'Retirar autorización de pagos'
+                              : 'Autorizar aprobación de pagos'}
+                          </Button>
+                        ) : null}
                       </div>
 
                       {isLastAdministrator ? (
