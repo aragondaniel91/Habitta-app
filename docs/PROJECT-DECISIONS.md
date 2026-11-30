@@ -55,7 +55,8 @@ Decisión del fundador del 30 de noviembre de 2026 (HAB-629). Amplía la regla d
 
 Precisiones confirmadas por el fundador para la regla 3:
 
-- El administrador principal es el propietario de la organización.
+- El administrador principal es el propietario de la organización. Tiene autoridad para designar administradores autorizados en los condominios de su organización.
+- Para contar los administradores de un condominio solo cuentan quienes ejercen ese rol en él (`condominium_admin`). El propietario de la organización cuenta únicamente si también es administrador de ese condominio, nunca automáticamente por ser propietario (precisión del fundador, 30 de noviembre de 2026).
 - Pueden aprobar los administradores que el principal designó y el propio principal, nunca el autor del pago.
 - Un administrador no designado no puede aprobar el pago de otro administrador.
 - La regla aplica solo a pagos registrados por un administrador; los pagos de residentes siguen como antes.

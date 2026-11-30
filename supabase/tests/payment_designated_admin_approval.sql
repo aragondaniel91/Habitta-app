@@ -1,5 +1,5 @@
 begin;
-select plan(40);
+select plan(46);
 
 -- HAB-629 founder decision, rule 3: with several administrators and no payment_reviewer, a
 -- payment registered by an administrator needs another administrator authorized by the principal
@@ -14,6 +14,9 @@ select plan(40);
 --   S  resident (owner) of C1
 --   X  designated condominium_admin of C3, a condominium of another organization (rule 5)
 -- C2 is another condominium of org 1 whose only administrator is O (owner + admin = one person).
+-- C4 is a condominium of org 1 where O is NOT a member: its only condominium_admin is G. The owner
+-- keeps the authority to designate there, but is not counted as one of its administrators
+-- (founder clarification, 30-nov-2026).
 
 insert into auth.users(id, instance_id, aud, role, email, encrypted_password, created_at, updated_at)
 select id::uuid, '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated',
@@ -25,7 +28,8 @@ from (values
   ('86290000-0000-0000-0000-00000000000d', 'not-designated@hab629.test'),
   ('86290000-0000-0000-0000-00000000000e', 'reviewer@hab629.test'),
   ('86290000-0000-0000-0000-00000000000f', 'resident@hab629.test'),
-  ('86290000-0000-0000-0000-000000000010', 'foreign-admin@hab629.test')
+  ('86290000-0000-0000-0000-000000000010', 'foreign-admin@hab629.test'),
+  ('86290000-0000-0000-0000-000000000011', 'c4-admin@hab629.test')
 ) as fixture_users(id, email);
 
 insert into public.organizations(id, name, created_by) values
@@ -38,7 +42,8 @@ insert into public.organization_memberships(organization_id, user_id, role) valu
 insert into public.condominiums(id, organization_id, name, created_by) values
   ('86292000-0000-0000-0000-000000000001', '86291000-0000-0000-0000-000000000001', 'HAB-629 C1', '86290000-0000-0000-0000-00000000000a'),
   ('86292000-0000-0000-0000-000000000002', '86291000-0000-0000-0000-000000000001', 'HAB-629 C2', '86290000-0000-0000-0000-00000000000a'),
-  ('86292000-0000-0000-0000-000000000003', '86291000-0000-0000-0000-000000000002', 'HAB-629 C3', '86290000-0000-0000-0000-000000000010');
+  ('86292000-0000-0000-0000-000000000003', '86291000-0000-0000-0000-000000000002', 'HAB-629 C3', '86290000-0000-0000-0000-000000000010'),
+  ('86292000-0000-0000-0000-000000000004', '86291000-0000-0000-0000-000000000001', 'HAB-629 C4', '86290000-0000-0000-0000-00000000000a');
 
 insert into public.condominium_memberships(condominium_id, user_id, role) values
   ('86292000-0000-0000-0000-000000000001', '86290000-0000-0000-0000-00000000000a', 'condominium_admin'),
@@ -47,7 +52,8 @@ insert into public.condominium_memberships(condominium_id, user_id, role) values
   ('86292000-0000-0000-0000-000000000001', '86290000-0000-0000-0000-00000000000d', 'condominium_admin'),
   ('86292000-0000-0000-0000-000000000001', '86290000-0000-0000-0000-00000000000f', 'owner'),
   ('86292000-0000-0000-0000-000000000002', '86290000-0000-0000-0000-00000000000a', 'condominium_admin'),
-  ('86292000-0000-0000-0000-000000000003', '86290000-0000-0000-0000-000000000010', 'condominium_admin');
+  ('86292000-0000-0000-0000-000000000003', '86290000-0000-0000-0000-000000000010', 'condominium_admin'),
+  ('86292000-0000-0000-0000-000000000004', '86290000-0000-0000-0000-000000000011', 'condominium_admin');
 
 -- X is designated in C3 (set directly: the fixture is not testing the designation RPC here).
 update public.condominium_memberships
@@ -58,7 +64,8 @@ where condominium_id = '86292000-0000-0000-0000-000000000003'
 
 insert into public.units(id, condominium_id, code, type, created_by) values
   ('86293000-0000-0000-0000-000000000001', '86292000-0000-0000-0000-000000000001', 'H629-1', 'apartment', '86290000-0000-0000-0000-00000000000a'),
-  ('86293000-0000-0000-0000-000000000002', '86292000-0000-0000-0000-000000000002', 'H629-2', 'apartment', '86290000-0000-0000-0000-00000000000a');
+  ('86293000-0000-0000-0000-000000000002', '86292000-0000-0000-0000-000000000002', 'H629-2', 'apartment', '86290000-0000-0000-0000-00000000000a'),
+  ('86293000-0000-0000-0000-000000000004', '86292000-0000-0000-0000-000000000004', 'H629-4', 'apartment', '86290000-0000-0000-0000-000000000011');
 
 insert into public.condominium_payment_methods(
   id, condominium_id, method_type, display_name, currency_code, instructions,
@@ -67,9 +74,12 @@ insert into public.condominium_payment_methods(
   ('86294000-0000-0000-0000-000000000001', '86292000-0000-0000-0000-000000000001', 'cash',
    'HAB-629 Cash C1', 'USD', 'Caja', false, false, true, '86290000-0000-0000-0000-00000000000a'),
   ('86294000-0000-0000-0000-000000000002', '86292000-0000-0000-0000-000000000002', 'cash',
-   'HAB-629 Cash C2', 'USD', 'Caja', false, false, true, '86290000-0000-0000-0000-00000000000a');
+   'HAB-629 Cash C2', 'USD', 'Caja', false, false, true, '86290000-0000-0000-0000-00000000000a'),
+  ('86294000-0000-0000-0000-000000000004', '86292000-0000-0000-0000-000000000004', 'cash',
+   'HAB-629 Cash C4', 'USD', 'Caja', false, false, true, '86290000-0000-0000-0000-000000000011');
 
 -- P1, P2: registered by A. P3: by the resident S. P4: by the principal O. P5: by O in C2.
+-- P6: by G in C4.
 insert into public.payments(
   id, condominium_id, unit_id, submitted_by_user_id, payment_method_id, status, payment_date,
   original_amount, original_currency_code, payer_name, idempotency_key, submitted_at
@@ -83,7 +93,9 @@ insert into public.payments(
   ('86295000-0000-0000-0000-000000000004', '86292000-0000-0000-0000-000000000001', '86293000-0000-0000-0000-000000000001',
    '86290000-0000-0000-0000-00000000000a', '86294000-0000-0000-0000-000000000001', 'submitted', current_date, 40.00, 'USD', 'P4', 'hab629-p4', now()),
   ('86295000-0000-0000-0000-000000000005', '86292000-0000-0000-0000-000000000002', '86293000-0000-0000-0000-000000000002',
-   '86290000-0000-0000-0000-00000000000a', '86294000-0000-0000-0000-000000000002', 'submitted', current_date, 50.00, 'USD', 'P5', 'hab629-p5', now());
+   '86290000-0000-0000-0000-00000000000a', '86294000-0000-0000-0000-000000000002', 'submitted', current_date, 50.00, 'USD', 'P5', 'hab629-p5', now()),
+  ('86295000-0000-0000-0000-000000000006', '86292000-0000-0000-0000-000000000004', '86293000-0000-0000-0000-000000000004',
+   '86290000-0000-0000-0000-000000000011', '86294000-0000-0000-0000-000000000004', 'submitted', current_date, 60.00, 'USD', 'P6', 'hab629-p6', now());
 
 -- ---------------------------------------------------------------- policy read model
 set local role authenticated;
@@ -229,6 +241,46 @@ select is(
   null,
   'the sole administrator may still approve their own registration (rule 1)'
 );
+
+-- ---------------------------------------------------------------- owner without the role in C4
+select is(
+  (public.get_payment_approval_policy('86292000-0000-0000-0000-000000000004') ->> 'can_designate')::boolean,
+  true,
+  'the owner keeps the authority to designate where it is not a condominium_admin'
+);
+select lives_ok(
+  $$select public.set_payment_approval_designation('86292000-0000-0000-0000-000000000004', '86290000-0000-0000-0000-000000000011', true)$$,
+  'the owner can designate the administrator of a condominium where it holds no role'
+);
+
+select set_config('request.jwt.claim.sub', '86290000-0000-0000-0000-000000000011', true);
+select is(
+  public.get_payment_approval_policy('86292000-0000-0000-0000-000000000004') ->> 'mode',
+  'sole_administrator',
+  'an owner without condominium_admin in C4 does not turn G into one of several administrators'
+);
+select is(
+  (public.get_payment_approval_policy('86292000-0000-0000-0000-000000000004') ->> 'administrator_count')::int,
+  1,
+  'only members exercising condominium_admin are counted as administrators'
+);
+select is(
+  public.payment_approval_requirement('86292000-0000-0000-0000-000000000004', '86295000-0000-0000-0000-000000000006'),
+  null,
+  'the sole condominium_admin of C4 may approve their own registration (rule 1)'
+);
+
+-- In C1 the owner does exercise condominium_admin, so it is counted there.
+select is(
+  (select count(*) from public.condominium_memberships
+   where condominium_id = '86292000-0000-0000-0000-000000000001'
+     and user_id = '86290000-0000-0000-0000-00000000000a'
+     and role = 'condominium_admin'),
+  1::bigint,
+  'the C1 count of four includes the owner only through its own condominium_admin membership'
+);
+
+select set_config('request.jwt.claim.sub', '86290000-0000-0000-0000-00000000000a', true);
 
 -- ---------------------------------------------------------------- the author stays excluded
 select lives_ok(

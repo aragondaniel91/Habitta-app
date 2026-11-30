@@ -12,11 +12,13 @@
 -- payment_reviewer exists only the author is blocked. This migration adds rule 3.
 --
 -- Interpretation confirmed by the founder for rule 3:
---   * The principal administrator is the existing organization_owner role.
---   * "Administrators" of a condominium are the users who can manage it: its condominium_admin
---     members plus the owners of its organization (the same set can_manage_condominium_structure
---     authorizes). The usual onboarding makes the owner a condominium_admin too, so that person
---     counts once.
+--   * The principal administrator is the existing organization_owner role. It has the authority
+--     to designate authorized approvers in every condominium of its organization.
+--   * "Administrators" of a condominium are only the users who exercise that role there: its
+--     condominium_admin members. The organization owner counts as an administrator only when it
+--     also holds condominium_admin in that condominium, never merely for being the owner
+--     (founder clarification, 30-nov-2026). The usual onboarding makes the owner a
+--     condominium_admin, so in that case it counts, once.
 --   * The rule applies only to payments registered by an administrator; resident payments keep
 --     their current approval path.
 --   * Authorized approvers are the principal (organization owner) and the condominium_admin
@@ -83,7 +85,8 @@ before update of role on public.condominium_memberships
 for each row
 execute function public.clear_payment_approval_designation_on_role_change();
 
--- Is the user an administrator of the condominium (condominium_admin or organization owner)?
+-- Does the user exercise the administrator role in this condominium? Only a condominium_admin
+-- membership counts; being the organization owner does not by itself.
 create or replace function public.is_condominium_administrator(target uuid, target_user uuid)
 returns boolean
 language sql
@@ -92,21 +95,11 @@ security definer
 set search_path = public
 set row_security = off
 as $$
-  select target_user is not null and (
-    exists (
-      select 1 from public.condominium_memberships cm
-      where cm.condominium_id = target
-        and cm.user_id = target_user
-        and cm.role = 'condominium_admin'::public.condominium_role
-    )
-    or exists (
-      select 1
-      from public.condominiums c
-      join public.organization_memberships om on om.organization_id = c.organization_id
-      where c.id = target
-        and om.user_id = target_user
-        and om.role = 'organization_owner'::public.organization_role
-    )
+  select target_user is not null and exists (
+    select 1 from public.condominium_memberships cm
+    where cm.condominium_id = target
+      and cm.user_id = target_user
+      and cm.role = 'condominium_admin'::public.condominium_role
   );
 $$;
 
@@ -118,22 +111,14 @@ security definer
 set search_path = public
 set row_security = off
 as $$
-  select count(distinct administrators.user_id)
-  from (
-    select cm.user_id
-    from public.condominium_memberships cm
-    where cm.condominium_id = target
-      and cm.role = 'condominium_admin'::public.condominium_role
-    union
-    select om.user_id
-    from public.condominiums c
-    join public.organization_memberships om on om.organization_id = c.organization_id
-    where c.id = target
-      and om.role = 'organization_owner'::public.organization_role
-  ) administrators;
+  select count(distinct cm.user_id)
+  from public.condominium_memberships cm
+  where cm.condominium_id = target
+    and cm.role = 'condominium_admin'::public.condominium_role;
 $$;
 
--- Authorized approver under rule 3: the principal, or a designated condominium_admin.
+-- Authorized approver under rule 3: the principal (its authority does not depend on holding
+-- condominium_admin), or a condominium_admin the principal designated.
 create or replace function public.is_authorized_payment_approver(target uuid, target_user uuid)
 returns boolean
 language sql
