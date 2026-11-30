@@ -23,6 +23,8 @@ const normalizeJsonBody = (body: BodyInit | null | undefined, preserveEmptyStrin
 export const paymentFailureMessages: Record<string, string> = {
   'independent payment approval required':
     'Requiere aprobaci\u00f3n de otro revisor independiente.',
+  'designated payment approver required':
+    'Requiere aprobación de otro administrador autorizado por el propietario de la organización.',
   'payment cannot be submitted':
     'Este pago ya no está en borrador ni devuelto para corrección, así que no puede enviarse otra vez. Actualiza la lista para ver su estado actual.',
   'payment reference required':

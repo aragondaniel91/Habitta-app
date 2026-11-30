@@ -43,6 +43,24 @@ Al separar, ambas restricciones se levantan juntas: se activa el correo de produ
 
 > Nota para quien edite `apps/api/wrangler.jsonc`: pese a la extensión `.jsonc`, el archivo **no admite comentarios**. Los dos validadores que lo leen (`validate-notifications-config.mjs` y `validate-development-release.mjs`) solo eliminan comas finales antes de `JSON.parse`, así que un comentario `//` rompe CI.
 
+## Aprobación de pagos registrados por administradores
+
+Decisión del fundador del 30 de noviembre de 2026 (HAB-629). Amplía la regla del 31 de octubre de 2026 registrada en el issue #629.
+
+1. Un administrador sin revisor de pagos puede aprobar su propio registro.
+2. Un administrador con revisor de pagos requiere la aprobación del revisor.
+3. Varios administradores sin revisor de pagos requieren la aprobación de otro administrador autorizado, designado por el administrador principal.
+4. Varios administradores con revisor de pagos requieren la aprobación del revisor.
+5. Los revisores de otros condominios no intervienen.
+
+Precisiones confirmadas por el fundador para la regla 3:
+
+- El administrador principal es el propietario de la organización.
+- Pueden aprobar los administradores que el principal designó y el propio principal, nunca el autor del pago.
+- Un administrador no designado no puede aprobar el pago de otro administrador.
+- La regla aplica solo a pagos registrados por un administrador; los pagos de residentes siguen como antes.
+- Las reglas 2 y 4 mantienen el comportamiento vigente: con un revisor, quien queda bloqueado es el autor.
+
 ## Stack
 
 - Aplicación web: React + Vite + TypeScript

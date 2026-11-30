@@ -28,13 +28,17 @@ if (!localHosts.has(target.hostname) || target.port !== '54321') {
 const ids = {
   organization: '11111111-1111-4111-8111-111111111111',
   crossOrganization: '11111111-1111-4111-8111-111111111112',
+  // HAB-629: its own organization so its owner never becomes an administrator of the others.
+  multiAdminOrganization: '11111111-1111-4111-8111-111111111113',
   primaryCondominium: '22222222-2222-4222-8222-222222222221',
   isolationCondominium: '22222222-2222-4222-8222-222222222222',
   crossOrganizationCondominium: '22222222-2222-4222-8222-222222222223',
+  multiAdminCondominium: '22222222-2222-4222-8222-222222222224',
   primaryUnitA101: '33333333-3333-4333-8333-333333333331',
   primaryUnitA102: '33333333-3333-4333-8333-333333333332',
   isolationUnitB201: '33333333-3333-4333-8333-333333333333',
   crossOrganizationUnitC301: '33333333-3333-4333-8333-333333333334',
+  multiAdminUnitD401: '33333333-3333-4333-8333-333333333335',
   payerPerson: '44444444-4444-4444-8444-444444444441',
   additionalRecipientPerson: '44444444-4444-4444-8444-444444444442',
   unrelatedRecipientPerson: '44444444-4444-4444-8444-444444444443',
@@ -54,6 +58,7 @@ const organizationForCondominium = (key) => {
   )?.organization;
   if (organization === 'primary') return ids.organization;
   if (organization === 'external') return ids.crossOrganization;
+  if (organization === 'multiAdmin') return ids.multiAdminOrganization;
   fail(`Unknown E2E organization for condominium ${key}`);
 };
 
@@ -115,6 +120,10 @@ const familyResidentId = usersByKey.get('familyResident')?.id;
 const authorizedResidentId = usersByKey.get('authorizedResident')?.id;
 const isolationUserId = usersByKey.get('isolationUser')?.id;
 const crossOrganizationUserId = usersByKey.get('crossOrganizationUser')?.id;
+const multiAdminOwnerId = usersByKey.get('multiAdminOwner')?.id;
+const multiAdminAuthorId = usersByKey.get('multiAdminAuthor')?.id;
+const multiAdminDelegateId = usersByKey.get('multiAdminDelegate')?.id;
+const multiAdminOtherId = usersByKey.get('multiAdminOther')?.id;
 if (
   ![
     adminId,
@@ -126,6 +135,10 @@ if (
     authorizedResidentId,
     isolationUserId,
     crossOrganizationUserId,
+    multiAdminOwnerId,
+    multiAdminAuthorId,
+    multiAdminDelegateId,
+    multiAdminOtherId,
   ].every(Boolean)
 ) {
   fail('Supabase did not return every required auth user id');
@@ -141,6 +154,19 @@ await insert('organizations', {
   id: ids.crossOrganization,
   name: `Habitta Cross Organization E2E [${fixture.fixtureId}]`,
   created_by: crossOrganizationUserId,
+});
+
+// HAB-629: an organization whose owner (the principal administrator) authorizes other
+// administrators to approve payments. Only this organization has an owner in the fixture.
+await insert('organizations', {
+  id: ids.multiAdminOrganization,
+  name: `Habitta Multi Admin E2E [${fixture.fixtureId}]`,
+  created_by: multiAdminOwnerId,
+});
+await insert('organization_memberships', {
+  organization_id: ids.multiAdminOrganization,
+  user_id: multiAdminOwnerId,
+  role: 'organization_owner',
 });
 
 const createdCondominiums = await insert('condominiums', [
@@ -161,6 +187,12 @@ const createdCondominiums = await insert('condominiums', [
     organization_id: organizationForCondominium('crossOrganization'),
     name: fixture.condominiums.find(({ key }) => key === 'crossOrganization').name,
     created_by: crossOrganizationUserId,
+  },
+  {
+    id: ids.multiAdminCondominium,
+    organization_id: organizationForCondominium('multiAdmin'),
+    name: fixture.condominiums.find(({ key }) => key === 'multiAdmin').name,
+    created_by: multiAdminOwnerId,
   },
 ]);
 
@@ -199,6 +231,27 @@ await insert('condominium_memberships', [
     user_id: crossOrganizationUserId,
     role: 'condominium_admin',
   },
+  // Four administrators and no payment_reviewer: HAB-629 rule 3 applies.
+  {
+    condominium_id: ids.multiAdminCondominium,
+    user_id: multiAdminOwnerId,
+    role: 'condominium_admin',
+  },
+  {
+    condominium_id: ids.multiAdminCondominium,
+    user_id: multiAdminAuthorId,
+    role: 'condominium_admin',
+  },
+  {
+    condominium_id: ids.multiAdminCondominium,
+    user_id: multiAdminDelegateId,
+    role: 'condominium_admin',
+  },
+  {
+    condominium_id: ids.multiAdminCondominium,
+    user_id: multiAdminOtherId,
+    role: 'condominium_admin',
+  },
 ]);
 
 await insert('units', [
@@ -229,6 +282,13 @@ await insert('units', [
     code: 'E2E-C301',
     type: 'apartment',
     created_by: crossOrganizationUserId,
+  },
+  {
+    id: ids.multiAdminUnitD401,
+    condominium_id: ids.multiAdminCondominium,
+    code: 'E2E-D401',
+    type: 'apartment',
+    created_by: multiAdminOwnerId,
   },
 ]);
 
