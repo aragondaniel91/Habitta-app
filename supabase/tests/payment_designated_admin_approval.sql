@@ -270,7 +270,9 @@ select is(
   'the sole condominium_admin of C4 may approve their own registration (rule 1)'
 );
 
--- In C1 the owner does exercise condominium_admin, so it is counted there.
+-- In C1 the owner does exercise condominium_admin, so it is counted there. Read as O: under RLS a
+-- member only sees its own memberships.
+select set_config('request.jwt.claim.sub', '86290000-0000-0000-0000-00000000000a', true);
 select is(
   (select count(*) from public.condominium_memberships
    where condominium_id = '86292000-0000-0000-0000-000000000001'
@@ -279,8 +281,6 @@ select is(
   1::bigint,
   'the C1 count of four includes the owner only through its own condominium_admin membership'
 );
-
-select set_config('request.jwt.claim.sub', '86290000-0000-0000-0000-00000000000a', true);
 
 -- ---------------------------------------------------------------- the author stays excluded
 select lives_ok(
