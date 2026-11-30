@@ -139,10 +139,17 @@ as $$
   );
 $$;
 
--- Whether the author was an administrator is fixed when the payment is registered. A row created
--- before this migration keeps null and falls back to the author's current role.
+-- Whether the author was an administrator is fixed when the payment is registered and never
+-- changes afterwards: a later role change of the author cannot move a payment to another rule.
 alter table public.payments
   add column if not exists submitted_by_administrator boolean;
+
+comment on column public.payments.submitted_by_administrator is
+  'HAB-629: whether the author was a condominium_admin of the condominium when the payment was '
+  'registered. Captured on insert and write-once. Payments pending approval when the column was '
+  'introduced were initialized from the team access history, or from the author role at migration '
+  'time when that history records no later change. Payments already finalized (approved, rejected, '
+  'reversed) at that moment keep null; the approval rule never reads them.';
 
 create or replace function public.capture_payment_submitter_administrator()
 returns trigger
@@ -156,7 +163,10 @@ begin
     new.submitted_by_administrator :=
       public.is_condominium_administrator(new.condominium_id, new.submitted_by_user_id);
   else
-    new.submitted_by_administrator := old.submitted_by_administrator;
+    -- Write-once: a captured value never changes. Only a row without a value (one registered
+    -- before this migration) can receive one, which is what the initialization below does.
+    new.submitted_by_administrator :=
+      coalesce(old.submitted_by_administrator, new.submitted_by_administrator);
   end if;
   return new;
 end;
@@ -168,10 +178,102 @@ before insert or update on public.payments
 for each row
 execute function public.capture_payment_submitter_administrator();
 
+-- Was the author a condominium_admin of the condominium when it registered the payment?
+-- Evidence comes from condominium_team_access_events (HAB-167), the audited history of role
+-- changes, suspensions, reactivations and removals. The first such event after the registration
+-- tells the membership state at registration time:
+--   * role_changed / suspended: from_role is the active role right before the event;
+--   * reactivated: the author was suspended, so it held no active role;
+--   * removed: from_role is the active role unless the author was already suspended.
+-- Without a later event, the role has not changed since the registration, so the role at
+-- migration time is used (documented fallback; it is also the only option for changes made before
+-- HAB-167 introduced the history).
+create or replace function public.payment_submitter_was_administrator_at(
+  target uuid,
+  submitter uuid,
+  registered_at timestamptz
+)
+returns boolean
+language plpgsql
+stable
+set search_path = public
+as $$
+declare
+  next_event public.condominium_team_access_events;
+  previous_event public.condominium_team_access_events;
+begin
+  select * into next_event
+  from public.condominium_team_access_events e
+  where e.condominium_id = target
+    and e.user_id = submitter
+    and e.event_type in ('role_changed', 'suspended', 'reactivated', 'removed')
+    and e.occurred_at > registered_at
+  order by e.occurred_at, e.id
+  limit 1;
+
+  if next_event.id is null then
+    return public.is_condominium_administrator(target, submitter);
+  end if;
+
+  if next_event.event_type = 'reactivated' then
+    return false;
+  end if;
+
+  if next_event.event_type = 'removed' then
+    select * into previous_event
+    from public.condominium_team_access_events e
+    where e.condominium_id = target
+      and e.user_id = submitter
+      and e.event_type in ('role_changed', 'suspended', 'reactivated', 'removed')
+      and e.occurred_at <= registered_at
+    order by e.occurred_at desc, e.id desc
+    limit 1;
+    if previous_event.event_type = 'suspended' then
+      return false;
+    end if;
+  end if;
+
+  return next_event.from_role is not distinct from 'condominium_admin'::public.condominium_role;
+end;
+$$;
+
+-- Initializes the payments that are still pending approval and have no captured value. Finalized
+-- payments, receipts and ledger entries are not touched. Returns the number of payments updated;
+-- running it again is a no-op.
+create or replace function public.initialize_pending_payment_submitter_administrator()
+returns integer
+language plpgsql
+set search_path = public
+as $$
+declare
+  updated integer;
+begin
+  update public.payments p
+  set submitted_by_administrator = public.payment_submitter_was_administrator_at(
+    p.condominium_id, p.submitted_by_user_id, p.created_at
+  )
+  where p.submitted_by_administrator is null
+    and p.status in ('draft', 'submitted', 'under_review', 'correction_requested');
+  get diagnostics updated = row_count;
+  return updated;
+end;
+$$;
+
+select public.initialize_pending_payment_submitter_administrator();
+
+-- From here on a payment that can still be approved always carries the captured condition.
+alter table public.payments
+  drop constraint if exists payments_submitted_by_administrator_pending_check;
+alter table public.payments
+  add constraint payments_submitted_by_administrator_pending_check check (
+    submitted_by_administrator is not null
+    or status in ('approved', 'rejected', 'reversed')
+  );
+
 -- Single source of truth for the founder's rules. Returns null when the approver may approve, or
 -- the domain reason that blocks the approval. Only the condominium's own memberships count
--- (rule 5). submitter_was_administrator is the condition captured at registration; null (a
--- payment older than this migration) falls back to the author's current role.
+-- (rule 5). submitter_was_administrator is the condition captured at registration. It is never
+-- null for a payment that can be approved (check constraint); a null fails closed.
 create or replace function public.payment_approval_block_reason(
   target uuid,
   submitter uuid,
@@ -190,10 +292,10 @@ declare
   has_eligible_reviewer boolean;
   administrator_count bigint;
 begin
-  by_administrator := coalesce(
-    submitter_was_administrator,
-    public.is_condominium_administrator(target, submitter)
-  );
+  if submitter_was_administrator is null then
+    raise exception using errcode = '42501', message = 'payment approval context missing';
+  end if;
+  by_administrator := submitter_was_administrator;
 
   select exists (
     select 1 from public.condominium_memberships cm
@@ -250,11 +352,18 @@ $$;
 revoke all on function
   public.clear_payment_approval_designation_on_role_change(),
   public.capture_payment_submitter_administrator(),
+  public.payment_submitter_was_administrator_at(uuid, uuid, timestamptz),
+  public.initialize_pending_payment_submitter_administrator(),
   public.is_condominium_administrator(uuid, uuid),
   public.count_condominium_administrators(uuid),
   public.is_authorized_payment_approver(uuid, uuid),
   public.payment_approval_block_reason(uuid, uuid, boolean, uuid)
   from public, anon, authenticated;
+-- One-off initialization helpers: no client or service caller needs them.
+revoke all on function
+  public.payment_submitter_was_administrator_at(uuid, uuid, timestamptz),
+  public.initialize_pending_payment_submitter_administrator()
+  from service_role;
 grant execute on function
   public.is_condominium_administrator(uuid, uuid),
   public.count_condominium_administrators(uuid),
