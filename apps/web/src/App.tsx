@@ -11,6 +11,11 @@ import {
 import { PasswordRecoveryGate, SignInGate } from './components/PasswordAuthExperience';
 import { ModuleLoading } from './components/ui';
 import { ModuleRecoveryBoundary } from './components/ModuleRecoveryBoundary';
+import { InactivitySessionGuard } from './features/session/InactivitySessionGuard';
+import {
+  INACTIVITY_SIGN_OUT_MESSAGE,
+  useInactivitySignOutNotice,
+} from './features/session/inactivity-notice';
 import { apiRequest } from './lib/api';
 import {
   directoryDetailHref,
@@ -137,7 +142,21 @@ function invitationTokenFromPath(pathname: string) {
   }
 }
 
+/**
+ * The inactivity guard sits beside the workspace rather than inside it, so every signed-in screen
+ * (onboarding, invitations, recovery, modules) shares one 10-minute idle policy.
+ */
 export default function App() {
+  return (
+    <>
+      <HabittaApp />
+      {supabase ? <InactivitySessionGuard auth={supabase.auth} /> : null}
+    </>
+  );
+}
+
+function HabittaApp() {
+  const signedOutForInactivity = useInactivitySignOutNotice();
   const [session, setSession] = useState<Session | null>(null);
   const [authResolved, setAuthResolved] = useState(false);
   const [passwordRecoveryMode, setPasswordRecoveryMode] = useState(
@@ -333,7 +352,9 @@ export default function App() {
                 tone: 'error',
                 text: 'El enlace de recuperación venció o ya fue utilizado. Solicita uno nuevo.',
               }
-            : null
+            : signedOutForInactivity
+              ? { tone: 'info', text: INACTIVITY_SIGN_OUT_MESSAGE }
+              : null
         }
         initialMode={expiredRecoveryLink ? 'forgot' : 'sign-in'}
       />
