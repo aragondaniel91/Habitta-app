@@ -1,0 +1,107 @@
+{
+  "project": "release-a-required",
+  "required": [
+    {
+      "file": "financial-admin-create-wizard.spec.ts",
+      "title": "administrador envía pago por cuota mediante asistente compartido",
+      "reason": "Puntos 7 y 9"
+    },
+    {
+      "file": "financial-admin-payment-proof-evidence.spec.ts",
+      "title": "administrator sees real submitted proof, payer comments and reference in review",
+      "reason": "Puntos 5 y 7"
+    },
+    {
+      "file": "financial-admin-review-ux.spec.ts",
+      "title": "prioriza pendientes, filtra por estado y permite revisión central sin modificar saldos",
+      "reason": "Punto 3"
+    },
+    {
+      "file": "financial-payment-metrics-authoritative.spec.ts",
+      "title": "keeps pending cards and review badges complete when loaded review rows are incomplete",
+      "reason": "Puntos 2 y 3"
+    },
+    {
+      "file": "financial-payment-metrics-authoritative.spec.ts",
+      "title": "does not substitute loaded queue count when authoritative summary fails",
+      "reason": "Puntos 2 y 3"
+    },
+    {
+      "file": "financial-payment-review-global.spec.ts",
+      "title": "48 pagos se distribuyen en 5 páginas y conservan filtros en móvil",
+      "reason": "Punto 3 y HAB-629"
+    },
+    {
+      "file": "financial-payment-review-global.spec.ts",
+      "title": "rechaza la visualización al recibir 403, sin fuga de registros",
+      "reason": "Punto 3 y HAB-629"
+    },
+    {
+      "file": "financial-community-directory-deep-links.spec.ts",
+      "title": "abre perfil autorizado desde una unidad y regresa a la unidad sin perder el condominio",
+      "reason": "Navegación y aislamiento del alcance publicado"
+    },
+    {
+      "file": "financial-community-directory-deep-links.spec.ts",
+      "title": "un identificador ajeno no revela perfiles ni unidades",
+      "reason": "Navegación y aislamiento del alcance publicado"
+    },
+    {
+      "file": "financial-community-directory-deep-links.spec.ts",
+      "title": "muestra recuperación en vez de pantalla blanca si el módulo Personas no puede descargarse",
+      "reason": "Navegación y aislamiento del alcance publicado"
+    },
+    {
+      "file": "financial-payment-history-backend.spec.ts",
+      "title": "Movimientos consulta al servidor por búsqueda y orden de unidad/método",
+      "reason": "Regresión de Movimientos"
+    },
+    {
+      "file": "financial-payment-history-error-recovery.spec.ts",
+      "title": "Movimientos no presenta resultados parciales si falla la consulta global; permite reintentar",
+      "reason": "Regresión de Movimientos"
+    },
+    {
+      "file": "financial-payment-movements-pagination.spec.ts",
+      "title": "48 pagos se reparten en 5 páginas con filtros globales y móvil",
+      "reason": "Regresión de Movimientos"
+    },
+    {
+      "file": "financial-payment-movements-pagination.spec.ts",
+      "title": "57 pagos: el total global aparece inmediatamente sin Cargar más",
+      "reason": "Regresión de Movimientos"
+    },
+    {
+      "file": "financial-payment-column-controls.spec.ts",
+      "title": "Movimientos: encabezados ordenables, filtros y paginación responsive",
+      "reason": "Regresión de Movimientos y Revisión"
+    },
+    {
+      "file": "financial-payment-column-controls.spec.ts",
+      "title": "Revisión: columnas visibles y filtros de unidad, fecha y estado",
+      "reason": "Regresión de Movimientos y Revisión"
+    }
+  ],
+  "excluded": [
+    {
+      "file": "financial-payments-scoped-performance.spec.ts",
+      "title": "Pagos inicia sin leer todas las cuotas; solicita saldos sólo al elegir unidad",
+      "reason": "Punto 6 del piloto, lote C: fuera de Release A."
+    },
+    {
+      "file": "financial-payment-methods-centered.spec.ts",
+      "title": "métodos de pago: tabla accesible, acciones CRUD y modales centrados",
+      "reason": "Punto 10 del piloto, lote C: fuera de Release A."
+    },
+    {
+      "file": "financial-shared-centered-modals.spec.ts",
+      "title": "shared finance drawers render as centered Habitta dialogs on desktop and mobile",
+      "reason": "Puntos 10 y 27 del piloto, lote C: fuera de Release A."
+    },
+    {
+      "file": "financial-readiness.spec.ts",
+      "title": "el administrador autenticado puede abrir cuotas y pagos",
+      "reason": "Comprobación de arranque contra un E2E_BASE_URL externo; los casos autenticados ya abren Cuotas y Pagos."
+    }
+  ]
+}
