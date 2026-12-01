@@ -18,15 +18,16 @@ De las 12 migraciones añadidas entre el Worker y `main`, 11 constan ya aplicada
 
 ### Candidato
 
-- Base publicada: `21b9a41c` (204 migraciones).
-- Candidato para revisión: `f5da448ecfb2a5c4ad2a36dabdcc6490042357c6` (local, árbol `667ca2b66895df78bcc11d40ddd39f29729f11f1`) = `21b9a41c` + #617 (`3b1dd62b`), 205 migraciones.
-- Por qué #617: `capture_assembly_eligibility` conserva EXECUTE de `anon` y `authenticated` sin autorización propia. El PR demuestra la captura del padrón de otro condominio. Solo cambia ACL, migración `20261030010000`.
-- Orden: `20261030010000` es anterior a `20261130120000`. Deben publicarse juntas o #617 antes: si HAB-629 se aplica sola, `supabase db push` rechazará después #617 por orden, salvo `--include-all`.
-- El SHA definitivo será el de `main` tras integrar #617, con el mismo árbol y 4/4 propios.
+- Base publicada: `21b9a41c` (204 migraciones, 65 commits sobre producción).
+- Candidato v2, local: `48f5dea6df3667ad4615fafac653d70caf0a0288`, árbol `3fa291d529d029a6c95eaca54a3e1ec661093179` = `21b9a41c` + #617 con pruebas ampliadas (`978d0ce3`) + rollback del workflow (`949dc185`). 205 migraciones.
+- Sustituye a `f5da448e`, revisado por Codex (`mem_I4rx7Qo5mdck`, NO-GO). Producto y migraciones son idénticos; cambian el workflow de release, su prueba y el pgTAP de #617.
+- #617 corrige un P1 (Codex): `capture_assembly_eligibility` es alcanzable por `anon` y `authenticated` bajo las ACL estándar. Una captura prematura con votantes bloquea el inicio legítimo. Exposición productiva inferida; comprobar con la consulta 4.
+- Orden: `20261030010000` y después `20261130120000`. Si HAB-629 se aplica sola, la CLI 2.84.2 rechaza después #617 sin `--include-all` (confirmado por Codex).
+- El SHA y el número de commits definitivos serán los de `main` tras integrar; exigen CI 4/4 y reverificación propias.
 
 ### Alcance real
 
-El workflow publica el SHA completo; no selecciona puntos. Incluye los 65 commits: puntos 2, 3, 4, 5, 7, 12 y 26, HAB-629, cierre por inactividad (#636), y partes de 1, 6, 9, 13, 14, 23, 29, 30 y del directorio de edificios y Junta (#545, #559). `VITE_ENABLE_BOARD_GROUPS_PREVIEW` no se define en el workflow; confirmar `false` en el build.
+El workflow publica el SHA completo; no selecciona puntos. Incluye los 65 commits: puntos 2, 3, 4, 5, 7, 12 y 26, HAB-629, cierre por inactividad (#636), y partes de 1, 6, 9, 13, 14, 23, 29, 30 y del directorio de edificios y Junta (#545, #559). El candidato fija `VITE_ENABLE_BOARD_GROUPS_PREVIEW=false` en el build; comprobar el artefacto.
 
 ### Comprobaciones previas en producción (solo lectura, operador autorizado)
 
@@ -37,7 +38,7 @@ select count(*), max(version) from supabase_migrations.schema_migrations;
 -- 2. Pagos que inicializa HAB-629.
 select status, count(*) from public.payments
 where status in ('draft','submitted','under_review','correction_requested') group by 1;
--- 3. Condominios que pasan a la regla 3 y si alguien puede designar.
+-- 3. Solo cribado por condominio (Codex: puede dar falsos negativos por pago).
 select c.id,
   count(distinct cm.user_id) filter (where cm.role = 'condominium_admin') as admins,
   exists (select 1 from public.organization_memberships om
@@ -52,7 +53,7 @@ select has_function_privilege('anon','public.capture_assembly_eligibility(uuid,u
 rollback;
 ```
 
-Si la consulta 3 devuelve `tiene_owner = false`, nadie podrá aprobar allí los pagos de administradores: resolver antes del GO.
+La consulta 3 no basta. El criterio exacto por pago usa `payment_approval_block_reason` y exige HAB-629 aplicada: ejecutarlo en la copia restaurada y migrada del drill (`pagos-sin-ruta.sql` del ensayo) y resolver cada caso antes del GO.
 
 ### Respaldo y restauración
 
@@ -63,7 +64,9 @@ Si la consulta 3 devuelve `tiene_owner = false`, nadie podrá aprobar allí los 
 
 - Orden del workflow: copia, `db push --dry-run`, `db push`, Worker, cron, Pages. El dry-run y el push van en el mismo paso, sin pausa: revisar antes el listado.
 - Automático si falla: Worker, cron y Pages. **No revierte SQL.**
-- Si se vuelve al Worker/Pages de octubre con HAB-629 aplicada, la regla sigue activa en la base y ese portal no permite designar. El Worker antiguo tampoco reconoce `designated payment approver required`. Los pagos de administradores en condominios de regla 3 quedarían bloqueados hasta avanzar de nuevo o aplicar SQL correctivo revisado.
+- Con Worker/Pages de octubre y HAB-629 aplicada, la regla 3 sigue activa y ese portal no designa. Recuperación sin SQL y sin relajar la independencia: las designaciones previas sobreviven; el portal de octubre permite nombrar un `payment_reviewer` (Equipo o invitación), y con un revisor distinto del autor el pago pasa a las reglas 2 y 4. Vale también sin `organization_owner`. El owner puede además designar por RPC con su sesión.
+- Esperas: los `ALTER` toman `ACCESS EXCLUSIVE`. Medir en el ensayo y fijar `lock_timeout` y criterio de aborto antes del GO.
+- El candidato registra el intento antes de publicar Worker y Pages, relee el estado activo y marca RECOVERY INCOMPLETE si no coincide.
 - Recuperación preferente: corregir hacia delante. Restaurar la copia perdería los datos posteriores; solo con decisión del Founder.
 - #617 se revierte con el GRANT de su cabecera, pero reabre la brecha.
 - Tras publicar: `/health` con el SHA, SHA de Pages, historial de migraciones, consulta 4, smokes por rol y designación por cada owner de regla 3.
