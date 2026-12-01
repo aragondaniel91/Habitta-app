@@ -41,6 +41,21 @@ describe('production release workflow hardening', () => {
     expect(workflow).not.toContain('HABITTA_DEV_PROJECT_REF');
   });
 
+  it('refuses a production release when the Worker rollback target cannot be verified', async () => {
+    const workflow = await readFile(
+      new URL('.github/workflows/production-release.yml', root),
+      'utf8',
+    );
+    const capture = stepScript(workflow, 'Capture production rollback targets');
+    expect(capture).toContain('if ! pnpm --filter @habitta/api exec wrangler deployments status');
+    expect(capture).toContain('cannot read the active production Worker for rollback');
+    expect(capture).toContain('no unique 100% active production Worker version was verified');
+    expect(capture.indexOf('exit 1')).toBeLessThan(capture.indexOf('PREVIOUS_WORKER_VERSION=$(jq'));
+    expect(workflow.indexOf('Capture production rollback targets')).toBeLessThan(
+      workflow.indexOf('Apply reviewed Supabase migrations'),
+    );
+  });
+
   it('uses Wrangler structured output for the uploaded production Worker version id', async () => {
     const workflow = await readFile(
       new URL('.github/workflows/production-release.yml', root),
