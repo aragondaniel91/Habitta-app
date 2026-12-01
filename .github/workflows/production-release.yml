@@ -196,6 +196,7 @@ jobs:
         env:
           HABITTA_REMOTE_RELEASE: 'true'
           VITE_APP_ENV: production
+          VITE_ENABLE_BOARD_GROUPS_PREVIEW: 'false'
           VITE_SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
         run: |
           pnpm --filter @habitta/api build
@@ -235,6 +236,9 @@ jobs:
             --var "CORS_ALLOWED_ORIGINS:$CORS_ALLOWED_ORIGINS"
             --var "APP_BASE_URL:$CLOUDFLARE_PAGES_PROD_URL"
           )
+          # Recorded before anything is published: a failure between the deploy and the WORKER_DEPLOYED
+          # marker must still reach the rollback.
+          echo 'WORKER_DEPLOY_ATTEMPTED=true' >> "$GITHUB_ENV"
           if [ -z "$PREVIOUS_WORKER_VERSION" ]; then
             echo 'Bootstrapping the first production Worker deployment.'
             pnpm --filter @habitta/api exec wrangler deploy "${COMMON_ARGS[@]}"
@@ -329,6 +333,8 @@ jobs:
         run: |
           set -euo pipefail
           SHA=$(git rev-parse HEAD)
+          # Recorded before publishing, for the same reason as WORKER_DEPLOY_ATTEMPTED.
+          echo 'PAGES_DEPLOY_ATTEMPTED=true' >> "$GITHUB_ENV"
           # Never hide Wrangler's failure output: with set -e, a failing
           # assignment would exit the step before the captured output is printed.
           if DEPLOY_OUTPUT=$(pnpm --filter @habitta/api exec wrangler pages deploy ../web/dist \
@@ -393,11 +399,20 @@ jobs:
         run: |
           set +e
           RECOVERY_INCOMPLETE=false
-          if [ "${WORKER_DEPLOYED:-false}" = true ] && [ -n "${PREVIOUS_WORKER_VERSION:-}" ]; then
+          if { [ "${WORKER_DEPLOYED:-false}" = true ] || [ "${WORKER_DEPLOY_ATTEMPTED:-false}" = true ]; } && [ -n "${PREVIOUS_WORKER_VERSION:-}" ]; then
+            # Deploying the version that is already active is harmless, so an attempted deploy is
+            # always reconciled with the captured target and the result is read back.
             echo "Rolling Worker back to $PREVIOUS_WORKER_VERSION"
             if ! pnpm --filter @habitta/api exec wrangler versions deploy "$PREVIOUS_WORKER_VERSION@100%" --env prod --yes; then
               echo "::error::RECOVERY INCOMPLETE: the production Worker could not be rolled back to $PREVIOUS_WORKER_VERSION."
               RECOVERY_INCOMPLETE=true
+            else
+              ACTIVE_AFTER=$(pnpm --filter @habitta/api exec wrangler deployments status --env prod --json 2>/dev/null \
+                | jq -r '[.versions[]? | select(.percentage == 100)] | if length == 1 then .[0].version_id else empty end')
+              if [ "$ACTIVE_AFTER" != "$PREVIOUS_WORKER_VERSION" ]; then
+                echo "::error::RECOVERY INCOMPLETE: the active production Worker is ${ACTIVE_AFTER:-unknown}, expected $PREVIOUS_WORKER_VERSION."
+                RECOVERY_INCOMPLETE=true
+              fi
             fi
           fi
           if [ "${PREVIOUS_SCHEDULES_CAPTURED:-false}" = true ]; then
@@ -424,17 +439,26 @@ jobs:
               RECOVERY_INCOMPLETE=true
             fi
           fi
-          if [ "${PAGES_DEPLOYED:-false}" = true ] && [ -n "${PREVIOUS_PAGES_DEPLOYMENT:-}" ]; then
-            echo "Rolling Pages back to $PREVIOUS_PAGES_DEPLOYMENT"
-            curl -fsS -X POST \
+          if { [ "${PAGES_DEPLOYED:-false}" = true ] || [ "${PAGES_DEPLOY_ATTEMPTED:-false}" = true ]; } && [ -n "${PREVIOUS_PAGES_DEPLOYMENT:-}" ]; then
+            PAGES_PROJECT_URL="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects/$CLOUDFLARE_PAGES_PROJECT_NAME"
+            # An unreadable project is treated as changed, so the rollback is still attempted.
+            ACTIVE_PAGES=$(curl -fsS \
               -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
-              -H 'Content-Type: application/json' \
-              --data '{}' \
-              "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects/$CLOUDFLARE_PAGES_PROJECT_NAME/deployments/$PREVIOUS_PAGES_DEPLOYMENT/rollback" \
-              | jq -e '.success == true' >/dev/null || {
-              echo "::error::RECOVERY INCOMPLETE: production Pages could not be rolled back to $PREVIOUS_PAGES_DEPLOYMENT."
-              RECOVERY_INCOMPLETE=true
-            }
+              "$PAGES_PROJECT_URL" | jq -r 'select(.success == true) | .result.canonical_deployment.id // empty')
+            if [ "$ACTIVE_PAGES" = "$PREVIOUS_PAGES_DEPLOYMENT" ]; then
+              echo "Pages already serves $PREVIOUS_PAGES_DEPLOYMENT; nothing to roll back."
+            else
+              echo "Rolling Pages back to $PREVIOUS_PAGES_DEPLOYMENT"
+              curl -fsS -X POST \
+                -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+                -H 'Content-Type: application/json' \
+                --data '{}' \
+                "$PAGES_PROJECT_URL/deployments/$PREVIOUS_PAGES_DEPLOYMENT/rollback" \
+                | jq -e '.success == true' >/dev/null || {
+                echo "::error::RECOVERY INCOMPLETE: production Pages could not be rolled back to $PREVIOUS_PAGES_DEPLOYMENT."
+                RECOVERY_INCOMPLETE=true
+              }
+            fi
           fi
           if [ "$RECOVERY_INCOMPLETE" = true ]; then
             echo 'Release rollback finished with an incomplete recovery.' >&2
