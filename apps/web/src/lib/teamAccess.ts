@@ -15,7 +15,47 @@ export type TeamMember = {
   status: TeamMemberStatus;
   joined_at: string;
   changed_at: string;
+  /** HAB-629: authorized by the organization owner to approve administrators' payments. */
+  payment_approval_designated?: boolean;
 };
+
+/** HAB-629: which payment-approval rule applies to the condominium right now. */
+export type PaymentApprovalPolicy = {
+  mode: 'sole_administrator' | 'independent_reviewer' | 'designated_administrators';
+  administrator_count: number;
+  reviewer_count: number;
+  designated_count: number;
+  can_designate: boolean;
+};
+
+/** Plain-language explanation of the founder's payment-approval rules for the Team screen. */
+export function paymentApprovalPolicyCopy(policy: PaymentApprovalPolicy) {
+  if (policy.mode === 'independent_reviewer') {
+    return {
+      title: 'Aprobación por revisor de pagos',
+      description:
+        'Hay un revisor de pagos en este condominio: quien registra un pago no puede aprobarlo, y los pagos que registran los administradores solo los aprueba un revisor de pagos.',
+      warning: '',
+    };
+  }
+  if (policy.mode === 'designated_administrators') {
+    return {
+      title: 'Aprobación por administradores autorizados',
+      description:
+        'Hay varios administradores y ningún revisor de pagos: un pago registrado por un administrador debe aprobarlo otro administrador autorizado por el propietario de la organización. Ser propietario no da permiso de aprobación: el propietario aprueba solo si también es administrador de este condominio y está autorizado.',
+      warning:
+        policy.designated_count === 0
+          ? 'Aún no hay administradores autorizados. Hasta que el propietario de la organización autorice al menos a uno, nadie puede aprobar los pagos que registren los administradores.'
+          : '',
+    };
+  }
+  return {
+    title: 'Aprobación por administrador único',
+    description:
+      'Hay un único administrador y ningún revisor de pagos: el administrador puede aprobar los pagos que registra.',
+    warning: '',
+  };
+}
 
 export type AdminInvitation = {
   id: string;
@@ -100,6 +140,12 @@ function requireSupabase() {
 
 function translateTeamError(error: { message: string }) {
   const message = error.message.toLowerCase();
+  if (message.includes('organization owner required')) {
+    return 'Solo el propietario de la organización puede autorizar administradores para aprobar pagos.';
+  }
+  if (message.includes('condominium administrator membership required')) {
+    return 'Solo puedes autorizar a administradores activos de este condominio.';
+  }
   // 'administrator required' is a substring of 'last condominium administrator required', so the
   // specific rule has to be tested first or the last-administrator guard reads as a permission
   // error and tells the administrator they lack access to their own condominium.
@@ -140,7 +186,7 @@ function translateTeamError(error: { message: string }) {
 
 export async function loadTeamAccess(condominiumId: string) {
   const client = requireSupabase();
-  const [teamResult, invitationResult] = await Promise.all([
+  const [teamResult, invitationResult, policyResult] = await Promise.all([
     client.rpc('list_condominium_team_access', { target_condominium_id: condominiumId }),
     client
       .from('admin_invitations')
@@ -149,6 +195,7 @@ export async function loadTeamAccess(condominiumId: string) {
       )
       .eq('condominium_id', condominiumId)
       .order('created_at', { ascending: false }),
+    client.rpc('get_payment_approval_policy', { target_condominium_id: condominiumId }),
   ]);
 
   if (teamResult.error) throw new Error(translateTeamError(teamResult.error));
@@ -157,7 +204,30 @@ export async function loadTeamAccess(condominiumId: string) {
   return {
     members: (teamResult.data ?? []) as TeamMember[],
     invitations: (invitationResult.data ?? []) as AdminInvitation[],
+    // The policy explains approvals; the team screen stays usable if it cannot be read.
+    paymentApprovalPolicy: policyResult.error
+      ? null
+      : ((policyResult.data ?? null) as PaymentApprovalPolicy | null),
   };
+}
+
+export async function setPaymentApprovalDesignation({
+  condominiumId,
+  userId,
+  designated,
+}: {
+  condominiumId: string;
+  userId: string;
+  designated: boolean;
+}) {
+  const client = requireSupabase();
+  const result = await client.rpc('set_payment_approval_designation', {
+    target_condominium_id: condominiumId,
+    target_user_id: userId,
+    designated,
+  });
+  if (result.error) throw new Error(translateTeamError(result.error));
+  return result.data as { user_id: string; payment_approval_designated: boolean; changed: boolean };
 }
 
 export async function manageTeamMember({

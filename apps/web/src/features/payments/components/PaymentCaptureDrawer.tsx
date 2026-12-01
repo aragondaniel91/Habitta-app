@@ -7,7 +7,7 @@ import { Button, Field, Select } from '../../../components/ui';
 import '../../../financial-capture.css';
 import { paymentApi } from '../api';
 import { paymentNotesCopy, paymentReferenceCopy } from '../payment-field-copy';
-import { paymentActorLabel, type Payment, type PaymentMethod } from '../types';
+import { approvalBlockCopy, paymentActorLabel, type Payment, type PaymentMethod } from '../types';
 
 /**
  * A unit this drawer is allowed to offer as a payment destination, already named.
@@ -128,7 +128,7 @@ export function PaymentCaptureDrawer({
         session.user,
       );
       await onComplete(
-        `Pago de ${submittedPayment.payer_name} registrado por ${registrar ?? 'Nombre no disponible'}. Estado: enviado a revisión. ${submittedPayment.can_approve ? 'Próximo paso: abre la revisión para validar, aplicar y aprobar el pago.' : 'Próximo paso: otro revisor debe validar y aprobar el pago.'}`,
+        `Pago de ${submittedPayment.payer_name} registrado por ${registrar ?? 'Nombre no disponible'}. Estado: enviado a revisión. ${submittedPayment.can_approve ? 'Próximo paso: abre la revisión para validar, aplicar y aprobar el pago.' : approvalBlockCopy(submittedPayment.approval_requirement).captureNextStep}`,
       );
     } catch (error) {
       setMessage(

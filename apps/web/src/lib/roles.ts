@@ -39,7 +39,20 @@ export function rolesForCondominium(
     .map((membership) => membership.role);
 }
 
-export function canAccessRoute(route: AppRoute, roles: CondominiumRole[]) {
+/**
+ * Routes the organization owner reaches in any condominium of its organization, with or without a
+ * condominium role there. Only Team: the owner manages access and payment-approval designations
+ * (HAB-629), which Postgres authorizes through is_organization_owner_for_condominium. It grants no
+ * other module and no approval permission.
+ */
+export const ORGANIZATION_OWNER_ROUTE_KEYS: readonly AppRoute['key'][] = ['team'];
+
+export function canAccessRoute(
+  route: AppRoute,
+  roles: CondominiumRole[],
+  organizationOwner = false,
+) {
+  if (organizationOwner && ORGANIZATION_OWNER_ROUTE_KEYS.includes(route.key)) return true;
   if (!roles.length) return false;
   // The pilot database intentionally denies tenant-only users access to payment rows/writes.
   // Keep the presentation boundary aligned so a deep link cannot land on a guaranteed 403.
@@ -47,8 +60,26 @@ export function canAccessRoute(route: AppRoute, roles: CondominiumRole[]) {
   return roles.some((role) => route.roles.includes(role));
 }
 
-export function allowedRoutes(routes: readonly AppRoute[], roles: CondominiumRole[]) {
-  return routes.filter((route) => canAccessRoute(route, roles));
+export function allowedRoutes(
+  routes: readonly AppRoute[],
+  roles: CondominiumRole[],
+  organizationOwner = false,
+) {
+  return routes.filter((route) => canAccessRoute(route, roles, organizationOwner));
+}
+
+/** Whether the user owns the organization that the condominium belongs to. */
+export function ownsCondominiumOrganization(
+  organizationMemberships: OrganizationMembership[],
+  organizationId: string | undefined,
+) {
+  return Boolean(
+    organizationId &&
+    organizationMemberships.some(
+      (membership) =>
+        membership.organization_id === organizationId && membership.role === 'organization_owner',
+    ),
+  );
 }
 
 /** True when the caller may run the administrative side of a module, not just read it. */

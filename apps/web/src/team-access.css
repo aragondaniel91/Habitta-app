@@ -263,3 +263,18 @@
     width: max-content;
   }
 }
+
+/* HAB-629: which payment-approval rule applies to this condominium. */
+.team-payment-approval-policy {
+  display: grid;
+  gap: 4px;
+  margin: 0 0 16px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.team-payment-approval-policy p {
+  margin: 0;
+}
