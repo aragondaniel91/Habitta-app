@@ -43,6 +43,31 @@ Al separar, ambas restricciones se levantan juntas: se activa el correo de produ
 
 > Nota para quien edite `apps/api/wrangler.jsonc`: pese a la extensión `.jsonc`, el archivo **no admite comentarios**. Los dos validadores que lo leen (`validate-notifications-config.mjs` y `validate-development-release.mjs`) solo eliminan comas finales antes de `JSON.parse`, así que un comentario `//` rompe CI.
 
+## Aprobación de pagos registrados por administradores
+
+Decisión del fundador del 30 de noviembre de 2026 (HAB-629). Amplía la regla del 31 de octubre de 2026 registrada en el issue #629.
+
+1. Un administrador sin revisor de pagos puede aprobar su propio registro.
+2. Un administrador con revisor de pagos requiere la aprobación del revisor.
+3. Varios administradores sin revisor de pagos requieren la aprobación de otro administrador autorizado, designado por el administrador principal.
+4. Varios administradores con revisor de pagos requieren la aprobación del revisor.
+5. Los revisores de otros condominios no intervienen.
+
+Precisiones confirmadas por el fundador para la regla 3:
+
+- El administrador principal es el propietario de la organización. Tiene autoridad para designar administradores autorizados en los condominios de su organización.
+- Para contar los administradores de un condominio solo cuentan quienes ejercen ese rol en él (`condominium_admin`). El propietario de la organización cuenta únicamente si también es administrador de ese condominio, nunca automáticamente por ser propietario (precisión del fundador, 30 de noviembre de 2026).
+- Pueden aprobar los administradores que el principal designó, nunca el autor del pago.
+- Un administrador no designado no puede aprobar el pago de otro administrador.
+- La regla aplica solo a pagos registrados por un administrador; los pagos de residentes siguen como antes.
+
+Correcciones del fundador tras la auditoría de Codex del PR #638 (30 de noviembre de 2026), que sustituyen a las precisiones anteriores donde difieren:
+
+- El propietario de la organización puede gestionar las designaciones aunque no tenga rol en el condominio, pero no adquiere permisos automáticos de aprobación. Aprueba solo si es administrador de ese condominio y está designado, igual que cualquier otro administrador.
+- La condición del autor (si era administrador) se fija al registrar el pago y se conserva aunque después cambie de rol.
+  - Pagos ya pendientes de aprobación al introducir esta regla: la condición se inicializa con la evidencia registrada: el historial auditado de cambios de rol, suspensiones y retiros del equipo y las fechas de incorporación (primera incorporación al equipo, creación de la membresía e invitaciones aceptadas, que no dejan evento de equipo); si no hay nada registrado después del registro del pago, se usa el rol vigente al migrar (alternativa documentada). Los pagos finalizados, los recibos y el ledger no se modifican. Si faltara la condición, la regla falla en cerrado y nunca usa el rol actual.
+- Reglas 2 y 4: si existe un revisor de pagos elegible (distinto del autor), el pago registrado por un administrador debe aprobarlo un revisor distinto del autor, no otro administrador. Para los pagos de residentes y de otros roles se mantiene que, con un revisor, solo queda bloqueado el autor.
+
 ## Stack
 
 - Aplicación web: React + Vite + TypeScript

@@ -857,7 +857,31 @@ const readableFailureReasons = new Set([
   'payment method in use',
   'idempotency conflict',
   'independent payment approval required',
+  'designated payment approver required',
 ]);
+// HAB-629: why the caller cannot approve a payment, so the review UI can say who must approve it.
+// Advisory only; the database trigger remains the authorization boundary.
+const approvalRequirementReasons = new Set([
+  'independent payment approval required',
+  'designated payment approver required',
+]);
+const approvalRequirement = async (
+  c: Context<{ Bindings: Bindings; Variables: Variables }>,
+  condominiumId: string,
+  paymentId: unknown,
+) => {
+  try {
+    const response = await rpc(c, 'payment_approval_requirement', {
+      target: condominiumId,
+      target_payment: paymentId,
+    });
+    if (!response.ok) return undefined;
+    const value: unknown = await response.json();
+    return typeof value === 'string' && approvalRequirementReasons.has(value) ? value : undefined;
+  } catch {
+    return undefined;
+  }
+};
 const responseJson = async (
   c: Context<{ Bindings: Bindings; Variables: Variables }>,
   response: Response,
@@ -1318,7 +1342,15 @@ app.get('/v1/condominiums/:id/payments/review-queue', async (c) => {
         target: condominiumId,
         target_payment: payment.id,
       });
-      return { ...payment, can_approve: capability.ok && (await capability.json()) === true };
+      const canApprove = capability.ok && (await capability.json()) === true;
+      const requirement = canApprove
+        ? undefined
+        : await approvalRequirement(c, condominiumId, payment.id);
+      return {
+        ...payment,
+        can_approve: canApprove,
+        ...(requirement ? { approval_requirement: requirement } : {}),
+      };
     }),
   );
   const enriched = await attachPaymentChargeConceptNames(
@@ -1387,9 +1419,14 @@ app.get('/v1/condominiums/:id/payments/:paymentId', async (c) => {
     [paymentWithActors],
     (path) => rest(c, path),
   );
+  const canApprove = capability.ok && (await capability.json()) === true;
+  const requirement = canApprove
+    ? undefined
+    : await approvalRequirement(c, condominiumId, paymentId);
   return c.json({
     ...(withChargeConcept ?? paymentWithActors),
-    can_approve: capability.ok && (await capability.json()) === true,
+    can_approve: canApprove,
+    ...(requirement ? { approval_requirement: requirement } : {}),
   });
 });
 app.patch('/v1/condominiums/:id/payments/:paymentId', async (c) => {

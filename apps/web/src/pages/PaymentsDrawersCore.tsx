@@ -12,6 +12,7 @@ import { moneyValueString } from '../features/payments/allocation-amounts';
 import { PaymentProofPreview } from '../features/payments/components/PaymentProofPreview';
 import { PaymentProofUploader } from '../features/payments/components/PaymentProofUploader';
 import {
+  approvalBlockCopy,
   paymentActorLabel,
   type AllocationInput,
   type AllocationPreview,
@@ -333,7 +334,7 @@ export function ReviewPayment({
   );
   const endpoint = `/v1/condominiums/${condominiumId}/payments/${payment.id}`;
   const canApprove = payment.can_approve === true;
-  const independentApprovalTitle = 'Requiere aprobaci\u00f3n de otro revisor';
+  const approvalBlock = approvalBlockCopy(payment.approval_requirement);
   const method = methods.find((item) => item.id === payment.payment_method_id);
 
   useEffect(() => {
@@ -752,8 +753,7 @@ export function ReviewPayment({
       {message ? <div className="payments-form__message">{message}</div> : null}
       {!readOnly && !canApprove ? (
         <div className="payments-form__notice" role="status">
-          Próximo paso: otro revisor debe validar y aprobar este pago. El registrador no puede
-          aprobarlo cuando existe un revisor independiente.
+          {approvalBlock.nextStep}
         </div>
       ) : null}
       {!readOnly ? (
@@ -799,9 +799,9 @@ export function ReviewPayment({
       ) : null}
       {!readOnly && !canApprove ? (
         <div className="payments-form__message" role="status">
-          <strong>{independentApprovalTitle}</strong>
+          <strong>{approvalBlock.title}</strong>
           <br />
-          Este pago debe aprobarlo otro revisor.
+          {approvalBlock.detail}
         </div>
       ) : null}
       {!readOnly && canApprove ? (

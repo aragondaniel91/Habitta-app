@@ -1,5 +1,5 @@
 begin;
-select plan(9);
+select plan(15);
 
 /*
  * capture_assembly_eligibility freezes the voting roll of an assembly. It turns RLS off and has no
@@ -45,7 +45,9 @@ from (values
 ) as seed(person_id, user_id, surname, email);
 insert into public.unit_owners (unit_id, person_id, ownership_percentage, is_primary_contact, created_by) values
   ('5ec00000-0000-0000-0000-000000000021', '5ec00000-0000-0000-0000-000000000031', 100, true, '5ec00000-0000-0000-0000-000000000001'),
-  ('5ec00000-0000-0000-0000-000000000022', '5ec00000-0000-0000-0000-000000000032', 100, true, '5ec00000-0000-0000-0000-000000000001');
+  -- Owner One also co-owns A-02, so counting owners must deduplicate and counting units must not.
+  ('5ec00000-0000-0000-0000-000000000022', '5ec00000-0000-0000-0000-000000000032', 60, true, '5ec00000-0000-0000-0000-000000000001'),
+  ('5ec00000-0000-0000-0000-000000000022', '5ec00000-0000-0000-0000-000000000031', 40, false, '5ec00000-0000-0000-0000-000000000001');
 
 -- Condominium A schedules an assembly; its roll must stay open until the assembly starts.
 set local role authenticated;
@@ -95,7 +97,43 @@ reset role;
 select is((select eligibility_count from public.assemblies where id = (select id from cae_assembly)), 2,
   'starting the assembly still captures exactly the two eligible units');
 
--- 5. The grants themselves, so the default-privilege mistake cannot return unnoticed.
+-- 4b. Same lifecycle with the other voting basis (Codex review mem_I4rx7Qo5mdck).
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '5ec00000-0000-0000-0000-000000000001', true);
+create temporary table cae_owner_assembly as
+select (public.create_assembly((select (payload #>> '{condominium,id}')::uuid from cae_a),
+  'Asamblea CAE propietarios', 'Aislamiento entre tenants', now() + interval '1 day', 'Salón', 'one_per_owner', 50)).id as id;
+select public.transition_assembly((select (payload #>> '{condominium,id}')::uuid from cae_a),
+  (select id from cae_owner_assembly), 'schedule', 1);
+reset role;
+grant select on cae_owner_assembly to authenticated;
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '5ec00000-0000-0000-0000-000000000002', true);
+select throws_ok(
+  $$select public.capture_assembly_eligibility((select (payload #>> '{condominium,id}')::uuid from cae_a), (select id from cae_owner_assembly))$$,
+  '42501', null, 'an outsider cannot freeze a one_per_owner roll either');
+select set_config('request.jwt.claim.sub', '5ec00000-0000-0000-0000-000000000001', true);
+select is((public.transition_assembly((select (payload #>> '{condominium,id}')::uuid from cae_a),
+  (select id from cae_owner_assembly), 'start', 2)).status::text, 'in_progress',
+  'the authorized administrator starts a one_per_owner assembly');
+reset role;
+select is((select eligibility_count from public.assemblies where id = (select id from cae_owner_assembly)), 2,
+  'one_per_owner captures each eligible owner');
+select is((select count(*)::text || '/' || count(distinct person_id)::text from public.assembly_eligibility_snapshots
+  where assembly_id = (select id from cae_owner_assembly) and entity_kind = 'owner'), '2/2',
+  'an owner of several units is captured once');
+
+-- 5. The internal call relies on the definer: both functions must keep the same owner.
+select is(
+  (select proowner from pg_proc where oid = 'public.capture_assembly_eligibility(uuid,uuid)'::regprocedure),
+  (select proowner from pg_proc where oid = 'public.transition_assembly(uuid,uuid,text,integer)'::regprocedure),
+  'the helper and transition_assembly share their owner');
+select ok(
+  (select bool_and(prosecdef) from pg_proc where oid in ('public.capture_assembly_eligibility(uuid,uuid)'::regprocedure,
+    'public.transition_assembly(uuid,uuid,text,integer)'::regprocedure)),
+  'both remain security definer');
+
+-- 6. The grants themselves, so the default-privilege mistake cannot return unnoticed.
 select ok(not has_function_privilege('anon', 'public.capture_assembly_eligibility(uuid,uuid)', 'EXECUTE'), 'anon has no EXECUTE');
 select ok(not has_function_privilege('authenticated', 'public.capture_assembly_eligibility(uuid,uuid)', 'EXECUTE'), 'authenticated has no EXECUTE');
 select ok(has_function_privilege('service_role', 'public.capture_assembly_eligibility(uuid,uuid)', 'EXECUTE'), 'service_role keeps EXECUTE');
