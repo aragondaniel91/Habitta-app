@@ -142,10 +142,17 @@ jobs:
         run: |
           set -euo pipefail
           WORKER_STATUS="$RUNNER_TEMP/production-worker-status.json"
-          if pnpm --filter @habitta/api exec wrangler deployments status --env prod --json >"$WORKER_STATUS" 2>/dev/null; then
-            PREVIOUS_WORKER_VERSION=$(jq -r '[.versions[]? | select(.percentage == 100)] | if length == 1 then .[0].version_id else empty end' "$WORKER_STATUS")
-          else
-            PREVIOUS_WORKER_VERSION=''
+          # Habitta has an existing production Worker. Never interpret an unreadable status
+          # or an ambiguous active version as a first installation: without a verified
+          # rollback target a release is unsafe and must stop before database migrations.
+          if ! pnpm --filter @habitta/api exec wrangler deployments status --env prod --json >"$WORKER_STATUS" 2>/dev/null; then
+            echo 'Refusing release: cannot read the active production Worker for rollback.' >&2
+            exit 1
+          fi
+          PREVIOUS_WORKER_VERSION=$(jq -r '[.versions[]? | select(.percentage == 100)] | if length == 1 then .[0].version_id else empty end' "$WORKER_STATUS")
+          if [ -z "$PREVIOUS_WORKER_VERSION" ]; then
+            echo 'Refusing release: no unique 100% active production Worker version was verified.' >&2
+            exit 1
           fi
 
           PROJECT_JSON=$(curl -fsS \
