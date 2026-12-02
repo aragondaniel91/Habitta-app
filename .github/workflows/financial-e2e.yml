@@ -135,11 +135,25 @@ jobs:
         if: steps.scope.outputs.relevant == 'true'
         run: npm --prefix e2e exec -- playwright install --with-deps chromium
 
+      # TEMPORARY (PR #645 diagnosis): marks when the suite starts so a failure can list what
+      # changed under the workspace while the local Worker was watching it. No test effect.
+      - name: Mark diagnostic window start
+        if: steps.scope.outputs.relevant == 'true'
+        run: touch "$RUNNER_TEMP/financial-e2e-diagnostic-start"
+
       - name: Run authenticated financial lifecycle
+        id: financial_lifecycle
         if: steps.scope.outputs.relevant == 'true'
         env:
           PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/financial-e2e.json
         run: npm --prefix e2e run test:financial -- --reporter=github,json
+
+      # TEMPORARY (PR #645 diagnosis): runs only after the lifecycle failed and never changes the
+      # job result. Filtered and fail-closed per HAB-528; see .github/scripts/financial-e2e-diagnostics.sh.
+      - name: Diagnose local Worker failure (filtered)
+        if: ${{ !cancelled() && steps.financial_lifecycle.outcome == 'failure' }}
+        continue-on-error: true
+        run: bash .github/scripts/financial-e2e-diagnostics.sh worker
 
       # A test that silently starts skipping must be classified in e2e/release-a/coverage.json.
       - name: Classify skipped financial tests
@@ -149,12 +163,20 @@ jobs:
       # Release A required tests: own clean database, synthetic local users only. The local report
       # stays on the runner (HAB-528).
       - name: Reset and provision data for the Release A required tests
+        id: release_a_reset
         if: ${{ !cancelled() && steps.scope.outputs.relevant == 'true' }}
         run: |
           set -euo pipefail
           npm --prefix e2e run fixture:reset
           npm --prefix e2e run fixture:provision
           npm --prefix e2e run release-a:seed
+
+      # TEMPORARY (PR #645 diagnosis): container state right after a failed reset, before any
+      # later step restarts the stack. Filtered and fail-closed per HAB-528.
+      - name: Diagnose Supabase reset failure (filtered)
+        if: ${{ !cancelled() && steps.release_a_reset.outcome == 'failure' }}
+        continue-on-error: true
+        run: bash .github/scripts/financial-e2e-diagnostics.sh supabase
 
       - name: Run Release A required tests
         if: ${{ !cancelled() && steps.scope.outputs.relevant == 'true' }}
