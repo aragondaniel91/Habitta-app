@@ -1,0 +1,191 @@
+name: Release A rollback rehearsal (TEMPORARY, NO MERGE)
+
+# TEMPORARY (PR #645, Release A NO-GO). Runs ONLY on a push to a rehearsal/release-a-* branch, so no
+# other workflow and no pull request is involved. Local Supabase, local Workers and synthetic data
+# only; no secrets, no production access, no artifacts (HAB-528).
+#
+# Sequence: candidate schema (205 migrations, HAB-629 applied) -> production application 9ae959d
+# (Worker, portal, its own provisioning and financial suite) on that migrated database -> candidate
+# restored WITHOUT resetting the database (integrity + tenant isolation through the API) -> the full
+# candidate financial suite and the 16 Release A required tests.
+on:
+  push:
+    branches: ['rehearsal/release-a-**']
+
+permissions:
+  contents: read
+
+jobs:
+  rehearsal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      CANDIDATE_SHA: a9cc9db1076015438f35557df0b3838212c3d70b
+      PRODUCTION_SHA: 9ae959d77f702f27cfa8ee52c6c095ad83744677
+      E2E_SUPABASE_URL: http://127.0.0.1:54321
+      SUPABASE_URL: http://127.0.0.1:54321
+      E2E_FIXTURE_PASSWORD: Habitta-E2E-Local-2026
+      E2E_CONFIRM_RESET: habitta-financial-e2e-v1
+      SUPABASE_INTERNAL_IMAGE_REGISTRY: docker.io
+      DB_CONTAINER: supabase_db_kgsfaahixbcwcmykmhat
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Verify the rehearsal only adds CI files to the candidate
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor "$CANDIDATE_SHA" HEAD
+          git merge-base --is-ancestor "$PRODUCTION_SHA" "$CANDIDATE_SHA"
+          CHANGED=$(git diff --name-only "$CANDIDATE_SHA" HEAD)
+          echo "$CHANGED"
+          ! echo "$CHANGED" | grep -vE '^\.github/(workflows|scripts)/'
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.12.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: supabase/setup-cli@v2
+        with:
+          version: 2.84.2
+          github-token: ${{ github.token }}
+
+      - name: Start local Supabase
+        run: |
+          set -o pipefail
+          for attempt in 1 2 3; do
+            if supabase start 2>&1 | tee supabase-start.log; then exit 0; fi
+            grep -Eiq 'toomanyrequests|429 Too Many Requests|rate limit.*(pull|registry)' supabase-start.log || exit 1
+            [ "$attempt" -lt 3 ] || exit 1
+            supabase stop --no-backup || true; sleep $((attempt * 45))
+          done
+
+      - name: Export local Supabase credentials
+        run: |
+          supabase status -o env > supabase.env
+          set -a; source supabase.env; set +a; rm -f supabase.env
+          test -n "$ANON_KEY"; test -n "$SERVICE_ROLE_KEY"
+          echo "::add-mask::$ANON_KEY"; echo "::add-mask::$SERVICE_ROLE_KEY"
+          echo "E2E_SUPABASE_ANON_KEY=$ANON_KEY" >> "$GITHUB_ENV"
+          echo "SUPABASE_SERVICE_ROLE_KEY=$SERVICE_ROLE_KEY" >> "$GITHUB_ENV"
+
+      - run: npm ci --prefix e2e --ignore-scripts --no-audit --no-fund
+      - run: npm --prefix e2e exec -- playwright install --with-deps chromium
+
+      - name: 1 Candidate schema (205 migrations, HAB-629 applied)
+        run: |
+          set -euo pipefail
+          npm --prefix e2e run fixture:reset
+          H=$(docker exec "$DB_CONTAINER" psql -U postgres -XqAt -c "select count(*) || '/' || max(version) from supabase_migrations.schema_migrations")
+          echo "history=$H"; test "$H" = "205/20261130120000"
+
+      - name: 2 Production application 9ae959d on the migrated database
+        id: production_app
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          git worktree add --detach "$RUNNER_TEMP/prod" "$PRODUCTION_SHA"
+          cd "$RUNNER_TEMP/prod"
+          test "$(git rev-parse HEAD)" = "$PRODUCTION_SHA"
+          pnpm install --frozen-lockfile
+          npm ci --prefix e2e --ignore-scripts --no-audit --no-fund
+          npm --prefix e2e run fixture:provision
+          PLAYWRIGHT_JSON_OUTPUT_FILE="$RUNNER_TEMP/prod-financial.json" npm --prefix e2e run test:financial -- --reporter=github,json
+
+      - name: 2 Classify the production suite on the migrated schema
+        if: ${{ !cancelled() }}
+        run: |
+          node -e '
+            const r=require(process.argv[1]); const c={}; const bad=[];
+            const walk=(s,f)=>{for(const x of s.suites||[])walk(x,x.file||f);for(const sp of s.specs||[])for(const t of sp.tests){c[t.status]=(c[t.status]||0)+1;if(t.status!=="expected"&&t.status!=="skipped")bad.push(t.status+": "+(sp.file||f)+" > "+sp.title)}};
+            for(const s of r.suites)walk(s,s.file);
+            console.log("production suite on HAB-629 schema: "+JSON.stringify(c)); for(const b of bad)console.log("  "+b);' "$RUNNER_TEMP/prod-financial.json" || echo "no JSON report from the production suite"
+          H=$(docker exec "$DB_CONTAINER" psql -U postgres -XqAt -c "select count(*) || '/' || max(version) from supabase_migrations.schema_migrations")
+          echo "history after production app=$H"; test "$H" = "205/20261130120000"
+
+      - name: 3 Candidate restored without database reset (integrity and isolation)
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          sql() { docker exec -i "$DB_CONTAINER" psql -U postgres -XqAt -v ON_ERROR_STOP=1 -c "$1"; }
+          INV="select (select count(*) || '/' || max(version) from supabase_migrations.schema_migrations)
+            || ' pending_without_condition=' || (select count(*) from public.payments where submitted_by_administrator is null and status not in ('approved','rejected','reversed'))
+            || ' approved_without_receipt=' || (select count(*) from public.payments p where p.status='approved' and not exists (select 1 from public.payment_receipts r where r.payment_id=p.id))
+            || ' cross_tenant_receipts=' || (select count(*) from public.payment_receipts r join public.payments p on p.id=r.payment_id where r.condominium_id<>p.condominium_id)"
+          FIN="select coalesce(md5(string_agg(to_jsonb(p)::text, '|' order by p.id)),'empty') || '/' || (select count(*) from public.payment_receipts) || '/' || (select count(*) from public.receivable_ledger_entries) from public.payments p where p.status in ('approved','rejected','reversed')"
+          I1=$(sql "$INV"); F1=$(sql "$FIN"); echo "after production app: $I1"
+          pnpm --filter @habitta/api exec wrangler dev --local --port 8787 --var "SUPABASE_URL:$E2E_SUPABASE_URL" --var "SUPABASE_ANON_KEY:$E2E_SUPABASE_ANON_KEY" > "$RUNNER_TEMP/worker-candidate.log" 2>&1 &
+          W=$!; for i in $(seq 1 60); do curl -fs http://127.0.0.1:8787/health >/dev/null 2>&1 && break; sleep 2; done
+          RC=0; node .github/scripts/release-a-humo-candidato.mjs || RC=1
+          kill "$W" 2>/dev/null || true; wait "$W" 2>/dev/null || true
+          I2=$(sql "$INV"); F2=$(sql "$FIN"); echo "with candidate restored: $I2"
+          [ "$I1" = "$I2" ] || { echo "::error::invariants changed when restoring the candidate"; RC=1; }
+          [ "$F1" = "$F2" ] || { echo "::error::finalized payments, receipts or ledger changed"; RC=1; }
+          echo "$I1" | grep -q 'pending_without_condition=0 ' || { echo "::error::pending payments without HAB-629 condition"; RC=1; }
+          echo "$I1" | grep -q 'approved_without_receipt=0 ' || { echo "::error::approved payments without receipt"; RC=1; }
+          echo "$I1" | grep -q 'cross_tenant_receipts=0$' || { echo "::error::receipts crossing condominiums"; RC=1; }
+          exit $RC
+
+      - name: Mark diagnostic window start
+        if: ${{ !cancelled() }}
+        run: touch "$RUNNER_TEMP/financial-e2e-diagnostic-start"
+
+      - name: 4 Candidate financial suite after the rollback
+        id: financial_lifecycle
+        if: ${{ !cancelled() }}
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/financial-e2e.json
+        run: |
+          set -euo pipefail
+          npm --prefix e2e run fixture:reset
+          npm --prefix e2e run fixture:provision
+          npm --prefix e2e run test:financial -- --reporter=github,json
+
+      - name: Diagnose local Worker failure (filtered)
+        if: ${{ !cancelled() && steps.financial_lifecycle.outcome == 'failure' }}
+        continue-on-error: true
+        run: bash .github/scripts/financial-e2e-diagnostics.sh worker
+
+      - name: 4 Classify skipped financial tests
+        if: ${{ !cancelled() }}
+        run: npm --prefix e2e run release-a:check -- baseline "$RUNNER_TEMP/financial-e2e.json"
+
+      - name: 4 Reset and provision data for the Release A required tests
+        id: release_a_reset
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          npm --prefix e2e run fixture:reset
+          npm --prefix e2e run fixture:provision
+          npm --prefix e2e run release-a:seed
+
+      - name: Diagnose Supabase reset failure (filtered)
+        if: ${{ !cancelled() && steps.release_a_reset.outcome == 'failure' }}
+        continue-on-error: true
+        run: bash .github/scripts/financial-e2e-diagnostics.sh supabase
+
+      - name: 4 Run Release A required tests
+        if: ${{ !cancelled() }}
+        env:
+          E2E_ADMIN_EMAIL: habitta-e2e-admin@example.invalid
+          E2E_ADMIN_PASSWORD: ${{ env.E2E_FIXTURE_PASSWORD }}
+          E2E_API_BASE_URL: http://127.0.0.1:8787
+          PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/release-a-e2e.json
+        run: |
+          set -euo pipefail
+          npm --prefix e2e run release-a:check -- config
+          npm --prefix e2e run test:release-a -- --reporter=github,json
+
+      - name: 4 Require every Release A test to have passed
+        if: ${{ !cancelled() }}
+        run: npm --prefix e2e run release-a:check -- result "$RUNNER_TEMP/release-a-e2e.json"
+
+      # HAB-528: no artifacts; logs stay on the ephemeral runner.
+      - name: Stop local Supabase services
+        if: always()
+        run: supabase stop --no-backup
