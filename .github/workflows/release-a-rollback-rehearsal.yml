@@ -55,14 +55,21 @@ jobs:
           version: 2.84.2
           github-token: ${{ github.token }}
 
+      # HAB-528: the CLI output (which may list local keys) stays in a runner file; only redacted
+      # error lines are printed, and only on failure.
       - name: Start local Supabase
         run: |
-          set -o pipefail
+          LOG="$RUNNER_TEMP/supabase-start.log"
+          show_errors() {
+            grep -Ei 'error|failed|toomanyrequests|429|timeout|unhealthy' "$LOG" | tail -n 20 |
+              sed -E 's/eyJ[A-Za-z0-9_.-]+/[redacted]/g; s/sb_(secret|publishable)_[A-Za-z0-9_-]+/[redacted]/g; s/((key|secret|token|password)[^:=]*[:=][[:space:]]*)[^[:space:]]+/\1[redacted]/Ig'
+          }
           for attempt in 1 2 3; do
-            if supabase start 2>&1 | tee supabase-start.log; then exit 0; fi
-            grep -Eiq 'toomanyrequests|429 Too Many Requests|rate limit.*(pull|registry)' supabase-start.log || exit 1
+            if supabase start > "$LOG" 2>&1; then echo "local Supabase started (attempt $attempt)"; exit 0; fi
+            show_errors
+            grep -Eiq 'toomanyrequests|429 Too Many Requests|rate limit.*(pull|registry)' "$LOG" || exit 1
             [ "$attempt" -lt 3 ] || exit 1
-            supabase stop --no-backup || true; sleep $((attempt * 45))
+            supabase stop --no-backup > /dev/null 2>&1 || true; sleep $((attempt * 45))
           done
 
       - name: Export local Supabase credentials
