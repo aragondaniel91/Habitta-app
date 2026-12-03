@@ -49,7 +49,12 @@ insert into public.charge_batches(condominium_id,concept_id,name,issue_date,due_
 values ('91420000-0000-0000-0000-000000000002','91450000-0000-0000-0000-000000000002','Other batch',current_date,current_date,'USD','fixed_per_unit','posted','other-posted-key','91400000-0000-0000-0000-000000000002');
 
 select throws_ok(
-  $$delete from public.charge_batches where idempotency_key='publication-idempotency-key'$$,
+  $delete from public.charge_batches where id = (
+    select (result->>'batch_id')::uuid
+    from public.charge_installment_plan_publications
+    where condominium_id='91420000-0000-0000-0000-000000000001'
+      and idempotency_key='publication-idempotency-key'
+  )$,
   'P0001', 'posted batches are immutable', 'ordinary deletes still cannot remove posted batches'
 );
 
