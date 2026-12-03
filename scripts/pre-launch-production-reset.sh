@@ -716,14 +716,16 @@ heading "Phase 2a - silencing the frozen tenants' mail"
 # the frozen tenants lose live email and their waiting deliveries are skipped first. Scoped to the
 # frozen condominium ids; nothing outside the reviewed set is touched.
 condominiums_sql="$(id_array "$WORK/condominiums.tsv")"
-both "  live email turned off   $(q "with changed as (update public.condominium_notification_settings
+live_email_disabled="$(q "with changed as (update public.condominium_notification_settings
   set live_email_enabled = false, email_enabled = false
   where condominium_id = any($condominiums_sql) and (live_email_enabled or email_enabled) returning 1)
   select count(*) from changed")"
-both "  deliveries skipped      $(q "with changed as (update public.notification_deliveries
+both "  live email turned off   $live_email_disabled"
+deliveries_skipped="$(q "with changed as (update public.notification_deliveries
   set status = 'skipped', last_error_code = 'pre_launch_reset', updated_at = now()
   where condominium_id = any($condominiums_sql) and status in ('pending','retry','queued') returning 1)
   select count(*) from changed")"
+both "  deliveries skipped      $deliveries_skipped"
 
 heading "Phase 2 - deleting tenants through the official flow"
 

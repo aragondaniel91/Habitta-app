@@ -1,5 +1,5 @@
 begin;
-select plan(13);
+select plan(20);
 
 insert into auth.users(id,instance_id,aud,role,email,encrypted_password,created_at,updated_at) values
 ('91400000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000000','authenticated','authenticated','plan-admin@test','x',now(),now()),
@@ -33,5 +33,43 @@ select lives_ok($$select public.post_charge_batch('91420000-0000-0000-0000-00000
 select is((select count(*) from public.payment_agreements where condominium_id='91420000-0000-0000-0000-000000000001'),2::bigint,'legacy single path does not create a payment agreement');
 select is((select count(*) from public.receivable_ledger_entries where condominium_id='91420000-0000-0000-0000-000000000001'),3::bigint,'legacy single path adds exactly one original charge ledger entry');
 select throws_ok($$select public.post_charge_installment_plans('91420000-0000-0000-0000-000000000001','91450000-0000-0000-0000-000000000001','Broken batch','USD',current_date,current_date + 1,100.00,'[{"unit_id":"91430000-0000-0000-0000-000000000001"},{"unit_id":"91430000-0000-0000-0000-000000000003"}]','[{"due_date":"2027-01-01","amount":"50.00","currency_code":"USD"},{"due_date":"2027-02-01","amount":"50.00","currency_code":"USD"}]','rollback-key')$$,'22023','one or more selected units cannot be charged','invalid one of N units rolls back the entire publication');
+-- The plan's real publication path created posted batches, ledger entries,
+-- agreement events and agreement-to-receivable links. Exercise owner-only purge
+-- against that complete graph, with a posted batch belonging to a second tenant.
+reset role;
+insert into public.organization_memberships(organization_id,user_id,role)
+values ('91410000-0000-0000-0000-000000000001','91400000-0000-0000-0000-000000000001','organization_owner');
+insert into public.organizations(id,name,created_by)
+values ('91410000-0000-0000-0000-000000000002','Other plan org','91400000-0000-0000-0000-000000000002');
+insert into public.condominiums(id,organization_id,name,created_by)
+values ('91420000-0000-0000-0000-000000000002','91410000-0000-0000-0000-000000000002','Other plan condo','91400000-0000-0000-0000-000000000002');
+insert into public.charge_concepts(id,condominium_id,code,name,category,created_by)
+values ('91450000-0000-0000-0000-000000000002','91420000-0000-0000-0000-000000000002','PLAN','Other plan','extraordinary_dues','91400000-0000-0000-0000-000000000002');
+insert into public.charge_batches(condominium_id,concept_id,name,issue_date,due_date,currency_code,distribution_method,status,idempotency_key,created_by)
+values ('91420000-0000-0000-0000-000000000002','91450000-0000-0000-0000-000000000002','Other batch',current_date,current_date,'USD','fixed_per_unit','posted','other-posted-key','91400000-0000-0000-0000-000000000002');
+
+select throws_ok(
+  $$delete from public.charge_batches where idempotency_key='publication-idempotency-key'$$,
+  'P0001', 'posted batches are immutable', 'ordinary deletes still cannot remove posted batches'
+);
+
+create temporary table purge_agreements on commit drop as
+select id from public.payment_agreements where condominium_id='91420000-0000-0000-0000-000000000001';
+
+set local role authenticated;
+select throws_ok(
+  $$select * from public.request_condominium_deletion('91420000-0000-0000-0000-000000000002','ELIMINAR Other plan condo')$$,
+  '42501', 'Organization owner required', 'cannot purge a different tenant'
+);
+select lives_ok(
+  $$select * from public.request_condominium_deletion('91420000-0000-0000-0000-000000000001','ELIMINAR Plan condo')$$,
+  'owner purge removes a condominium with published installment plans'
+);
+reset role;
+select is((select count(*) from public.charge_batches where condominium_id='91420000-0000-0000-0000-000000000001'),0::bigint,'target posted batches are removed');
+select is((select count(*) from public.payment_agreement_events where agreement_id in (select id from purge_agreements)),0::bigint,'target agreement events are removed');
+select is((select count(*) from public.payment_agreement_receivables where agreement_id in (select id from purge_agreements)),0::bigint,'target agreement source links are removed');
+select is((select count(*) from public.charge_batches where idempotency_key='other-posted-key' and status='posted'),1::bigint,'another tenant retains its posted batch');
+
 select * from finish();
 rollback;
