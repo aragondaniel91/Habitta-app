@@ -12,7 +12,7 @@ permissions:
 jobs:
   financial-e2e:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       E2E_SUPABASE_URL: http://127.0.0.1:54321
       SUPABASE_URL: http://127.0.0.1:54321
@@ -23,6 +23,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       # This check is required by the branch ruleset, so it has to report a conclusion on every
       # pull request. A `paths:` trigger does not run at all when nothing matches, and a required
       # check that never runs blocks the merge forever -- which is exactly what happened to a
@@ -36,7 +38,6 @@ jobs:
             echo 'relevant=true' >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          git fetch --no-tags origin "$GITHUB_BASE_REF"
           CHANGED=$(git diff --name-only "origin/$GITHUB_BASE_REF"...HEAD)
           if echo "$CHANGED" | grep -qE '^(e2e/|supabase/|apps/api/|packages/|apps/web/src/features/payments/|apps/web/src/features/receivables/|apps/web/src/pages/Payments|apps/web/src/pages/AdminPaymentsPage\.tsx|apps/web/src/pages/(CommunityDirectory|StructureManagement|Units)Page\.tsx|apps/web/src/features/(people|units)/|apps/web/src/components/ModuleRecoveryBoundary\.tsx|apps/web/src/payments\.css|apps/web/src/pages/ExpensesPage\.tsx|apps/web/src/components/Dialog\.tsx|apps/web/src/components/PageHeader\.tsx|apps/web/src/page-header\.css|apps/web/src/ux-contract\.css|\.github/workflows/financial-e2e\.yml)'; then
             echo 'relevant=true' >> "$GITHUB_OUTPUT"
@@ -80,7 +81,7 @@ jobs:
           # The full local stack pulls multiple containers. Retry ONLY transient
           # image-registry throttling, never migration/schema/application failures.
           for attempt in 1 2 3; do
-            if supabase start --debug 2>&1 | tee supabase-start.log; then
+            if supabase start > supabase-start.log 2>&1; then
               exit 0
             fi
             if ! grep -Eiq 'toomanyrequests|429 Too Many Requests|rate limit.*(pull|registry)' supabase-start.log; then
@@ -98,9 +99,11 @@ jobs:
       - name: Export local Supabase credentials
         if: steps.scope.outputs.relevant == 'true'
         run: |
+          umask 077
           supabase status -o env > supabase.env
           set -a
           source supabase.env
+          rm -f supabase.env
           set +a
           test -n "$ANON_KEY"
           test -n "$SERVICE_ROLE_KEY"
@@ -146,6 +149,22 @@ jobs:
         if: ${{ !cancelled() && steps.scope.outputs.relevant == 'true' }}
         run: npm --prefix e2e run release-a:check -- baseline "$RUNNER_TEMP/financial-e2e.json"
 
+      - name: Require the five HTTP isolation cases from the general run
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.number == 645 && steps.scope.outputs.relevant == 'true' }}
+        run: |
+          node --input-type=module - "$RUNNER_TEMP/financial-e2e.json" <<'JS'
+          import { readFileSync } from 'node:fs';
+          import { collectTests } from './e2e/scripts/check-release-a-coverage.mjs';
+          const report = JSON.parse(readFileSync(process.argv[2], 'utf8'));
+          const cases = collectTests(report).filter(
+            ({ file }) => file === 'financial-release-a-tenant-isolation.spec.ts',
+          );
+          if (cases.length !== 5 || cases.some(({ status, last }) => status !== 'expected' || last !== 'passed')) {
+            throw new Error('Aislamiento HTTP: se requieren 5/5 aprobadas sin reintentos fallidos.');
+          }
+          console.log('Aislamiento HTTP: 5/5.');
+          JS
+
       # Release A required tests: own clean database, synthetic local users only. The local report
       # stays on the runner (HAB-528).
       - name: Reset and provision data for the Release A required tests
@@ -171,6 +190,10 @@ jobs:
       - name: Require every Release A test to have passed
         if: ${{ !cancelled() && steps.scope.outputs.relevant == 'true' }}
         run: npm --prefix e2e run release-a:check -- result "$RUNNER_TEMP/release-a-e2e.json"
+
+      - name: Rehearse application rollback for Release A PR 645
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.number == 645 && steps.scope.outputs.relevant == 'true' }}
+        run: bash scripts/release/release-a-ci-rollback.sh
 
       - name: Reset financial fixture
         if: always() && steps.scope.outputs.relevant == 'true'
