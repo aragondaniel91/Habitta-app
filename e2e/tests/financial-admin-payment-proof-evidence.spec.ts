@@ -74,9 +74,10 @@ test('administrator sees real submitted proof, payer comments and reference in r
   await page.getByRole('tab', { name: /Revisión/ }).click();
   const review = page.locator('#bandeja-revision');
   await review.getByLabel('Buscar pago pendiente').fill(unique);
-  const row = review.locator('.payments-review-list--priority button');
+  // Desktop shows the table; the card list (--priority) is only rendered visible on mobile.
+  const row = review.locator('.payments-review-table tbody tr');
   await expect(row).toHaveCount(1);
-  await row.click();
+  await row.getByRole('button', { name: 'Revisar' }).click();
   const dialog = page.getByRole('dialog', { name: 'Revisar pago' });
   const evidence = dialog.getByRole('region', { name: 'Datos y comprobante del pago' });
   await expect(evidence).toBeVisible();
