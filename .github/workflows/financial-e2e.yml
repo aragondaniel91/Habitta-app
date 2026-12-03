@@ -38,7 +38,7 @@ jobs:
           fi
           git fetch --no-tags origin "$GITHUB_BASE_REF"
           CHANGED=$(git diff --name-only "origin/$GITHUB_BASE_REF"...HEAD)
-          if echo "$CHANGED" | grep -qE '^(e2e/|supabase/|apps/api/|packages/|apps/web/src/features/payments/|apps/web/src/features/receivables/|apps/web/src/pages/Payments|apps/web/src/pages/ExpensesPage\.tsx|apps/web/src/components/Dialog\.tsx|apps/web/src/components/PageHeader\.tsx|apps/web/src/page-header\.css|apps/web/src/ux-contract\.css|\.github/workflows/financial-e2e\.yml)'; then
+          if echo "$CHANGED" | grep -qE '^(e2e/|supabase/|apps/api/|packages/|apps/web/src/features/payments/|apps/web/src/features/receivables/|apps/web/src/pages/Payments|apps/web/src/pages/AdminPaymentsPage\.tsx|apps/web/src/pages/(CommunityDirectory|StructureManagement|Units)Page\.tsx|apps/web/src/features/(people|units)/|apps/web/src/components/ModuleRecoveryBoundary\.tsx|apps/web/src/payments\.css|apps/web/src/pages/ExpensesPage\.tsx|apps/web/src/components/Dialog\.tsx|apps/web/src/components/PageHeader\.tsx|apps/web/src/page-header\.css|apps/web/src/ux-contract\.css|\.github/workflows/financial-e2e\.yml)'; then
             echo 'relevant=true' >> "$GITHUB_OUTPUT"
           else
             echo 'relevant=false' >> "$GITHUB_OUTPUT"
@@ -123,6 +123,10 @@ jobs:
         if: steps.scope.outputs.relevant == 'true'
         run: npm --prefix e2e run fixture:validate
 
+      - name: Test the Release A coverage gate
+        if: steps.scope.outputs.relevant == 'true'
+        run: node --test e2e/scripts/check-release-a-coverage.test.mjs
+
       - name: Provision isolated financial fixture
         if: steps.scope.outputs.relevant == 'true'
         run: npm --prefix e2e run fixture:provision
@@ -133,7 +137,40 @@ jobs:
 
       - name: Run authenticated financial lifecycle
         if: steps.scope.outputs.relevant == 'true'
-        run: npm --prefix e2e run test:financial
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/financial-e2e.json
+        run: npm --prefix e2e run test:financial -- --reporter=github,json
+
+      # A test that silently starts skipping must be classified in e2e/release-a/coverage.json.
+      - name: Classify skipped financial tests
+        if: ${{ !cancelled() && steps.scope.outputs.relevant == 'true' }}
+        run: npm --prefix e2e run release-a:check -- baseline "$RUNNER_TEMP/financial-e2e.json"
+
+      # Release A required tests: own clean database, synthetic local users only. The local report
+      # stays on the runner (HAB-528).
+      - name: Reset and provision data for the Release A required tests
+        if: ${{ !cancelled() && steps.scope.outputs.relevant == 'true' }}
+        run: |
+          set -euo pipefail
+          npm --prefix e2e run fixture:reset
+          npm --prefix e2e run fixture:provision
+          npm --prefix e2e run release-a:seed
+
+      - name: Run Release A required tests
+        if: ${{ !cancelled() && steps.scope.outputs.relevant == 'true' }}
+        env:
+          E2E_ADMIN_EMAIL: habitta-e2e-admin@example.invalid
+          E2E_ADMIN_PASSWORD: ${{ env.E2E_FIXTURE_PASSWORD }}
+          E2E_API_BASE_URL: http://127.0.0.1:8787
+          PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/release-a-e2e.json
+        run: |
+          set -euo pipefail
+          npm --prefix e2e run release-a:check -- config
+          npm --prefix e2e run test:release-a -- --reporter=github,json
+
+      - name: Require every Release A test to have passed
+        if: ${{ !cancelled() && steps.scope.outputs.relevant == 'true' }}
+        run: npm --prefix e2e run release-a:check -- result "$RUNNER_TEMP/release-a-e2e.json"
 
       - name: Reset financial fixture
         if: always() && steps.scope.outputs.relevant == 'true'

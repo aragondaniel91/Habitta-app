@@ -1,4 +1,11 @@
+import { readFileSync } from 'node:fs';
 import { defineConfig, devices } from '@playwright/test';
+
+// The Release A gate names its tests explicitly, so a renamed or removed spec cannot vanish quietly.
+const releaseACoverage = JSON.parse(
+  readFileSync(new URL('./release-a/coverage.json', import.meta.url), 'utf8'),
+) as { required: Array<{ file: string }> };
+const releaseARequiredFiles = [...new Set(releaseACoverage.required.map(({ file }) => file))];
 
 const localBaseUrl = 'http://127.0.0.1:4173';
 const baseURL = process.env.E2E_BASE_URL || localBaseUrl;
@@ -9,8 +16,9 @@ const platformAdminBaseUrl = 'http://127.0.0.1:4174';
 // credentials. Public browser runs never set them, so they keep starting just the web app.
 const localWorkerUrl = 'http://127.0.0.1:8787';
 const workerBaseUrl = process.env.E2E_API_BASE_URL || localWorkerUrl;
+// Naming the local Worker explicitly is the same as leaving it unset: some specs read the variable.
 const startLocalWorker =
-  !process.env.E2E_API_BASE_URL &&
+  (!process.env.E2E_API_BASE_URL || process.env.E2E_API_BASE_URL === localWorkerUrl) &&
   Boolean(process.env.E2E_SUPABASE_URL) &&
   Boolean(process.env.E2E_SUPABASE_ANON_KEY);
 
@@ -112,6 +120,11 @@ export default defineConfig({
       name: 'financial-chromium',
       testMatch: /financial-.*\.spec\.ts/,
       use: { ...devices['Desktop Chrome'] },
+    },
+    {
+      name: 'release-a-required',
+      testMatch: releaseARequiredFiles.map((file) => `**/${file}`),
+      use: { ...devices['Desktop Chrome'], trace: 'off', screenshot: 'off', video: 'off' },
     },
     {
       // This project is intentionally local-only: it has no production credentials or email.
