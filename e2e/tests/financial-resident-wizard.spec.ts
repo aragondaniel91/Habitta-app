@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { expect, test } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -8,12 +9,44 @@ const authUrl = process.env.E2E_SUPABASE_URL ?? '';
 const key = process.env.E2E_SUPABASE_ANON_KEY ?? '';
 const password = process.env.E2E_FIXTURE_PASSWORD ?? '';
 const API = process.env.E2E_API_BASE_URL ?? 'http://127.0.0.1:8787';
+const rollback589 = process.env.RELEASE_A_ROLLBACK_589 === '1';
+const rollbackDatabase = 'postgresql://postgres:postgres@127.0.0.1:54322/postgres';
+const financialSnapshot = () =>
+  execFileSync(
+    'psql',
+    [
+      rollbackDatabase,
+      '-XqAt',
+      '-v',
+      'ON_ERROR_STOP=1',
+      '-f',
+      '../scripts/release/release-a-reconcile.sql',
+    ],
+    { encoding: 'utf8' },
+  );
+
 const condominium = '22222222-2222-4222-8222-222222222221';
 const unit = '33333333-3333-4333-8333-333333333331';
 const concept = '66666666-6666-4666-8666-666666666661';
 
 test.describe('Asistente de pagos de residente — navegador autenticado', () => {
-  test.skip(missing.length > 0, 'Requiere una instancia local aislada y fixture autenticado');
+  test.beforeAll(async ({ request }) => {
+    if (!rollback589) return;
+    expect(missing).toEqual([]);
+    expect(authUrl).toBe('http://127.0.0.1:54321');
+    expect(API).toBe('http://127.0.0.1:8787');
+    expect(process.env.E2E_BASE_URL).toBe('http://127.0.0.1:4173');
+    const health = await request.get(API + '/health');
+    expect(health.ok()).toBe(true);
+    expect(await health.json()).toMatchObject({
+      commit: '9ae959d77f702f27cfa8ee52c6c095ad83744677',
+      notificationsEmailMode: 'disabled',
+    });
+  });
+  test.skip(
+    !rollback589 && missing.length > 0,
+    'Requiere una instancia local aislada y fixture autenticado',
+  );
 
   test('crea una propuesta con cargos reales, la envía y abre el detalle sin acciones de aprobación', async ({
     page,
@@ -175,11 +208,13 @@ test.describe('Asistente de pagos de residente — navegador autenticado', () =>
     await expect(detailDialog.getByRole('columnheader', { name: 'Propuesto' })).toBeVisible();
     await page.screenshot({ path: screenshotPath('resident-detail-desktop.png'), fullPage: true });
     await expect(page.getByRole('button', { name: /Aprobar pago|Rechazar pago/ })).toHaveCount(0);
-    // Once submitted, the proof is read-only until the reviewer explicitly requests correction.
-    await expect(detailDialog.getByLabel('Nuevo comprobante')).toHaveCount(0);
-    await expect(
-      detailDialog.getByRole('button', { name: 'Guardar nuevo comprobante' }),
-    ).toHaveCount(0);
+    if (!rollback589) {
+      // Once submitted, the proof is read-only until the reviewer explicitly requests correction.
+      await expect(detailDialog.getByLabel('Nuevo comprobante')).toHaveCount(0);
+      await expect(
+        detailDialog.getByRole('button', { name: 'Guardar nuevo comprobante' }),
+      ).toHaveCount(0);
+    }
     const payerSession = await request.post(`${authUrl}/auth/v1/token?grant_type=password`, {
       headers: { apikey: key },
       data: { email: 'habitta-e2e-payer@example.invalid', password },
@@ -194,6 +229,41 @@ test.describe('Asistente de pagos de residente — navegador autenticado', () =>
     );
     expect(savedProof.status(), await savedProof.text()).toBe(200);
     expect(savedProof.headers()['content-type']).toContain('image/png');
+    if (rollback589) {
+      const originalBytes = await savedProof.body();
+      expect(originalBytes.length).toBeGreaterThan(0);
+      const before = financialSnapshot();
+      expect(before).toContain('receivable_ledger_entries');
+      await detailDialog.getByLabel('Nuevo comprobante').setInputFiles({
+        name: 'comprobante-reemplazo.png',
+        mimeType: 'image/png',
+        buffer: Buffer.concat([originalBytes, Buffer.from('synthetic rollback witness')]),
+      });
+      const proofPath =
+        '/v1/condominiums/' + condominium + '/payments/' + createdPayment.id + '/proof';
+      const rejected = page.waitForResponse(
+        (response) =>
+          new URL(response.url()).pathname === proofPath && response.request().method() === 'PUT',
+      );
+      await detailDialog.getByRole('button', { name: 'Guardar nuevo comprobante' }).click();
+      const rejection = await rejected;
+      expect(rejection.status()).toBe(403);
+      expect(await rejection.json()).toEqual({ error: 'Forbidden' });
+      await expect(
+        detailDialog.getByText('No tienes permiso para realizar esta acción en Pagos.'),
+      ).toBeVisible();
+      await expect(detailDialog.getByText(/Comprobante actualizado/)).toHaveCount(0);
+      const after = await request.get(API + proofPath, {
+        headers: { Authorization: 'Bearer ' + payerToken },
+      });
+      expect(after.status()).toBe(200);
+      expect(after.headers()['content-disposition']).toBe(
+        savedProof.headers()['content-disposition'],
+      );
+      expect(await after.body()).toEqual(originalBytes);
+      expect(financialSnapshot()).toBe(before);
+    }
+
     await expect
       .poll(
         async () => {

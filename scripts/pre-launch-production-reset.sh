@@ -440,6 +440,21 @@ select 'critical_functions'|| E'\t' || count(distinct p.proname) from pg_proc p 
 select 'triggers'          || E'\t' || count(*) from pg_trigger t join pg_class c on c.oid = t.tgrelid
   join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'public' and not t.tgisinternal;
 select 'rls_policies'      || E'\t' || count(*) from pg_policies where schemaname = 'public';
+select 'constraint_digest' || E'\t' || md5(coalesce(string_agg(
+  concat_ws(':', n.nspname, c.relname, k.conname, k.convalidated, pg_get_constraintdef(k.oid)),
+  E'\n' order by n.nspname, c.relname, k.conname), ''))
+from pg_constraint k join pg_class c on c.oid = k.conrelid
+join pg_namespace n on n.oid = c.relnamespace
+where n.nspname in ('public', 'auth', 'habitta_internal');
+select 'trigger_digest' || E'\t' || md5(coalesce(string_agg(
+  concat_ws(':', n.nspname, c.relname, t.tgname, t.tgenabled, pg_get_triggerdef(t.oid)),
+  E'\n' order by n.nspname, c.relname, t.tgname), ''))
+from pg_trigger t join pg_class c on c.oid = t.tgrelid
+join pg_namespace n on n.oid = c.relnamespace
+where n.nspname in ('public', 'auth', 'habitta_internal') and not t.tgisinternal;
+select 'policy_digest' || E'\t' || md5(coalesce(string_agg(
+  row_to_json(p)::text, E'\n' order by p.schemaname, p.tablename, p.policyname), ''))
+from pg_policies p where p.schemaname in ('public', 'auth', 'habitta_internal');
 SQL
 }
 capture_structure > "$WORK/structure-before.tsv"
@@ -716,14 +731,29 @@ heading "Phase 2a - silencing the frozen tenants' mail"
 # the frozen tenants lose live email and their waiting deliveries are skipped first. Scoped to the
 # frozen condominium ids; nothing outside the reviewed set is touched.
 condominiums_sql="$(id_array "$WORK/condominiums.tsv")"
-both "  live email turned off   $(q "with changed as (update public.condominium_notification_settings
+live_email_disabled="$(q "with changed as (update public.condominium_notification_settings
   set live_email_enabled = false, email_enabled = false
   where condominium_id = any($condominiums_sql) and (live_email_enabled or email_enabled) returning 1)
   select count(*) from changed")"
-both "  deliveries skipped      $(q "with changed as (update public.notification_deliveries
+both "  live email turned off   $live_email_disabled"
+deliveries_skipped="$(q "with changed as (update public.notification_deliveries
   set status = 'skipped', last_error_code = 'pre_launch_reset', updated_at = now()
   where condominium_id = any($condominiums_sql) and status in ('pending','retry','queued') returning 1)
   select count(*) from changed")"
+both "  deliveries skipped      $deliveries_skipped"
+
+heading "Phase 2b - deleting frozen customer invitations"
+
+# Completed invitations reference both the condominium and the organization.
+# Remove only reviewed invitation IDs before calling the tenant owner RPC.
+invitations_sql="$(id_array "$WORK/invitations.tsv")"
+deleted_invitations="$(q "with gone as (
+  delete from public.customer_invitations where id = any($invitations_sql) returning 1
+) select count(*) from gone")"
+both "  customer invitations  $deleted_invitations of $invitation_count frozen"
+if [ "$deleted_invitations" -ne "$invitation_count" ]; then
+  abort 'Frozen invitation count changed during execution. Stopping before tenant deletion.'
+fi
 
 heading "Phase 2 - deleting tenants through the official flow"
 
@@ -817,14 +847,17 @@ heading "Phase 3 - what the tenant purge does not reach"
 # the moment of destruction. Ordinary statements in dependency order: no TRUNCATE, no DROP, no
 # improvised CASCADE, no session_replication_role, no disabled triggers, no disabled RLS. If a
 # foreign key objects, that is information, and the right response is to stop and read it.
-invitations_sql="$(id_array "$WORK/invitations.tsv")"
 organizations_sql="$(id_array "$WORK/organizations.tsv")"
 profiles_sql="$(id_array "$WORK/profiles.tsv")"
 
 both ''
-both "  customer invitations  $(q "with gone as (delete from public.customer_invitations where id = any($invitations_sql) returning 1) select count(*) from gone") of $invitation_count frozen"
-both "  organizations         $(q "with gone as (delete from public.organizations where id = any($organizations_sql) returning 1) select count(*) from gone") of $organization_count frozen"
-both "  profiles              $(q "with gone as (delete from public.profiles where id = any($profiles_sql) returning 1) select count(*) from gone") of $profile_count frozen"
+deleted_organizations="$(q "with gone as (delete from public.organizations where id = any($organizations_sql) returning 1) select count(*) from gone")"
+both "  organizations         $deleted_organizations of $organization_count frozen"
+if [ "$deleted_organizations" -ne "$organization_count" ]; then
+  abort 'Frozen organization count changed during execution. Stopping before Auth cleanup.'
+fi
+deleted_profiles="$(q "with gone as (delete from public.profiles where id = any($profiles_sql) returning 1) select count(*) from gone")"
+both "  profiles              $deleted_profiles of $profile_count frozen"
 
 # --------------------------------------------------------------------------------- phase 4
 
@@ -889,6 +922,9 @@ verify_zero 'people'                'select count(*) from public.people'
 verify_zero 'subscriptions'         'select count(*) from public.subscriptions'
 verify_zero 'subscription terms'    'select count(*) from public.subscription_terms'
 verify_zero 'subscription events'   'select count(*) from public.subscription_events'
+verify_zero 'charge batches'        'select count(*) from public.charge_batches'
+verify_zero 'agreement events'      'select count(*) from public.payment_agreement_events'
+verify_zero 'agreement source links' 'select count(*) from public.payment_agreement_receivables'
 verify_zero 'receivable items'      'select count(*) from public.receivable_items'
 verify_zero 'receivable ledger'     'select count(*) from public.receivable_ledger_entries'
 verify_zero 'payments'              'select count(*) from public.payments'

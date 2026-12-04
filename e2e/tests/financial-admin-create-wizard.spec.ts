@@ -88,7 +88,7 @@ test('administrador envía pago por cuota mediante asistente compartido', async 
   await expect(page.getByText('Pago enviado a revisión.').first()).toBeVisible();
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.getByRole('tab', { name: 'Movimientos' }).click();
-  await page.getByPlaceholder('Buscar pago…').fill(bankReference);
+  await page.getByPlaceholder('Pagador o referencia').fill(bankReference);
   const row = page.locator('.payments-table tbody tr').filter({ hasText: bankReference });
   await expect(row).toHaveCount(1);
   await row.getByRole('button', { name: 'Revisar' }).click();
