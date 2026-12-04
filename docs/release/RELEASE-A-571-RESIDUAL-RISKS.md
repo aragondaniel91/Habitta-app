@@ -20,6 +20,7 @@ Este documento distingue tres cosas: **corregido**, **riesgo residual** (verific
 | Consumidor de Integrations sin verificación (P2). | Captura previa de solo lectura, verificación posterior (consumidor `habitta-api-prod` y su DLQ) y comparación en el rollback, sin borrar nada. Runbook `RELEASE-A-INTEGRATIONS-RECOVERY.md`. | Pruebas de captura, verificación y comparación; aserción de que no hay `DELETE` ni purga. |
 | Falsos negativos de `hab_sec_009` (P2). | Registro revisado por nombre, sobrecargas y exposición a `anon`. Cubre todas las funciones `SECURITY DEFINER`. Sin autoexención por nombre. Exige `search_path`. | 19 aserciones, entre ellas 7 sondas negativas y 4 positivas. Ver `RELEASE-A-569-SECURITY-DEFINER.md`. |
 | `record_payment_proof` sin migración: el fundador lo condiciona a que se demuestre el rechazo. | Prueba de comportamiento. | `hab_sec_record_payment_proof_acl.sql` (12). |
+| `can_manage_payment_draft` devolvía NULL sin sujeto autenticado; cinco RPC con `IF … NOT helper(…)` omitían el rechazo (CI de PR #648, test 9 de `hab_sec_record_payment_proof_acl`). | Migración `20261204120000` (autorizada por el fundador): helper estrictamente booleano, solo cambia el cuerpo. | `hab_sec_payment_draft_null_subject.sql` (35); expectativa del test 9 intacta. |
 
 ## 2. Riesgos residuales verificados
 
@@ -51,6 +52,6 @@ Secretos: el escaneo de patrones de alta confianza (Stripe, Supabase `sb_secret_
 | E7 | Separación de entornos | Confirmación del fundador antes de actualizar `PROJECT-DECISIONS.md` (R10). | Fundador |
 | E8 | #569 en producción | Inventario productivo de solo lectura y comparación por firma (`RELEASE-A-569-SECURITY-DEFINER.md`). | Operador |
 | E9 | #612 | Cotejar `supabase_migrations.schema_migrations.statements` de `20261029134919` con el archivo del repositorio, más la aceptación formal del fundador sobre la atribución histórica. | Operador y fundador |
-| E10 | Ejecución de pgTAP y E2E | `supabase test db` (incluye `hab_sec_009` y `hab_sec_record_payment_proof_acl`), Financial E2E y Playwright sobre el SHA resultante. El entorno del agente no dispone de Docker ni de Postgres. | CI tras un push autorizado, u operador |
+| E10 | Ejecución de pgTAP y E2E | `supabase test db` (incluye `hab_sec_009`, `hab_sec_record_payment_proof_acl` y `hab_sec_payment_draft_null_subject`), Financial E2E y Playwright sobre el SHA resultante. El entorno del agente no dispone de Docker ni de Postgres. | CI tras un push autorizado, u operador |
 | E11 | Integrations | Métricas de cola y DLQ antes y después de la ventana (`RELEASE-A-INTEGRATIONS-RECOVERY.md`). | Operador |
 | E12 | Dictámenes independientes | Dos revisiones independientes válidas sobre el SHA final y aceptación del fundador. | Fundador |

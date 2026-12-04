@@ -15,7 +15,7 @@
 
 El registro fija tres cosas por nombre: que la función fue revisada, cuántas sobrecargas cliente tiene (una sobrecarga nueva falla) y si `anon` puede ejecutarla (un `GRANT` nuevo a `anon` falla). Las sondas negativas del mismo archivo reproducen cada falso negativo y cada falso positivo de «autorización por presencia»: nombre `can_*`, `auth.uid()` y helper sin efecto, función sin `row_security=off`, sobrecarga nueva, `GRANT` a `anon`, etiqueta `gate` sobre un cuerpo sin lógica del llamante y entrada huérfana. Las sondas positivas comprueban que no se reportan funciones internas, funciones `SECURITY INVOKER` ni una puerta real registrada, y que esa puerta rechaza efectivamente a un llamante no autorizado.
 
-## Catálogo candidato (modelo estático de las 206 migraciones)
+## Catálogo candidato (modelo estático de las 207 migraciones)
 
 | Métrica | Valor |
 |---|---|
@@ -24,7 +24,7 @@ El registro fija tres cosas por nombre: que la función fue revisada, cuántas s
 | Alcanzables también por `anon` | 166 |
 | Sin `search_path` fijado | 0 (prueba 4 lo exige) |
 
-Referencia productiva aportada por Codex (`mem_I3I_K9qA4WN1`, solo agregados, sin cuerpos): 398 firmas (394 `public`, 4 internas); EXECUTE efectivo `anon` 190, `authenticated` 309, `service_role` 368; ACL `PUBLIC` 21. Las cifras no son comparables uno a uno: producción cuenta también funciones trigger y aún no tiene las 3 migraciones pendientes. El cotejo por firma es la evidencia pendiente.
+Referencia productiva aportada por Codex (`mem_I3I_K9qA4WN1`, solo agregados, sin cuerpos): 398 firmas (394 `public`, 4 internas); EXECUTE efectivo `anon` 190, `authenticated` 309, `service_role` 368; ACL `PUBLIC` 21. Las cifras no son comparables uno a uno: producción cuenta también funciones trigger y aún no tiene las 4 migraciones pendientes. El cotejo por firma es la evidencia pendiente.
 
 ### Clasificación del registro
 
@@ -48,7 +48,8 @@ Referencia productiva aportada por Codex (`mem_I3I_K9qA4WN1`, solo agregados, si
 | Función | Resultado en el candidato | Evidencia |
 |---|---|---|
 | `capture_assembly_eligibility(uuid,uuid)` | No ejecutable por `anon` ni `authenticated`; solo `service_role` y la ruta interna `transition_assembly`. | Migración `20261030010000` (pendiente en producción); `hab_sec_capture_assembly_eligibility.sql`; prueba 7 de `hab_sec_009`. |
-| `record_payment_proof(...)` | Sin EXECUTE para `anon` (ya lo exigía `hab_financial_rpc_anon_execute.sql`). Rechaza administrador de otro condominio (con ambos ids), miembro de junta, propietario de otra unidad, administrador del mismo condominio sobre un borrador privado de residente, llamante sin sujeto y clave de objeto ajena; no escribe nada en los rechazos. | `hab_sec_record_payment_proof_acl.sql` (12 aserciones). Sin migración nueva, por decisión del fundador condicionada a estas pruebas. |
+| `record_payment_proof(...)` | Sin EXECUTE para `anon` (ya lo exigía `hab_financial_rpc_anon_execute.sql`). Rechaza administrador de otro condominio (con ambos ids), miembro de junta, propietario de otra unidad, administrador del mismo condominio sobre un borrador privado de residente, llamante sin sujeto y clave de objeto ajena; no escribe nada en los rechazos. | `hab_sec_record_payment_proof_acl.sql` (12 aserciones). El rechazo sin sujeto falló en CI (PR #648, test 9: `23502` en lugar de `P0001`) y destapó el defecto de `can_manage_payment_draft`; corregido por la migración `20261204120000`, autorizada por el fundador. |
+| `can_manage_payment_draft(uuid,uuid)` y sus llamadores | Sin sujeto devolvía NULL en lugar de `false`. Bajo `IF … NOT helper(…) THEN RAISE` el NULL omitía el rechazo en `update_payment_draft`, `submit_payment`, `save_payment_allocation_intent`, `record_payment_proof` y `get_payment_allocation_intent`. En `WHERE`/`EXISTS` (políticas vía `can_manage_payment_draft_by_id`, `can_upload_payment_proof`, `list_admin_audit_events`) fallaba cerrado. Ahora es estrictamente booleano; firma, propietario, ACL (solo `service_role`), `search_path` y `row_security` sin cambios. | Migración `20261204120000`; `hab_sec_payment_draft_null_subject.sql` (35 aserciones): sin sujeto, entre condominios, rutas legítimas de autor y personal, y ausencia de efectos (fila, eventos de auditoría, comprobantes e intención). |
 
 **Corrección del dictamen `mem_UehnIFeiKe-1`.** El dictamen consideró probable que `anon` conservara EXECUTE sobre `record_payment_proof`. El catálogo candidato lo revoca y una prueba existente ya lo exigía; el hallazgo P3 queda **retirado** para el candidato. En producción depende del cotejo pendiente.
 
@@ -58,11 +59,11 @@ Las funciones con `search_path = public` no ponen `pg_temp` al final, así que u
 
 ## Cotejo con producción (evidencia pendiente)
 
-1. Catálogo candidato (Supabase local tras las 206 migraciones):
+1. Catálogo candidato (Supabase local tras las 207 migraciones):
    `psql "$LOCAL_DB_URL" -X -q -At -v ON_ERROR_STOP=1 -f scripts/release/security-definer-inventory.sql > candidate.json`
 2. Producción (operador autorizado, sesión de solo lectura; salida fuera del repositorio y de CI):
    `psql "$PROD_READONLY_URL" -X -q -At -v ON_ERROR_STOP=1 -f scripts/release/security-definer-inventory.sql > production.json`
-3. Comparación, con los cambios esperados de las tres migraciones pendientes:
+3. Comparación, con los cambios esperados de las cuatro migraciones pendientes (`20261204120000` solo cambia el cuerpo de `can_manage_payment_draft`; el inventario no lee cuerpos, así que no añade nombres esperados):
    ```
    node scripts/release/compare-security-definer-inventory.mjs candidate.json production.json \
      --expected can_approve_payment,capture_assembly_eligibility,capture_payment_submitter_administrator,clear_payment_approval_designation_on_role_change,count_condominium_administrators,enforce_independent_payment_approval,get_payment_approval_policy,initialize_pending_payment_submitter_administrator,is_authorized_payment_approver,is_condominium_administrator,list_condominium_team_access,payment_approval_block_reason,payment_approval_requirement,payment_submitter_was_administrator_at,request_condominium_deletion,set_payment_approval_designation
