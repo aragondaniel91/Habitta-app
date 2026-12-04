@@ -36,7 +36,7 @@ const emails = {
   c: 'habitta-e2e-cross-org@example.invalid',
 };
 type Unit = { id: string; code: string; condominium_id: string };
-type Directory = { units: Array<{ id: string; condominiumId: string }> };
+type Directory = { units: Array<{ id: string; condominiumId: string; code: string }> };
 type Session = { context: APIRequestContext; token: string };
 
 const openSession = async (email: string): Promise<Session> => {
@@ -74,17 +74,19 @@ const assertOtherTenantInvisible = async (
   response: Awaited<ReturnType<typeof api>>,
   key: 'units' | 'list',
 ) => {
-  // A deliberate RLS empty-result is 200; the API may also hide the target with 403/404.
-  // Never accept 400/401/500/502: those could reflect invalid input or broken infrastructure.
-  if (response.status() === 200) {
-    if (key === 'units') {
-      expect(await response.json()).toEqual([]);
-    } else {
-      expect((await response.json()) as Directory).toEqual({ units: [] });
-    }
-  } else {
-    expect([403, 404]).toContain(response.status());
+  if (key === 'list' && response.status() === 403) {
+    expect(await response.json()).toEqual({ error: 'Units directory is unavailable' });
+    return;
   }
+  expect(response.status()).toBe(200);
+  expect(await response.json()).toEqual(key === 'units' ? [] : { units: [] });
+};
+
+const assertUnitWriteDenied = async (response: Awaited<ReturnType<typeof api>>) => {
+  expect([403, 404]).toContain(response.status());
+  expect(await response.json()).toEqual({
+    error: response.status() === 403 ? 'Unit write forbidden' : 'Unit not found',
+  });
 };
 
 test.describe('Release A - real authenticated tenant boundaries (isolated local)', () => {
@@ -101,14 +103,14 @@ test.describe('Release A - real authenticated tenant boundaries (isolated local)
     const sessions = await Promise.all([openSession(emails.a), openSession(emails.b)]);
     try {
       const cases = [
-        { me: sessions[0], own: ids.a, unit: ids.unitA, foreign: ids.b },
-        { me: sessions[1], own: ids.b, unit: ids.unitB, foreign: ids.a },
+        { me: sessions[0], own: ids.a, unit: ids.unitA, foreign: ids.b, code: 'E2E-A101' },
+        { me: sessions[1], own: ids.b, unit: ids.unitB, foreign: ids.a, code: 'E2E-B201' },
       ];
       for (const item of cases) {
         const ownResponse = await api(item.me, directoryPath(item.own));
         expect(ownResponse.status()).toBe(200);
         const own = (await ownResponse.json()) as Directory;
-        expect(own.units.some((unit) => unit.id === item.unit)).toBe(true);
+        expect(own.units.find((unit) => unit.id === item.unit)?.code).toBe(item.code);
         expect(own.units.every((unit) => unit.condominiumId === item.own)).toBe(true);
         const foreign = await api(item.me, directoryPath(item.foreign));
         await assertOtherTenantInvisible(foreign, 'list');
@@ -156,6 +158,9 @@ test.describe('Release A - real authenticated tenant boundaries (isolated local)
       });
       expect(authorized.status(), 'Owning admin PATCH must work as positive control').toBe(200);
       bWasChanged = true;
+      expect(await authorized.json()).toMatchObject([
+        { id: ids.unitB, condominium_id: ids.b, code: 'E2E-B201-PATCH-CONTROL' },
+      ]);
       const patched = await requireOwnUnits(b, ids.b, ids.unitB);
       expect(patched.find((unit) => unit.id === ids.unitB)?.code).toBe('E2E-B201-PATCH-CONTROL');
 
@@ -170,9 +175,7 @@ test.describe('Release A - real authenticated tenant boundaries (isolated local)
         const response = await api(item.actor, unitPath(item.condo, item.unit), 'PATCH', {
           code: 'E2E-UNAUTHORIZED-CHANGE',
         });
-        expect([403, 404], 'Unauthorized PATCH should not update any row').toContain(
-          response.status(),
-        );
+        await assertUnitWriteDenied(response);
       }
       const checkedA = await requireOwnUnits(a, ids.a, ids.unitA);
       const checkedB = await requireOwnUnits(b, ids.b, ids.unitB);
@@ -245,6 +248,9 @@ test.describe('Release A - real authenticated tenant boundaries (isolated local)
         code: 'E2E-C301-AUTHORIZED-CONTROL',
       });
       expect(control.status(), 'Organization C administrator PATCH must work').toBe(200);
+      expect(await control.json()).toMatchObject([
+        { id: ids.unitC, condominium_id: ids.c, code: 'E2E-C301-AUTHORIZED-CONTROL' },
+      ]);
       const changed = await requireOwnUnits(c, ids.c, ids.unitC);
       expect(changed.find((unit) => unit.id === ids.unitC)?.code).toBe(
         'E2E-C301-AUTHORIZED-CONTROL',
@@ -259,9 +265,7 @@ test.describe('Release A - real authenticated tenant boundaries (isolated local)
         const denied = await api(item.actor, unitPath(item.condominium, item.unit), 'PATCH', {
           code: 'E2E-CROSS-ORG-FORBIDDEN',
         });
-        expect([403, 404], 'Cross-organization unit PATCH must be rejected').toContain(
-          denied.status(),
-        );
+        await assertUnitWriteDenied(denied);
       }
 
       const finalA = await requireOwnUnits(a, ids.a, ids.unitA);

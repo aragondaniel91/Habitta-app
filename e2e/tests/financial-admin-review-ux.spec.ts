@@ -108,6 +108,8 @@ test.describe('Pagos administrador — prioridad y revisión central', () => {
     await page.getByRole('tab', { name: /Revisión/ }).click();
     await expect(page.getByRole('tabpanel', { name: /Revisión/ })).toBeVisible();
     const queue = review.locator('.payments-review-table tbody tr');
+    // Re-entering the queue refetches it from the server and count() does not wait for the rows.
+    await expect(queue).not.toHaveCount(0);
     const available = await queue.count();
     expect(available).toBeGreaterThan(0);
     expect(available).toBeLessThanOrEqual(10);

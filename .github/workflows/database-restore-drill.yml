@@ -105,9 +105,19 @@ jobs:
             [[ "$VALUE" =~ ^[0-9]+$ ]] || { echo "Invalid aggregate metric: $metric" >&2; exit 1; }
           done
       - name: Start isolated local Supabase database
+        env:
+          REHEARSE_RESET: ${{ inputs.rehearse_reset }}
         run: |
           set -euo pipefail
           supabase db start
+          if [ "$REHEARSE_RESET" = 'true' ]; then
+            # The backup restores the historical RPC definition. Capture the reviewed
+            # checkout's definition before importing the backup, for HAB-418 only.
+            psql 'postgresql://postgres:postgres@127.0.0.1:54322/postgres' -XqAt -v ON_ERROR_STOP=1 \
+              -c "select pg_get_functiondef('public.request_condominium_deletion(uuid,text)'::regprocedure) || ';'" \
+              > .restore/reset-purge-rpc.sql
+            test -s .restore/reset-purge-rpc.sql
+          fi
       - name: Prepare clean restore target
         run: |
           set -euo pipefail
@@ -406,6 +416,12 @@ jobs:
             echo 'survivor_email_sha256 must be 64 lowercase hex characters' >&2; exit 1; }
           REPORTS="$GITHUB_WORKSPACE/.restore/plain/reset-rehearsal"
           mkdir -p "$REPORTS"
+          # Keep the historical restore checks above intact. Test the reviewed purge
+          # RPC against that restored data, using only the runner's local database.
+          test -s "$GITHUB_WORKSPACE/.restore/reset-purge-rpc.sql"
+          psql -X -v ON_ERROR_STOP=1 -f "$GITHUB_WORKSPACE/.restore/reset-purge-rpc.sql"
+          psql -X -v ON_ERROR_STOP=1 --csv -f scripts/release/hab418-purge-catalog.sql \
+            > "$REPORTS/purge-catalog.csv"
           SURVIVOR="$(psql -X -qAt -v ON_ERROR_STOP=1 -c "select id from auth.users
             where encode(extensions.digest(lower(email), 'sha256'), 'hex') = '$SURVIVOR_EMAIL_SHA256'")"
           MATCHES="$(printf '%s' "$SURVIVOR" | grep -c . || true)"
@@ -430,7 +446,8 @@ jobs:
             bash scripts/pre-launch-production-reset.sh > "$REPORTS/execute.log" 2>&1 || status=$?
           echo '--- rehearsal execution ---'
           public_view < "$REPORTS/execute.log"
-          tar -C "$REPORTS" -czf "$RUNNER_TEMP/reset-rehearsal.tar.gz" inventory.log execute.log
+          tar -C "$REPORTS" -czf "$RUNNER_TEMP/reset-rehearsal.tar.gz" \
+            inventory.log execute.log purge-catalog.csv
           openssl enc -aes-256-cbc -salt -pbkdf2 -iter 250000 -pass env:BACKUP_ENCRYPTION_PASSPHRASE \
             -in "$RUNNER_TEMP/reset-rehearsal.tar.gz" -out "$RUNNER_TEMP/reset-rehearsal.tar.gz.enc"
           rm -f "$RUNNER_TEMP/reset-rehearsal.tar.gz"

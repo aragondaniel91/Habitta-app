@@ -41,6 +41,21 @@ describe('production release workflow hardening', () => {
     expect(workflow).not.toContain('HABITTA_DEV_PROJECT_REF');
   });
 
+  it('refuses a production release when the Worker rollback target cannot be verified', async () => {
+    const workflow = await readFile(
+      new URL('.github/workflows/production-release.yml', root),
+      'utf8',
+    );
+    const capture = stepScript(workflow, 'Capture production rollback targets');
+    expect(capture).toContain('if ! pnpm --filter @habitta/api exec wrangler deployments status');
+    expect(capture).toContain('cannot read the active production Worker for rollback');
+    expect(capture).toContain('no unique 100% active production Worker version was verified');
+    expect(capture.indexOf('exit 1')).toBeLessThan(capture.indexOf('PREVIOUS_WORKER_VERSION=$(jq'));
+    expect(workflow.indexOf('Capture production rollback targets')).toBeLessThan(
+      workflow.indexOf('Apply reviewed Supabase migrations'),
+    );
+  });
+
   it('uses Wrangler structured output for the uploaded production Worker version id', async () => {
     const workflow = await readFile(
       new URL('.github/workflows/production-release.yml', root),
@@ -172,6 +187,7 @@ const CURL_STUB = [
   '    -w) fmt=$2; shift 2 ;;',
   '    -H) case "$2" in *"$CLOUDFLARE_API_TOKEN"*) echo AUTH >>"$STUB/auth.log" ;; esac; shift 2 ;;',
   '    --data-binary) data=$2; shift 2 ;;',
+  '    --data) shift 2 ;;',
   '    -*) case "$1" in -*f*) fail=true ;; esac; shift ;;',
   '    *) url=$1; shift ;;',
   '  esac',
@@ -193,7 +209,7 @@ const CURL_STUB = [
 const PNPM_STUB = [
   '#!/usr/bin/env bash',
   'echo "PNPM $*" >>"$STUB/calls.log"',
-  'case "$*" in *"triggers deploy"*) exit "${PNPM_TRIGGERS_EXIT:-0}" ;; *"versions deploy"*) exit "${PNPM_ROLLBACK_EXIT:-0}" ;; esac',
+  'case "$*" in *"triggers deploy"*) exit "${PNPM_TRIGGERS_EXIT:-0}" ;; *"versions deploy"*) exit "${PNPM_ROLLBACK_EXIT:-0}" ;; *"deployments status"*) echo "{\\"versions\\":[{\\"version_id\\":\\"${PNPM_ACTIVE:-ver-old}\\",\\"percentage\\":100}]}" ;; esac',
   'exit 0',
   '',
 ].join('\n');
@@ -219,7 +235,7 @@ const schedules = (...crons: string[]) => ({
 });
 
 // One release job: a shared runner temp dir and GITHUB_ENV, and the Cloudflare responses in order.
-function releaseJob(responses: { GET?: Response[]; PUT?: Response[] }) {
+function releaseJob(responses: { GET?: Response[]; PUT?: Response[]; POST?: Response[] }) {
   const dir = mkdtempSync(join(tmpdir(), 'habitta-cron-'));
   const bin = join(dir, 'bin');
   mkdirSync(bin);
@@ -472,5 +488,53 @@ describe.skipIf(!canRunSteps)('production Worker cron schedules: capture, apply,
     });
     expect(p1.status).toBe(1);
     expect(p1.output).toContain('production Pages could not be rolled back to dep-old');
+  });
+
+  it('a failure after publishing but before the deployed marker still reaches the rollback', async () => {
+    const w = await workflowText();
+    const worker = stepScript(w, 'Bootstrap or update production Worker');
+    expect(worker.indexOf('WORKER_DEPLOY_ATTEMPTED=true')).toBeGreaterThan(-1);
+    expect(worker.indexOf('WORKER_DEPLOY_ATTEMPTED=true')).toBeLessThan(
+      worker.indexOf('exec wrangler deploy "'),
+    );
+    const pages = stepScript(w, 'Deploy production Pages');
+    expect(pages.indexOf('PAGES_DEPLOY_ATTEMPTED=true')).toBeGreaterThan(-1);
+    expect(pages.indexOf('PAGES_DEPLOY_ATTEMPTED=true')).toBeLessThan(
+      pages.indexOf('wrangler pages deploy'),
+    );
+
+    const attempted = {
+      PREVIOUS_WORKER_VERSION: 'ver-old',
+      WORKER_DEPLOY_ATTEMPTED: 'true',
+      PAGES_DEPLOY_ATTEMPTED: 'true',
+      PREVIOUS_PAGES_DEPLOYMENT: 'dep-old',
+      CLOUDFLARE_PAGES_PROJECT_NAME: 'habitta-web-prod',
+    };
+    const canonical = (id: string) => ({
+      code: 200,
+      body: { success: true, result: { canonical_deployment: { id } } },
+    });
+    const published = releaseJob({
+      GET: [canonical('dep-new')],
+      POST: [{ code: 200, body: { success: true } }],
+    });
+    expect(published.run(w, ROLLBACK, attempted).status).toBe(0);
+    expect(published.calls()).toContain(
+      'PNPM --filter @habitta/api exec wrangler versions deploy ver-old@100% --env prod --yes',
+    );
+    expect(published.calls().filter((c) => c.startsWith('POST'))).toHaveLength(1);
+
+    const untouched = releaseJob({ GET: [canonical('dep-old')] });
+    expect(untouched.run(w, ROLLBACK, attempted).status).toBe(0);
+    expect(untouched.calls().filter((c) => c.startsWith('POST'))).toEqual([]);
+
+    const stale = releaseJob({ GET: [canonical('dep-old')] });
+    const mismatch = stale.run(w, ROLLBACK, { ...attempted, PNPM_ACTIVE: 'ver-new' });
+    expect(mismatch.status).toBe(1);
+    expect(mismatch.output).toContain('the active production Worker is ver-new, expected ver-old');
+  });
+
+  it('builds the production web bundle with the board preview explicitly disabled', async () => {
+    expect(await workflowText()).toContain("VITE_ENABLE_BOARD_GROUPS_PREVIEW: 'false'");
   });
 });
