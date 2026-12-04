@@ -583,11 +583,18 @@ begin
   end if;
   return target;
 end $$;
+-- Granted the way every reviewed migration grants (revoke from public and anon first): the local
+-- Supabase default privileges give anon EXECUTE on any new public function, and an entry reviewed
+-- as authenticated-only must not carry that grant. The guard reports it (probe 12), so the probe
+-- has to reproduce the reviewed state, not the default one.
+revoke all on function public.probe_571_reviewed_gate(uuid) from public, anon;
 grant execute on function public.probe_571_reviewed_gate(uuid) to authenticated;
 insert into hab571_sd_registry values
   ('probe_571_reviewed_gate', 1, false, 'gate', 'raises unless the caller is a platform admin');
 select ok(
-  not exists (select 1 from pg_temp.hab571_findings() f where f like '%probe_571_reviewed_gate%')
+  not has_function_privilege('anon', 'public.probe_571_reviewed_gate(uuid)'::regprocedure, 'EXECUTE')
+  and has_function_privilege('authenticated', 'public.probe_571_reviewed_gate(uuid)'::regprocedure, 'EXECUTE')
+  and not exists (select 1 from pg_temp.hab571_findings() f where f like '%probe_571_reviewed_gate%')
   and not exists (select 1 from pg_temp.hab571_tokenless_claims() f where f like '%probe_571_reviewed_gate%'),
   'a registered function with a real gate is accepted'
 );
