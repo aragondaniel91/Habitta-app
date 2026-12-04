@@ -57,9 +57,89 @@ jobs:
         run: pnpm release:isolation:test
       - name: Verify read-only production preflight safety rules
         run: pnpm release:pilot:preflight:test
+      - name: Verify release artifact manifest and cron expectations
+        run: pnpm release:artifact:test
+      - name: Verify the SECURITY DEFINER inventory comparator
+        run: pnpm release:sd-inventory:test
       - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm build
       - run: git diff --check
       - run: git diff --check
+
+  # Release A #571: rehearse the production artifact promotion across two real jobs with no
+  # credentials at all. The same commands as production-release.yml build the bundles, write the
+  # manifest, promote them as an artifact, and the second job verifies integrity, commit binding and
+  # that the Worker rebuilt on another runner is byte-identical. Public placeholder values only.
+  release-artifact-build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+        with: { version: 10.12.1 }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with: { node-version: 22, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - name: Build rehearsal artifacts
+        env:
+          HABITTA_REMOTE_RELEASE: 'true'
+          VITE_APP_ENV: production
+          VITE_ENABLE_BOARD_GROUPS_PREVIEW: 'false'
+          VITE_API_BASE_URL: https://habitta-api-prod.aragondaniel91.workers.dev
+          VITE_SUPABASE_URL: https://release-rehearsal.invalid
+          VITE_SUPABASE_ANON_KEY: public-rehearsal-anon-key
+        run: |
+          set -euo pipefail
+          pnpm --filter @habitta/web build
+          ARTIFACT="$RUNNER_TEMP/release-artifact"
+          mkdir -p "$ARTIFACT"
+          cp -R apps/web/dist "$ARTIFACT/web"
+          pnpm --filter @habitta/api exec wrangler deploy --dry-run --env prod --outdir "$ARTIFACT/worker"
+          node scripts/release/release-artifact-manifest.mjs create "$ARTIFACT" --commit "$(git rev-parse HEAD)"
+          echo "RELEASE_ARTIFACT_DIR=$ARTIFACT" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-artifact-rehearsal-${{ github.sha }}
+          path: ${{ env.RELEASE_ARTIFACT_DIR }}
+          if-no-files-found: error
+          retention-days: 1
+
+  release-artifact-promote:
+    needs: release-artifact-build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+        with: { version: 10.12.1 }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with: { node-version: 22, cache: pnpm }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-artifact-rehearsal-${{ github.sha }}
+          path: ${{ runner.temp }}/release-artifact
+      - run: pnpm install --frozen-lockfile
+      - name: Verify promoted rehearsal artifacts
+        run: |
+          set -euo pipefail
+          ARTIFACT="$RUNNER_TEMP/release-artifact"
+          node scripts/release/release-artifact-manifest.mjs verify "$ARTIFACT" --commit "$(git rev-parse HEAD)"
+          REBUILD="$RUNNER_TEMP/worker-rebuild"
+          pnpm --filter @habitta/api exec wrangler deploy --dry-run --env prod --outdir "$REBUILD"
+          node scripts/release/release-artifact-manifest.mjs compare "$ARTIFACT" worker "$REBUILD"
+          grep -R -F -q 'https://release-rehearsal.invalid' "$ARTIFACT/web"
+          node scripts/release/verify-web-bundle-secrets.mjs "$ARTIFACT/web"
+          # Negative control: a single altered byte must be rejected.
+          printf 'x' >>"$ARTIFACT/web/index.html"
+          if node scripts/release/release-artifact-manifest.mjs verify "$ARTIFACT" --commit "$(git rev-parse HEAD)"; then
+            echo 'Tampered artifact was accepted.' >&2
+            exit 1
+          fi

@@ -14,17 +14,102 @@ on:
         description: Must exactly match SUPABASE_PROJECT_REF
         required: true
 
-permissions:
-  contents: read
+# Release A #571: the job that installs, tests and builds never sees a production credential, and
+# the job that publishes receives each credential only in the step that uses it. Every action is
+# pinned to a full commit SHA (resolved from its tag with `git ls-remote`; the tag is noted beside
+# it). Upgrade by re-resolving the tag, never by editing the SHA by hand.
+permissions: {}
 
 concurrency:
   group: production-release
   cancel-in-progress: false
 
 jobs:
+  build:
+    # No environment: production secrets and environment variables are unreachable from here.
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      release_commit: ${{ steps.commit.outputs.release_commit }}
+    env:
+      APP_ENV: production
+      NOTIFICATIONS_EMAIL_MODE: live
+      BILLING_PROVIDER: stripe
+      INPUT_RELEASE_REF: ${{ github.event_name == 'workflow_dispatch' && inputs.release_ref || github.sha }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ env.INPUT_RELEASE_REF }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Resolve the release commit
+        id: commit
+        run: |
+          set -euo pipefail
+          SHA=$(git rev-parse HEAD)
+          # fetch-depth 0 already fetched every branch; the release must be contained in main.
+          git merge-base --is-ancestor "$SHA" origin/main
+          echo "release_commit=$SHA" >> "$GITHUB_OUTPUT"
+          echo "RELEASE_COMMIT=$SHA" >> "$GITHUB_ENV"
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+        with:
+          version: 10.12.1
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Validate repository
+        run: |
+          pnpm notifications:config:check
+          pnpm format:check
+          pnpm lint
+          pnpm typecheck
+          pnpm test
+          pnpm build
+          git diff --check
+      - name: Build production artifacts
+        env:
+          HABITTA_REMOTE_RELEASE: 'true'
+          VITE_APP_ENV: production
+          VITE_ENABLE_BOARD_GROUPS_PREVIEW: 'false'
+          VITE_API_BASE_URL: https://habitta-api-prod.aragondaniel91.workers.dev
+          # Public client values only (repository variables, readable without the production
+          # environment). The anon key ships inside the public web bundle by design. service_role
+          # is never available to this job.
+          VITE_SUPABASE_URL: ${{ vars.PRODUCTION_PUBLIC_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ vars.PRODUCTION_PUBLIC_SUPABASE_ANON_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "$VITE_SUPABASE_URL" || { echo 'Missing repository variable PRODUCTION_PUBLIC_SUPABASE_URL.' >&2; exit 1; }
+          test -n "$VITE_SUPABASE_ANON_KEY" || { echo 'Missing repository variable PRODUCTION_PUBLIC_SUPABASE_ANON_KEY.' >&2; exit 1; }
+          pnpm --filter @habitta/api build
+          pnpm --filter @habitta/web build
+          pnpm release:dev:verify-web
+          if ! grep -R -F "$VITE_SUPABASE_URL" apps/web/dist >/dev/null; then
+            echo 'Production web bundle does not contain the canonical Habitta Production Supabase URL.' >&2
+            exit 1
+          fi
+          ARTIFACT="$RUNNER_TEMP/release-artifact"
+          mkdir -p "$ARTIFACT"
+          cp -R apps/web/dist "$ARTIFACT/web"
+          pnpm --filter @habitta/api exec wrangler deploy --dry-run --env prod --outdir "$ARTIFACT/worker"
+          node scripts/release/release-artifact-manifest.mjs create "$ARTIFACT" --commit "$RELEASE_COMMIT"
+          echo "RELEASE_ARTIFACT_DIR=$ARTIFACT" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: production-release-${{ steps.commit.outputs.release_commit }}
+          path: ${{ env.RELEASE_ARTIFACT_DIR }}
+          if-no-files-found: error
+          retention-days: 7
+
   release:
+    needs: build
     runs-on: ubuntu-latest
     environment: production
+    permissions:
+      contents: read
     env:
       APP_ENV: production
       NOTIFICATIONS_EMAIL_MODE: live
@@ -39,40 +124,47 @@ jobs:
       CORS_ALLOWED_ORIGINS: https://app.mihabitta.com
       BACKUP_BUCKET: habitta-database-backups-prod
       HABITTA_PROD_PROJECT_REF: kgsfaahixbcwcmykmhat
-      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
-      SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
-      SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
-      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-      ZEPTOMAIL_SEND_TOKEN: ${{ secrets.ZEPTOMAIL_SEND_TOKEN }}
-      STRIPE_SECRET_KEY: ${{ secrets.STRIPE_SECRET_KEY }}
-      STRIPE_WEBHOOK_SECRET: ${{ secrets.STRIPE_WEBHOOK_SECRET }}
-      BACKUP_ENCRYPTION_PASSPHRASE: ${{ secrets.BACKUP_ENCRYPTION_PASSPHRASE }}
-      INPUT_RELEASE_REF: ${{ github.event_name == 'workflow_dispatch' && inputs.release_ref || github.sha }}
+      RELEASE_COMMIT: ${{ needs.build.outputs.release_commit }}
       INPUT_CONFIRMATION: ${{ inputs.confirmation }}
       INPUT_CONFIRM_PROJECT_REF: ${{ inputs.confirm_project_ref }}
+      # No secret is declared at job level. Each step below maps only the secrets it uses.
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          ref: ${{ env.INPUT_RELEASE_REF }}
+          ref: ${{ needs.build.outputs.release_commit }}
           fetch-depth: 0
-      - uses: pnpm/action-setup@v4
+          persist-credentials: false
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
         with:
           version: 10.12.1
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: pnpm
-      - uses: supabase/setup-cli@v2
+      - uses: supabase/setup-cli@afb1b15109756ea5cf9d8985a359d9095235ca2b # v2.1.2
         with:
           version: 2.84.2
-      - name: Validate production release invariants
+      - name: Verify required production secrets are configured
+        env:
+          ZEPTOMAIL_SEND_TOKEN: ${{ secrets.ZEPTOMAIL_SEND_TOKEN }}
+          STRIPE_SECRET_KEY: ${{ secrets.STRIPE_SECRET_KEY }}
+          STRIPE_WEBHOOK_SECRET: ${{ secrets.STRIPE_WEBHOOK_SECRET }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          BACKUP_ENCRYPTION_PASSPHRASE: ${{ secrets.BACKUP_ENCRYPTION_PASSPHRASE }}
         run: |
+          # Shell builtins only: no repository or third-party code runs with these values here.
           set -euo pipefail
           for name in ZEPTOMAIL_SEND_TOKEN STRIPE_SECRET_KEY STRIPE_WEBHOOK_SECRET SUPABASE_PROJECT_REF SUPABASE_URL VITE_SUPABASE_URL CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID SUPABASE_ACCESS_TOKEN SUPABASE_DB_PASSWORD SUPABASE_ANON_KEY SUPABASE_SERVICE_ROLE_KEY BACKUP_ENCRYPTION_PASSPHRASE; do
             test -n "${!name:-}" || { echo "Missing required production setting: $name" >&2; exit 1; }
           done
+      - name: Validate production release invariants
+        run: |
+          set -euo pipefail
           node scripts/release/validate-production-release.mjs
           test "$VITE_API_BASE_URL" = "$CLOUDFLARE_WORKER_PROD_URL"
           if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
@@ -91,21 +183,52 @@ jobs:
               exit 1
             fi
           fi
-          git fetch origin main
+          # The checkout must be exactly the commit the isolated build job resolved and built.
           SHA=$(git rev-parse HEAD)
+          test -n "$RELEASE_COMMIT"
+          test "$SHA" = "$RELEASE_COMMIT" || { echo "Refusing to release: checkout $SHA is not the built commit $RELEASE_COMMIT." >&2; exit 1; }
           git merge-base --is-ancestor "$SHA" origin/main
-          echo "RELEASE_COMMIT=$SHA" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: production-release-${{ needs.build.outputs.release_commit }}
+          path: ${{ runner.temp }}/release-artifact
+      # Installs the toolchain (Wrangler) from the frozen lockfile. Repository tests and builds do not
+      # run in this job; they ran in the isolated build job.
       - run: pnpm install --frozen-lockfile
-      - name: Validate repository
+      - name: Verify promoted release artifacts
         run: |
-          pnpm notifications:config:check
-          pnpm format:check
-          pnpm lint
-          pnpm typecheck
-          pnpm test
-          pnpm build
-          git diff --check
+          set -euo pipefail
+          ARTIFACT="$RUNNER_TEMP/release-artifact"
+          # 1. Integrity and provenance: every file hashes to the manifest written by the build job,
+          #    nothing is missing or extra, and the manifest names this exact commit.
+          node scripts/release/release-artifact-manifest.mjs verify "$ARTIFACT" --commit "$RELEASE_COMMIT"
+          # 2. Reproducibility: the Worker bundle rebuilt here from the same commit and lockfile is
+          #    byte-identical to the one the build job produced. What Wrangler uploads below is this
+          #    same build, so the published Worker is the reviewed one. No credential is needed.
+          REBUILD="$RUNNER_TEMP/worker-rebuild"
+          rm -rf "$REBUILD"
+          pnpm --filter @habitta/api exec wrangler deploy --dry-run --env prod --outdir "$REBUILD"
+          node scripts/release/release-artifact-manifest.mjs compare "$ARTIFACT" worker "$REBUILD"
+          # 3. Binding: the public bundle targets this environment's Supabase project.
+          grep -R -F -q "$SUPABASE_URL" "$ARTIFACT/web" || { echo 'Promoted web bundle does not target this environment SUPABASE_URL.' >&2; exit 1; }
+          rm -rf apps/web/dist
+          cp -R "$ARTIFACT/web" apps/web/dist
+          echo 'Release artifacts verified: manifest, commit and Worker reproducibility.'
+      - name: Verify the promoted web bundle carries only public credentials
+        env:
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          # First-party code only (grep and the repository's own checker), reading the promoted files.
+          grep -R -F -q "$SUPABASE_ANON_KEY" apps/web/dist || { echo 'Promoted web bundle does not carry this environment anon key.' >&2; exit 1; }
+          node scripts/release/verify-web-bundle-secrets.mjs apps/web/dist
       - name: Verify production Supabase API credentials
+        env:
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: |
           set -euo pipefail
           curl -fsS -o /dev/null \
@@ -116,6 +239,9 @@ jobs:
             -H "Authorization: Bearer $SUPABASE_SERVICE_ROLE_KEY" \
             "$SUPABASE_URL/rest/v1/"
       - name: Provision isolated production resources
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           set -euo pipefail
           QUEUES=$(pnpm --filter @habitta/api exec wrangler queues list)
@@ -139,6 +265,9 @@ jobs:
             pnpm --filter @habitta/api exec wrangler pages project create habitta-web-prod --production-branch main
           fi
       - name: Capture production rollback targets
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           set -euo pipefail
           WORKER_STATUS="$RUNNER_TEMP/production-worker-status.json"
@@ -155,15 +284,29 @@ jobs:
             exit 1
           fi
 
-          PROJECT_JSON=$(curl -fsS \
+          # Pages gets the same rule as the Worker: an unreadable project, or a canonical deployment
+          # that is empty or not a production deployment, is not a rollback target. Stop here,
+          # before the backup and the migrations, instead of discovering it during a rollback.
+          PROJECT_JSON=''
+          if ! PROJECT_JSON=$(curl -fsS \
             -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
-            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects/$CLOUDFLARE_PAGES_PROJECT_NAME")
-          printf '%s' "$PROJECT_JSON" | jq -e '.success == true' >/dev/null
-          PREVIOUS_PAGES_DEPLOYMENT=$(printf '%s' "$PROJECT_JSON" | jq -r '.result.canonical_deployment.id // empty')
+            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects/$CLOUDFLARE_PAGES_PROJECT_NAME") \
+            || ! printf '%s' "$PROJECT_JSON" | jq -e '.success == true' >/dev/null 2>&1; then
+            echo 'Refusing release: cannot read the production Pages project for rollback.' >&2
+            exit 1
+          fi
+          PREVIOUS_PAGES_DEPLOYMENT=$(printf '%s' "$PROJECT_JSON" | jq -r '.result.canonical_deployment | select(type == "object" and .environment == "production") | .id // empty')
+          if [ -z "$PREVIOUS_PAGES_DEPLOYMENT" ]; then
+            echo 'Refusing release: no canonical production Pages deployment was verified as rollback target.' >&2
+            exit 1
+          fi
 
           echo "PREVIOUS_WORKER_VERSION=$PREVIOUS_WORKER_VERSION" >> "$GITHUB_ENV"
           echo "PREVIOUS_PAGES_DEPLOYMENT=$PREVIOUS_PAGES_DEPLOYMENT" >> "$GITHUB_ENV"
       - name: Capture production Worker cron schedules
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           set -euo pipefail
           # Cron triggers are not part of a Worker version, so rolling the version back never
@@ -189,9 +332,55 @@ jobs:
           echo "Previous production cron schedules: $(cat "$PREVIOUS_SCHEDULES_FILE")"
           echo "PREVIOUS_SCHEDULES_FILE=$PREVIOUS_SCHEDULES_FILE" >> "$GITHUB_ENV"
           echo 'PREVIOUS_SCHEDULES_CAPTURED=true' >> "$GITHUB_ENV"
+      - name: Capture production queue consumers
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          # Consumers belong to the Worker script, not to a version, so a version rollback does not
+          # restore them. Record them before anything can change them; the rollback compares against
+          # this record and reports any difference. Read-only.
+          QUEUES_URL="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/queues"
+          PREVIOUS_QUEUE_CONSUMERS_FILE="$RUNNER_TEMP/production-queue-consumers.json"
+          LIST=''
+          if ! LIST=$(curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$QUEUES_URL") \
+            || ! printf '%s' "$LIST" | jq -e '.success == true and (.result | type == "array")' >/dev/null 2>&1; then
+            echo 'Refusing to release: could not read the production queues.' >&2
+            exit 1
+          fi
+          RECORD='{}'
+          for NAME in habitta-notifications-prod habitta-integrations-prod; do
+            ID=$(printf '%s' "$LIST" | jq -r --arg n "$NAME" '[.result[]? | select(.queue_name == $n) | .queue_id] | if length == 1 then .[0] else empty end')
+            if [ -z "$ID" ]; then
+              echo "Refusing to release: queue $NAME was not found exactly once." >&2
+              exit 1
+            fi
+            CONSUMERS=''
+            if ! CONSUMERS=$(curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$QUEUES_URL/$ID/consumers") \
+              || ! printf '%s' "$CONSUMERS" | jq -e '.success == true and (.result | type == "array")' >/dev/null 2>&1; then
+              echo "Refusing to release: could not read the consumers of $NAME." >&2
+              exit 1
+            fi
+            RECORD=$(jq -c --arg n "$NAME" --arg id "$ID" --argjson c "$CONSUMERS" \
+              '. + {($n): {queue_id: $id, consumers: ([$c.result[] | {script: (.script // .script_name // .service // null), dead_letter_queue: (.dead_letter_queue // null)}] | sort_by(.script, .dead_letter_queue))}}' <<<"$RECORD")
+          done
+          printf '%s\n' "$RECORD" >"$PREVIOUS_QUEUE_CONSUMERS_FILE"
+          echo "Previous production queue consumers: $RECORD"
+          echo "PREVIOUS_QUEUE_CONSUMERS_FILE=$PREVIOUS_QUEUE_CONSUMERS_FILE" >> "$GITHUB_ENV"
+          echo 'PREVIOUS_QUEUE_CONSUMERS_CAPTURED=true' >> "$GITHUB_ENV"
       - name: Create encrypted pre-migration backup
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          BACKUP_ENCRYPTION_PASSPHRASE: ${{ secrets.BACKUP_ENCRYPTION_PASSPHRASE }}
         run: bash scripts/release/pre-migration-production-backup.sh
       - name: Apply reviewed Supabase migrations
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
         run: |
           set -euo pipefail
           supabase link --project-ref "$SUPABASE_PROJECT_REF" --password "$SUPABASE_DB_PASSWORD"
@@ -199,21 +388,15 @@ jobs:
           supabase db push --dry-run
           supabase db push
           supabase migration list --linked
-      - name: Build production artifacts
-        env:
-          HABITTA_REMOTE_RELEASE: 'true'
-          VITE_APP_ENV: production
-          VITE_ENABLE_BOARD_GROUPS_PREVIEW: 'false'
-          VITE_SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
-        run: |
-          pnpm --filter @habitta/api build
-          pnpm --filter @habitta/web build
-          pnpm release:dev:verify-web
-          if ! grep -R -F "$SUPABASE_URL" apps/web/dist >/dev/null; then
-            echo 'Production web bundle does not contain the canonical Habitta Production Supabase URL.' >&2
-            exit 1
-          fi
       - name: Bootstrap or update production Worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          ZEPTOMAIL_SEND_TOKEN: ${{ secrets.ZEPTOMAIL_SEND_TOKEN }}
+          STRIPE_SECRET_KEY: ${{ secrets.STRIPE_SECRET_KEY }}
+          STRIPE_WEBHOOK_SECRET: ${{ secrets.STRIPE_WEBHOOK_SECRET }}
         run: |
           set -euo pipefail
           SECRETS_FILE="$RUNNER_TEMP/production-worker-secrets"
@@ -268,21 +451,55 @@ jobs:
           echo "ACTIVE_WORKER_VERSION=$ACTIVE_VERSION_ID" >> "$GITHUB_ENV"
           echo 'WORKER_DEPLOYED=true' >> "$GITHUB_ENV"
       - name: Apply and verify production Worker cron triggers
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           set -euo pipefail
           # Deploying a Worker version does not guarantee its cron triggers are applied. Fail here
           # so the release-failure rollback restores PREVIOUS_WORKER_VERSION and the cron schedules
           # captured before the release.
           pnpm --filter @habitta/api exec wrangler triggers deploy --env prod
+          # The active list must equal the reviewed configuration exactly (env.prod.triggers.crons in
+          # apps/api/wrangler.jsonc): a missing schedule and an unexpected extra one both fail.
+          EXPECTED_CRONS=$(node "$(git rev-parse --show-toplevel)/scripts/release/expected-production-crons.mjs")
           SCHEDULES=$(curl -fsS \
             -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
             "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts/habitta-api-prod/schedules")
-          if ! printf '%s' "$SCHEDULES" | jq -e \
-            '.success == true and ([.result.schedules[]? | select(.cron == "*/5 * * * *")] | length > 0)' \
-            >/dev/null; then
-            echo 'Expected active cron schedule */5 * * * * was not returned for habitta-api-prod.' >&2
+          ACTUAL_CRONS=$(printf '%s' "$SCHEDULES" | jq -c 'select(.success == true) | [.result.schedules[]?.cron] | sort')
+          if [ -z "$ACTUAL_CRONS" ] || [ "$ACTUAL_CRONS" != "$EXPECTED_CRONS" ]; then
+            echo "Active cron schedules of habitta-api-prod are ${ACTUAL_CRONS:-unreadable}, expected exactly $EXPECTED_CRONS." >&2
             exit 1
           fi
+          echo "Production Worker cron schedules verified: $ACTUAL_CRONS"
+      - name: Verify production queue consumers
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          # Release A activates the Integrations consumer. Both queues must be consumed by
+          # habitta-api-prod with their own dead-letter queue; anything else fails the release and
+          # reaches the rollback. Nothing here creates, deletes or purges a queue or a message.
+          QUEUES_URL="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/queues"
+          LIST=$(curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$QUEUES_URL")
+          for PAIR in habitta-notifications-prod:habitta-notifications-dlq-prod habitta-integrations-prod:habitta-integrations-dlq-prod; do
+            NAME=${PAIR%%:*}
+            DLQ=${PAIR#*:}
+            ID=$(printf '%s' "$LIST" | jq -r --arg n "$NAME" '[.result[]? | select(.queue_name == $n) | .queue_id] | if length == 1 then .[0] else empty end')
+            if [ -z "$ID" ]; then
+              echo "Queue $NAME was not found exactly once." >&2
+              exit 1
+            fi
+            CONSUMERS=$(curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$QUEUES_URL/$ID/consumers")
+            if ! printf '%s' "$CONSUMERS" | jq -e --arg dlq "$DLQ" \
+              '.success == true and ([.result[]? | select((.script // .script_name // .service) == "habitta-api-prod" and .dead_letter_queue == $dlq)] | length == 1)' \
+              >/dev/null; then
+              echo "Queue $NAME is not consumed by habitta-api-prod with dead-letter queue $DLQ." >&2
+              exit 1
+            fi
+            echo "Queue $NAME consumed by habitta-api-prod (DLQ $DLQ)."
+          done
       - name: Smoke production Worker
         run: |
           node --input-type=module <<'NODE'
@@ -337,6 +554,9 @@ jobs:
           }
           NODE
       - name: Deploy production Pages
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           set -euo pipefail
           SHA=$(git rev-parse HEAD)
@@ -400,9 +620,15 @@ jobs:
           }
           NODE
       - name: Verify canonical production Pages control plane
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: node scripts/release/verify-production-pages-control-plane.mjs
       - name: Roll back production edge deploys on release failure
         if: ${{ failure() }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           set +e
           RECOVERY_INCOMPLETE=false
@@ -456,16 +682,48 @@ jobs:
               echo "Pages already serves $PREVIOUS_PAGES_DEPLOYMENT; nothing to roll back."
             else
               echo "Rolling Pages back to $PREVIOUS_PAGES_DEPLOYMENT"
-              curl -fsS -X POST \
+              if curl -fsS -X POST \
                 -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
                 -H 'Content-Type: application/json' \
                 --data '{}' \
                 "$PAGES_PROJECT_URL/deployments/$PREVIOUS_PAGES_DEPLOYMENT/rollback" \
-                | jq -e '.success == true' >/dev/null || {
+                | jq -e '.success == true' >/dev/null; then
+                # A successful rollback call is not proof: read the canonical deployment back.
+                PAGES_AFTER=$(curl -fsS \
+                  -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+                  "$PAGES_PROJECT_URL" | jq -r 'select(.success == true) | .result.canonical_deployment.id // empty')
+                if [ "$PAGES_AFTER" = "$PREVIOUS_PAGES_DEPLOYMENT" ]; then
+                  echo "Production Pages rolled back and verified on $PREVIOUS_PAGES_DEPLOYMENT."
+                else
+                  echo "::error::RECOVERY INCOMPLETE: production Pages serves ${PAGES_AFTER:-unknown}, expected $PREVIOUS_PAGES_DEPLOYMENT."
+                  RECOVERY_INCOMPLETE=true
+                fi
+              else
                 echo "::error::RECOVERY INCOMPLETE: production Pages could not be rolled back to $PREVIOUS_PAGES_DEPLOYMENT."
                 RECOVERY_INCOMPLETE=true
-              }
+              fi
             fi
+          elif { [ "${PAGES_DEPLOYED:-false}" = true ] || [ "${PAGES_DEPLOY_ATTEMPTED:-false}" = true ]; }; then
+            echo "::error::RECOVERY INCOMPLETE: Pages was published but no verified rollback target was captured."
+            RECOVERY_INCOMPLETE=true
+          fi
+          if [ "${PREVIOUS_QUEUE_CONSUMERS_CAPTURED:-false}" = true ] && [ "${WORKER_DEPLOY_ATTEMPTED:-false}" = true ]; then
+            # Consumers are compared, never deleted: removing a consumer, a queue or a message is an
+            # operator decision (docs/release/RELEASE-A-INTEGRATIONS-RECOVERY.md).
+            QUEUES_URL="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/queues"
+            for NAME in $(jq -r 'keys[]' "$PREVIOUS_QUEUE_CONSUMERS_FILE"); do
+              ID=$(jq -r --arg n "$NAME" '.[$n].queue_id' "$PREVIOUS_QUEUE_CONSUMERS_FILE")
+              EXPECTED_CONSUMERS=$(jq -c --arg n "$NAME" '.[$n].consumers' "$PREVIOUS_QUEUE_CONSUMERS_FILE")
+              ACTUAL_CONSUMERS=$(curl -fsS \
+                -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+                "$QUEUES_URL/$ID/consumers" | jq -c 'select(.success == true) | [.result[] | {script: (.script // .script_name // .service // null), dead_letter_queue: (.dead_letter_queue // null)}] | sort_by(.script, .dead_letter_queue)')
+              if [ -n "$ACTUAL_CONSUMERS" ] && [ "$ACTUAL_CONSUMERS" = "$EXPECTED_CONSUMERS" ]; then
+                echo "Queue $NAME consumers match the state captured before the release."
+              else
+                echo "::error::RECOVERY INCOMPLETE: consumers of $NAME are ${ACTUAL_CONSUMERS:-unreadable}, captured before the release as $EXPECTED_CONSUMERS. No queue, consumer or message was removed; follow docs/release/RELEASE-A-INTEGRATIONS-RECOVERY.md."
+                RECOVERY_INCOMPLETE=true
+              fi
+            done
           fi
           if [ "$RECOVERY_INCOMPLETE" = true ]; then
             echo 'Release rollback finished with an incomplete recovery.' >&2
