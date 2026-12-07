@@ -31,6 +31,7 @@ import type { CondominiumProfile, DirectoryUnit, UnitsDirectory } from '../featu
 import { apiRequest } from '../lib/api';
 import { canAccessRoute, canManage, useCondominiumRoles } from '../lib/roles';
 import { APP_ROUTES } from '../navigation';
+import { rememberEntryDetail, rememberedEntryDetail } from '../lib/return-context';
 import {
   consumeDirectoryDetailHint,
   directoryRequestedId,
@@ -52,6 +53,7 @@ type Props = {
   onConfigureStructure?: () => void;
   onOpenPerson?: ((personId: string) => void) | undefined;
   onOpenReceivables?: ((unitId: string) => void) | undefined;
+  onOpenPayments?: ((unitId: string) => void) | undefined;
 };
 
 type StatusFilter = 'all' | 'active' | 'inactive';
@@ -101,6 +103,7 @@ export function UnitsPage({
   onConfigureStructure,
   onOpenPerson,
   onOpenReceivables,
+  onOpenPayments,
 }: Props) {
   const roles = useCondominiumRoles();
   const canMutate = canManage(roles);
@@ -108,7 +111,14 @@ export function UnitsPage({
   const canViewPeople = Boolean(peopleRoute && canAccessRoute(peopleRoute, roles));
   const feesRoute = APP_ROUTES.find((route) => route.key === 'fees');
   const canViewReceivables = Boolean(feesRoute && canAccessRoute(feesRoute, roles));
-  const pendingRequestedUnitIdRef = useRef(directoryRequestedId('units', window.location.search));
+  const paymentsRoute = APP_ROUTES.find((route) => route.key === 'payments');
+  const canViewPayments = Boolean(paymentsRoute && canAccessRoute(paymentsRoute, roles));
+  // A link names the unit in its URL; back/forward into this entry restores the unit that was
+  // open here, only within the same condominium (PR #649 review, point 29).
+  const pendingRequestedUnitIdRef = useRef(
+    directoryRequestedId('units', window.location.search) ??
+      rememberedEntryDetail('units', condominiumId),
+  );
   const [profile, setProfile] = useState<CondominiumProfile | null>(null);
   const [units, setUnits] = useState<DirectoryUnit[]>([]);
   const [configuredBuildings, setConfiguredBuildings] = useState<Building[]>([]);
@@ -123,6 +133,17 @@ export function UnitsPage({
   const [pageSize, setPageSize] = useState<UnitDirectoryPageSize>(10);
   const [requestedPage, setRequestedPage] = useState(1);
   const [selectedUnit, setSelectedUnit] = useState<DirectoryUnit | null>(null);
+  const rememberedUnitRef = useRef(false);
+  const selectedUnitId = selectedUnit?.id ?? null;
+  useEffect(() => {
+    if (selectedUnitId) {
+      rememberEntryDetail('units', selectedUnitId, condominiumId);
+      rememberedUnitRef.current = true;
+    } else if (rememberedUnitRef.current) {
+      rememberEntryDetail('units', null, condominiumId);
+      rememberedUnitRef.current = false;
+    }
+  }, [condominiumId, selectedUnitId]);
   const [editor, setEditor] = useState<{
     mode: 'create' | 'edit';
     unit: DirectoryUnit | null;
@@ -754,6 +775,8 @@ export function UnitsPage({
           canViewReceivables={canViewReceivables}
           onOpenPerson={onOpenPerson}
           onOpenReceivables={onOpenReceivables}
+          canViewPayments={canViewPayments}
+          onOpenPayments={onOpenPayments}
           condominiumId={condominiumId}
           onArchive={() =>
             selectedUnit.status === 'active'

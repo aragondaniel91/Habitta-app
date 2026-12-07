@@ -1,3 +1,5 @@
+import { rememberEntryFilters } from './return-context';
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 /** Mirrors the review-queue statuses the API will actually accept (payment-review-query.ts). */
@@ -23,6 +25,7 @@ export type ReceivablesDeepLinkStatus = (typeof RECEIVABLES_DEEP_LINK_STATUSES)[
 export type PaymentsDeepLinkFilter = {
   status?: PaymentsDeepLinkStatus | undefined;
   currencyCode?: string | undefined;
+  unitId?: string | undefined;
 };
 
 export type ReceivablesDeepLinkFilter = {
@@ -45,6 +48,9 @@ export function paymentsDeepLinkSearch(filter: PaymentsDeepLinkFilter): string {
   }
   if (filter.currencyCode && CURRENCY.test(filter.currencyCode)) {
     params.set('currency', filter.currencyCode);
+  }
+  if (filter.unitId && UUID.test(filter.unitId)) {
+    params.set('unit', filter.unitId);
   }
   return params.toString();
 }
@@ -79,7 +85,10 @@ export function readPaymentsDeepLink(search: string): PaymentsDeepLinkFilter {
     currencyValues.length === 1 && CURRENCY.test(currencyValues[0] ?? '')
       ? currencyValues[0]
       : undefined;
-  return { status, currencyCode };
+  const unitValues = params.getAll('unit');
+  const unitId =
+    unitValues.length === 1 && UUID.test(unitValues[0] ?? '') ? unitValues[0] : undefined;
+  return { status, currencyCode, unitId };
 }
 
 export function readReceivablesDeepLink(search: string): ReceivablesDeepLinkFilter {
@@ -112,16 +121,16 @@ export function readReceivablesDeepLink(search: string): ReceivablesDeepLinkFilt
  * consumed keys once applied so closing/clearing the filter in the destination page and
  * refreshing cannot resurrect a stale dashboard selection, mirroring consumeDirectoryDetailHint.
  */
-export function consumeDeepLinkParams(keys: readonly string[]): void {
+export function consumeDeepLinkParams(keys: readonly string[], condominiumId = ''): void {
   if (typeof window === 'undefined') return;
   const url = new URL(window.location.href);
-  let changed = false;
+  const consumed = new URLSearchParams();
   for (const key of keys) {
-    if (url.searchParams.has(key)) {
-      url.searchParams.delete(key);
-      changed = true;
-    }
+    for (const value of url.searchParams.getAll(key)) consumed.append(key, value);
+    url.searchParams.delete(key);
   }
-  if (!changed) return;
+  if (!consumed.size) return;
   window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
+  // Back/forward into this entry re-applies the same filters (PR #649 review, point 1).
+  rememberEntryFilters(consumed.toString(), condominiumId);
 }

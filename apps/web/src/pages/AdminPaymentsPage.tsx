@@ -39,6 +39,7 @@ import {
 import type { PaymentFilters } from '../lib/payments';
 import { PaymentMethodsView, PaymentsDrawerHost, type PaymentsDrawerMode } from './PaymentsDrawers';
 import { consumeDeepLinkParams, readPaymentsDeepLink } from '../lib/dashboard-deep-links';
+import { entryFilterSearch } from '../lib/return-context';
 import { isDirectoryIdentifier } from '../lib/directory-deep-links';
 import '../payments.css';
 
@@ -281,9 +282,11 @@ export function PaymentsPage({
 }: Props) {
   // A dashboard KPI deep link (status/currency) is read once on first mount; the
   // reset-on-condominium-change effect below must not stomp it before it has been applied.
-  const deepLinkRef = useRef(readPaymentsDeepLink(window.location.search));
+  const deepLinkRef = useRef(readPaymentsDeepLink(entryFilterSearch(condominiumId)));
   const isInitialFiltersMount = useRef(true);
   const deepLinkStatus = deepLinkRef.current.status;
+  // Epic #515 point 29: Unidades/Personas open Pagos already narrowed to one unit.
+  const deepLinkUnitId = deepLinkRef.current.unitId ?? '';
   const [data, setData] = useState<PaymentsData | null>(null);
   const [loading, setLoading] = useState(true);
   const [movementsRevision, setMovementsRevision] = useState(0);
@@ -292,7 +295,7 @@ export function PaymentsPage({
   const [message, setMessage] = useState('');
   const [selectedCurrency, setSelectedCurrency] = useState(deepLinkRef.current.currencyCode ?? '');
   const [activeTab, setActiveTab] = useState<'review' | 'movements' | 'methods'>(
-    deepLinkStatus === 'approved' ? 'movements' : 'review',
+    deepLinkStatus === 'approved' || (deepLinkUnitId && !deepLinkStatus) ? 'movements' : 'review',
   );
   const [filters, setFilters] = useState<PaymentFilters>(initialFilters);
   const [quickStatus, setQuickStatus] = useState<
@@ -300,11 +303,11 @@ export function PaymentsPage({
   >(deepLinkStatus === 'approved' ? 'approved' : 'all');
   const [reviewPage, setReviewPage] = useState(1);
   const [movementsPage, setMovementsPage] = useState(1);
-  const [movementsUnitId, setMovementsUnitId] = useState('');
+  const [movementsUnitId, setMovementsUnitId] = useState(deepLinkUnitId);
   const [movementsDateFrom, setMovementsDateFrom] = useState('');
   const [movementsDateTo, setMovementsDateTo] = useState('');
   const [movementsSort, setMovementsSort] = useState<PaymentTableSort>(defaultPaymentTableSort);
-  const [reviewUnitId, setReviewUnitId] = useState('');
+  const [reviewUnitId, setReviewUnitId] = useState(deepLinkUnitId);
   const [reviewDateFrom, setReviewDateFrom] = useState('');
   const [reviewDateTo, setReviewDateTo] = useState('');
   const [reviewStatus, setReviewStatus] = useState(
@@ -431,14 +434,14 @@ export function PaymentsPage({
       setActiveTab('review');
       setReviewStatus('');
       setReviewFocus('all');
+      setMovementsUnitId('');
+      setReviewUnitId('');
     }
     setReviewPage(1);
     setMovementsPage(1);
-    setMovementsUnitId('');
     setMovementsDateFrom('');
     setMovementsDateTo('');
     setMovementsSort(defaultPaymentTableSort);
-    setReviewUnitId('');
     setReviewDateFrom('');
     setReviewDateTo('');
     setReviewSort(defaultPaymentTableSort);
@@ -450,9 +453,10 @@ export function PaymentsPage({
 
   useEffect(() => {
     const deepLink = deepLinkRef.current;
-    if (!deepLink.status && !deepLink.currencyCode) return;
+    if (!deepLink.status && !deepLink.currencyCode && !deepLink.unitId) return;
     deepLinkRef.current = {};
-    consumeDeepLinkParams(['status', 'currency']);
+    consumeDeepLinkParams(['status', 'currency', 'unit'], condominiumId);
+    // Applied once per mount; the page remounts for each condominium.
   }, []);
 
   const currencies = useMemo(

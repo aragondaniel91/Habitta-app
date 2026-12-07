@@ -33,6 +33,7 @@ import {
 } from '../../lib/directory-deep-links';
 import { canAccessRoute, useCondominiumRoles } from '../../lib/roles';
 import { APP_ROUTES } from '../../navigation';
+import { rememberEntryDetail, rememberedEntryDetail } from '../../lib/return-context';
 import { buildPersonUnitRelationships } from './person-unit-relationships';
 import type { PersonUnitRelationshipSummary } from './person-unit-relationships';
 import { PersonEditorDrawerV3 } from './PersonEditorDrawerV3';
@@ -77,6 +78,9 @@ type Props = {
   condominiumName: string;
   session: Session;
   onOpenUnit?: ((unitId: string) => void) | undefined;
+  /** Epic #515 point 29: jump from a person's unit to that unit's CxC or payments. */
+  onOpenReceivables?: ((unitId: string) => void) | undefined;
+  onOpenPayments?: ((unitId: string) => void) | undefined;
 };
 
 type PendingClose =
@@ -138,12 +142,23 @@ function deliveryTone(event?: ResidentInvitationDeliveryEvent) {
   return 'neutral' as const;
 }
 
-export function PeoplePanelV3({ condominiumId, condominiumName, session, onOpenUnit }: Props) {
+export function PeoplePanelV3({
+  condominiumId,
+  condominiumName,
+  session,
+  onOpenUnit,
+  onOpenReceivables,
+  onOpenPayments,
+}: Props) {
   const roles = useCondominiumRoles();
   const unitsRoute = APP_ROUTES.find((route) => route.key === 'units');
   const canOpenUnits = Boolean(unitsRoute && canAccessRoute(unitsRoute, roles));
-  const [requestedPersonId] = useState(() =>
-    directoryRequestedId('people', window.location.search),
+  // A link names the person in its URL; back/forward into this entry restores the person that
+  // was open here, only within the same condominium (PR #649 review, point 29).
+  const [requestedPersonId] = useState(
+    () =>
+      directoryRequestedId('people', window.location.search) ??
+      rememberedEntryDetail('people', condominiumId),
   );
   const autoPersonSelectionRef = useRef('');
   const [directoryLoadedFor, setDirectoryLoadedFor] = useState('');
@@ -151,6 +166,17 @@ export function PeoplePanelV3({ condominiumId, condominiumName, session, onOpenU
   const [units, setUnits] = useState<Unit[]>([]);
   const [buildings, setBuildings] = useState<Building[]>([]);
   const [selected, setSelected] = useState<Person | null>(null);
+  const rememberedPersonRef = useRef(false);
+  const selectedPersonId = selected?.id ?? null;
+  useEffect(() => {
+    if (selectedPersonId) {
+      rememberEntryDetail('people', selectedPersonId, condominiumId);
+      rememberedPersonRef.current = true;
+    } else if (rememberedPersonRef.current) {
+      rememberEntryDetail('people', null, condominiumId);
+      rememberedPersonRef.current = false;
+    }
+  }, [condominiumId, selectedPersonId]);
   const [ownerships, setOwnerships] = useState<Ownership[]>([]);
   const [occupancies, setOccupancies] = useState<Occupancy[]>([]);
   const [communicationAssignments, setCommunicationAssignments] = useState<
@@ -1178,6 +1204,16 @@ export function PeoplePanelV3({ condominiumId, condominiumName, session, onOpenU
                             )
                     : undefined
                 }
+                onViewPayments={
+                  onOpenPayments && isDirectoryIdentifier(relationship.unitId)
+                    ? () => onOpenPayments(relationship.unitId)
+                    : undefined
+                }
+                onViewReceivables={
+                  onOpenReceivables && isDirectoryIdentifier(relationship.unitId)
+                    ? () => onOpenReceivables(relationship.unitId)
+                    : undefined
+                }
                 relationship={relationship}
               />
             ))}
@@ -1230,6 +1266,16 @@ export function PeoplePanelV3({ condominiumId, condominiumName, session, onOpenU
                         : window.location.assign(
                             directoryDetailHref('units', relationship.unitId, condominiumId),
                           )
+                  : undefined
+              }
+              onViewPayments={
+                onOpenPayments && isDirectoryIdentifier(relationship.unitId)
+                  ? () => onOpenPayments(relationship.unitId)
+                  : undefined
+              }
+              onViewReceivables={
+                onOpenReceivables && isDirectoryIdentifier(relationship.unitId)
+                  ? () => onOpenReceivables(relationship.unitId)
                   : undefined
               }
               relationship={relationship}

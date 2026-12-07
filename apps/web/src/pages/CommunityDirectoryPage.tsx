@@ -11,6 +11,7 @@ type Props = {
   mode: 'units' | 'people';
   onOpenUnit?: ((unitId: string) => void) | undefined;
   onOpenReceivables?: ((unitId: string) => void) | undefined;
+  onOpenPayments?: ((unitId: string) => void) | undefined;
   session: Session;
 };
 
@@ -20,6 +21,7 @@ export function CommunityDirectoryPage({
   mode,
   onOpenUnit,
   onOpenReceivables,
+  onOpenPayments,
   session,
 }: Props) {
   const [structureOpen, setStructureOpen] = useState(false);
@@ -33,6 +35,8 @@ export function CommunityDirectoryPage({
       <PeoplePanelV3
         condominiumId={condominiumId}
         condominiumName={condominiumName}
+        onOpenPayments={onOpenPayments}
+        onOpenReceivables={onOpenReceivables}
         onOpenUnit={onOpenUnit}
         session={session}
       />
@@ -56,6 +60,7 @@ export function CommunityDirectoryPage({
       condominiumId={condominiumId}
       condominiumName={condominiumName}
       onConfigureStructure={() => setStructureOpen(true)}
+      onOpenPayments={onOpenPayments}
       onOpenReceivables={onOpenReceivables}
       session={session}
     />
