@@ -20,6 +20,18 @@ describe('Dashboard KPI deep links', () => {
     });
   });
 
+  it('encodes and decodes a payments filter narrowed to one unit (Epic #515 point 29)', () => {
+    const search = paymentsDeepLinkSearch({ unitId: unit });
+    expect(search).toBe(`unit=${unit}`);
+    expect(readPaymentsDeepLink('?' + search)).toEqual({
+      status: undefined,
+      currencyCode: undefined,
+      unitId: unit,
+    });
+    expect(paymentsDeepLinkSearch({ unitId: 'not-a-uuid' })).toBe('');
+    expect(readPaymentsDeepLink(`?unit=${unit}&unit=${unit}`).unitId).toBeUndefined();
+  });
+
   it('encodes and decodes a receivables filter round trip, including a unit hint', () => {
     const search = receivablesDeepLinkSearch({ currencyCode: 'VES', due: 'overdue', unitId: unit });
     expect(search).toBe(`currency=VES&due=overdue&unit=${unit}`);

@@ -52,6 +52,7 @@ type Props = {
   onConfigureStructure?: () => void;
   onOpenPerson?: ((personId: string) => void) | undefined;
   onOpenReceivables?: ((unitId: string) => void) | undefined;
+  onOpenPayments?: ((unitId: string) => void) | undefined;
 };
 
 type StatusFilter = 'all' | 'active' | 'inactive';
@@ -101,6 +102,7 @@ export function UnitsPage({
   onConfigureStructure,
   onOpenPerson,
   onOpenReceivables,
+  onOpenPayments,
 }: Props) {
   const roles = useCondominiumRoles();
   const canMutate = canManage(roles);
@@ -108,6 +110,8 @@ export function UnitsPage({
   const canViewPeople = Boolean(peopleRoute && canAccessRoute(peopleRoute, roles));
   const feesRoute = APP_ROUTES.find((route) => route.key === 'fees');
   const canViewReceivables = Boolean(feesRoute && canAccessRoute(feesRoute, roles));
+  const paymentsRoute = APP_ROUTES.find((route) => route.key === 'payments');
+  const canViewPayments = Boolean(paymentsRoute && canAccessRoute(paymentsRoute, roles));
   const pendingRequestedUnitIdRef = useRef(directoryRequestedId('units', window.location.search));
   const [profile, setProfile] = useState<CondominiumProfile | null>(null);
   const [units, setUnits] = useState<DirectoryUnit[]>([]);
@@ -754,6 +758,8 @@ export function UnitsPage({
           canViewReceivables={canViewReceivables}
           onOpenPerson={onOpenPerson}
           onOpenReceivables={onOpenReceivables}
+          canViewPayments={canViewPayments}
+          onOpenPayments={onOpenPayments}
           condominiumId={condominiumId}
           onArchive={() =>
             selectedUnit.status === 'active'

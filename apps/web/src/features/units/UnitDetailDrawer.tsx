@@ -169,6 +169,8 @@ export function UnitDetailDrawer({
   canViewReceivables,
   onOpenPerson,
   onOpenReceivables,
+  canViewPayments,
+  onOpenPayments,
   onEdit,
   onArchive,
 }: {
@@ -181,6 +183,8 @@ export function UnitDetailDrawer({
   canViewReceivables?: boolean;
   onOpenPerson?: ((personId: string) => void) | undefined;
   onOpenReceivables?: ((unitId: string) => void) | undefined;
+  canViewPayments?: boolean;
+  onOpenPayments?: ((unitId: string) => void) | undefined;
   onEdit: () => void;
   onArchive: () => void;
 }) {
@@ -458,10 +462,19 @@ export function UnitDetailDrawer({
       description={`${UNIT_TYPE_LABELS[unit.type]} · ${unit.building?.name ?? 'Sin edificio asignado'}`}
       eyebrow="Unidad"
       headerActions={
-        canViewReceivables && onOpenReceivables ? (
-          <Button onClick={() => onOpenReceivables(unit.id)} size="sm" variant="secondary">
-            Ver cuentas por cobrar
-          </Button>
+        (canViewReceivables && onOpenReceivables) || (canViewPayments && onOpenPayments) ? (
+          <>
+            {canViewReceivables && onOpenReceivables ? (
+              <Button onClick={() => onOpenReceivables(unit.id)} size="sm" variant="secondary">
+                Ver cuentas por cobrar
+              </Button>
+            ) : null}
+            {canViewPayments && onOpenPayments ? (
+              <Button onClick={() => onOpenPayments(unit.id)} size="sm" variant="secondary">
+                Ver pagos
+              </Button>
+            ) : null}
+          </>
         ) : undefined
       }
       onClose={onClose}

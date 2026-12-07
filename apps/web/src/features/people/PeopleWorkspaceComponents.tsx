@@ -381,6 +381,8 @@ export function PersonUnitRelationshipCard({
   relationship,
   onManage,
   onViewUnit,
+  onViewReceivables,
+  onViewPayments,
   onInvite,
   onHistory,
   onClose,
@@ -388,6 +390,8 @@ export function PersonUnitRelationshipCard({
   relationship: PersonUnitRelationshipSummary;
   onManage: () => void;
   onViewUnit?: (() => void) | undefined;
+  onViewReceivables?: (() => void) | undefined;
+  onViewPayments?: (() => void) | undefined;
   onInvite?: (() => void) | undefined;
   onHistory?: () => void;
   onClose?: () => void;
@@ -496,6 +500,16 @@ export function PersonUnitRelationshipCard({
           {onViewUnit ? (
             <Button onClick={onViewUnit} size="sm" variant="ghost">
               Abrir unidad
+            </Button>
+          ) : null}
+          {onViewReceivables ? (
+            <Button onClick={onViewReceivables} size="sm" variant="ghost">
+              Cuentas por cobrar
+            </Button>
+          ) : null}
+          {onViewPayments ? (
+            <Button onClick={onViewPayments} size="sm" variant="ghost">
+              Pagos
             </Button>
           ) : null}
           {onHistory ? (

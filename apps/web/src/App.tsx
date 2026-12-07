@@ -22,7 +22,14 @@ import {
   directoryRequestedCondominium,
   type DirectoryDestination,
 } from './lib/directory-deep-links';
-import { receivablesDeepLinkSearch } from './lib/dashboard-deep-links';
+import { paymentsDeepLinkSearch, receivablesDeepLinkSearch } from './lib/dashboard-deep-links';
+import {
+  createReturnContext,
+  historyStateWithReturn,
+  returnContextFromState,
+  type ReturnContext,
+} from './lib/return-context';
+import { ReturnContextBar } from './components/ReturnContextBar';
 import { platformAdminUrlForHost } from './lib/platform-handoff';
 import {
   allowedRoutes,
@@ -181,6 +188,9 @@ function HabittaApp() {
     getRouteFromPath(window.location.pathname),
   );
   const [notificationOpen, setNotificationOpen] = useState(false);
+  const [returnContext, setReturnContext] = useState<ReturnContext | null>(() =>
+    returnContextFromState(window.history.state),
+  );
   const [unitStructureView, setUnitStructureView] = useState(
     () => window.location.pathname === '/app/units/structure',
   );
@@ -270,6 +280,7 @@ function HabittaApp() {
       setAdminInvitationToken(invitationTokenFromPath(window.location.pathname));
       setCurrentRoute(getRouteFromPath(window.location.pathname));
       setUnitStructureView(window.location.pathname === '/app/units/structure');
+      setReturnContext(returnContextFromState(window.history.state));
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
@@ -291,12 +302,8 @@ function HabittaApp() {
     window.history.pushState({}, '', route.path);
     setCurrentRoute(route);
     setUnitStructureView(false);
-  };
-  // A KPI deep link carries filter context (status, currency, unit) as a navigation hint;
-  // the destination page re-applies it as a normal client-side filter, never a trust boundary.
-  const navigateWithFilters = (route: AppRoute, search: string) => {
-    navigate(route);
-    if (search) window.history.replaceState({}, '', `${route.path}?${search}`);
+    // Menu navigation starts a new context: there is nothing to return to.
+    setReturnContext(null);
   };
   const signOut = () => void supabase?.auth.signOut();
 
@@ -425,21 +432,54 @@ function HabittaApp() {
   const activeRoute = canAccessRoute(currentRoute, roles, organizationOwner)
     ? currentRoute
     : safeFallback;
+  // Epic #515 points 1 and 29: a jump between modules keeps the origin in the history entry so
+  // the destination can offer "Volver a ..." and the browser back button restores the same place.
+  const navigateFromCurrent = (route: AppRoute, href: string) => {
+    const origin = createReturnContext(
+      `${window.location.pathname}${window.location.search}`,
+      activeRoute.label,
+    );
+    setAddingCondominium(false);
+    window.history.pushState(historyStateWithReturn(origin), '', href);
+    setCurrentRoute(route);
+    setUnitStructureView(false);
+    setReturnContext(origin);
+  };
+  // A KPI deep link carries filter context (status, currency, unit) as a navigation hint;
+  // the destination page re-applies it as a normal client-side filter, never a trust boundary.
+  const navigateWithFilters = (route: AppRoute, search: string) => {
+    navigateFromCurrent(route, search ? `${route.path}?${search}` : route.path);
+  };
   const navigateDirectory = (destination: DirectoryDestination, id: string) => {
     // Only offer navigation to a module this condominium membership can open.
     const route = visibleRoutes.find((item) => item.key === destination);
     if (!route) return;
-    navigate(route);
-    window.history.replaceState(
-      {},
-      '',
-      directoryDetailHref(destination, id, selectedCondominiumId),
-    );
+    navigateFromCurrent(route, directoryDetailHref(destination, id, selectedCondominiumId));
   };
   const navigateToReceivablesForUnit = (unitId: string) => {
     const route = visibleRoutes.find((item) => item.key === 'fees');
     if (!route) return;
     navigateWithFilters(route, receivablesDeepLinkSearch({ unitId }));
+  };
+  const navigateToPaymentsForUnit = (unitId: string) => {
+    const route = visibleRoutes.find((item) => item.key === 'payments');
+    if (!route) return;
+    navigateWithFilters(route, paymentsDeepLinkSearch({ unitId }));
+  };
+  const canOpenReceivables = visibleRoutes.some((item) => item.key === 'fees');
+  const canOpenPayments = visibleRoutes.some((item) => item.key === 'payments');
+  const returnToOrigin = () => {
+    if (!returnContext) return;
+    // The origin entry is the one right behind us when history.state still carries it.
+    if (returnContextFromState(window.history.state)) {
+      window.history.back();
+      return;
+    }
+    const origin = getRouteFromPath(returnContext.path.split('?')[0] ?? '');
+    window.history.pushState({}, '', returnContext.path);
+    setCurrentRoute(origin);
+    setUnitStructureView(false);
+    setReturnContext(null);
   };
   let page;
 
@@ -495,6 +535,7 @@ function HabittaApp() {
         session={session}
         onOpenPerson={(personId) => navigateDirectory('people', personId)}
         onOpenReceivables={navigateToReceivablesForUnit}
+        onOpenPayments={canOpenPayments ? navigateToPaymentsForUnit : undefined}
         onConfigureStructure={() => {
           window.history.pushState({}, '', '/app/units/structure');
           setUnitStructureView(true);
@@ -507,6 +548,8 @@ function HabittaApp() {
         condominiumId={selectedCondominiumId}
         condominiumName={condominiumName}
         mode="people"
+        onOpenPayments={canOpenPayments ? navigateToPaymentsForUnit : undefined}
+        onOpenReceivables={canOpenReceivables ? navigateToReceivablesForUnit : undefined}
         onOpenUnit={(unitId) => navigateDirectory('units', unitId)}
         session={session}
       />
@@ -675,6 +718,8 @@ function HabittaApp() {
         onCloseNotifications={() => setNotificationOpen(false)}
         onCondominiumChange={(condominiumId) => {
           setAddingCondominium(false);
+          // The origin belongs to the previous condominium's context.
+          setReturnContext(null);
           setSelectedCondominiumId(condominiumId);
         }}
         onNavigate={navigate}
@@ -697,6 +742,9 @@ function HabittaApp() {
             navigate(fallbackRoute ?? safeFallback);
           }}
         >
+          {returnContext && !addingCondominium ? (
+            <ReturnContextBar label={returnContext.label} onReturn={returnToOrigin} />
+          ) : null}
           <Suspense key={selectedCondominiumId} fallback={<ModuleLoading />}>
             {page}
           </Suspense>

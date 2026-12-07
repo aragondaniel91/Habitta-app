@@ -23,6 +23,7 @@ export type ReceivablesDeepLinkStatus = (typeof RECEIVABLES_DEEP_LINK_STATUSES)[
 export type PaymentsDeepLinkFilter = {
   status?: PaymentsDeepLinkStatus | undefined;
   currencyCode?: string | undefined;
+  unitId?: string | undefined;
 };
 
 export type ReceivablesDeepLinkFilter = {
@@ -45,6 +46,9 @@ export function paymentsDeepLinkSearch(filter: PaymentsDeepLinkFilter): string {
   }
   if (filter.currencyCode && CURRENCY.test(filter.currencyCode)) {
     params.set('currency', filter.currencyCode);
+  }
+  if (filter.unitId && UUID.test(filter.unitId)) {
+    params.set('unit', filter.unitId);
   }
   return params.toString();
 }
@@ -79,7 +83,10 @@ export function readPaymentsDeepLink(search: string): PaymentsDeepLinkFilter {
     currencyValues.length === 1 && CURRENCY.test(currencyValues[0] ?? '')
       ? currencyValues[0]
       : undefined;
-  return { status, currencyCode };
+  const unitValues = params.getAll('unit');
+  const unitId =
+    unitValues.length === 1 && UUID.test(unitValues[0] ?? '') ? unitValues[0] : undefined;
+  return { status, currencyCode, unitId };
 }
 
 export function readReceivablesDeepLink(search: string): ReceivablesDeepLinkFilter {

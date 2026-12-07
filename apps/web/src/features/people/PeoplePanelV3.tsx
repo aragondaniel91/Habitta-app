@@ -77,6 +77,9 @@ type Props = {
   condominiumName: string;
   session: Session;
   onOpenUnit?: ((unitId: string) => void) | undefined;
+  /** Epic #515 point 29: jump from a person's unit to that unit's CxC or payments. */
+  onOpenReceivables?: ((unitId: string) => void) | undefined;
+  onOpenPayments?: ((unitId: string) => void) | undefined;
 };
 
 type PendingClose =
@@ -138,7 +141,14 @@ function deliveryTone(event?: ResidentInvitationDeliveryEvent) {
   return 'neutral' as const;
 }
 
-export function PeoplePanelV3({ condominiumId, condominiumName, session, onOpenUnit }: Props) {
+export function PeoplePanelV3({
+  condominiumId,
+  condominiumName,
+  session,
+  onOpenUnit,
+  onOpenReceivables,
+  onOpenPayments,
+}: Props) {
   const roles = useCondominiumRoles();
   const unitsRoute = APP_ROUTES.find((route) => route.key === 'units');
   const canOpenUnits = Boolean(unitsRoute && canAccessRoute(unitsRoute, roles));
@@ -1178,6 +1188,16 @@ export function PeoplePanelV3({ condominiumId, condominiumName, session, onOpenU
                             )
                     : undefined
                 }
+                onViewPayments={
+                  onOpenPayments && isDirectoryIdentifier(relationship.unitId)
+                    ? () => onOpenPayments(relationship.unitId)
+                    : undefined
+                }
+                onViewReceivables={
+                  onOpenReceivables && isDirectoryIdentifier(relationship.unitId)
+                    ? () => onOpenReceivables(relationship.unitId)
+                    : undefined
+                }
                 relationship={relationship}
               />
             ))}
@@ -1230,6 +1250,16 @@ export function PeoplePanelV3({ condominiumId, condominiumName, session, onOpenU
                         : window.location.assign(
                             directoryDetailHref('units', relationship.unitId, condominiumId),
                           )
+                  : undefined
+              }
+              onViewPayments={
+                onOpenPayments && isDirectoryIdentifier(relationship.unitId)
+                  ? () => onOpenPayments(relationship.unitId)
+                  : undefined
+              }
+              onViewReceivables={
+                onOpenReceivables && isDirectoryIdentifier(relationship.unitId)
+                  ? () => onOpenReceivables(relationship.unitId)
                   : undefined
               }
               relationship={relationship}
