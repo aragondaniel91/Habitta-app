@@ -1,15 +1,33 @@
-import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import type { Session } from '@supabase/supabase-js';
-import { ConfirmDialog } from '../../components/Dialog';
+import { ConfirmDialog, Dialog, DialogBody, DialogFooter } from '../../components/Dialog';
 import { Drawer } from '../../components/Drawer';
 import { FormActions, FormGrid, FormSection } from '../../components/FormLayout';
-import { Badge, Button, EmptyState, Field, InfoHint, Select, Surface } from '../../components/ui';
-import { FeesIcon } from '../../components/icons';
-import { apiRequest } from '../../lib/api';
+import {
+  Badge,
+  Button,
+  EmptyState,
+  Field,
+  InfoHint,
+  Select,
+  Skeleton,
+  Surface,
+} from '../../components/ui';
+import { CheckCircleIcon, FeesIcon, ReportsIcon } from '../../components/icons';
+import {
+  DataTable,
+  DataToolbar,
+  DataWorkspace,
+  KpiCard,
+  KpiGrid,
+} from '../../components/WorkspaceUi';
+import { apiCachedRequest, apiRequest } from '../../lib/api';
+import { useUrlViewToken } from '../../lib/url-view-state';
 import type { ChargeConcept } from '../../lib/receivables';
 import { unitReferenceLabel } from '../../lib/unit-domain';
 import { validateRecurringPlanDraft } from './recurring-plan-validation';
+import { previewAllocation, upcomingPeriods } from './recurring-plan-preview';
 
 type Props = {
   condominiumId: string;
@@ -201,6 +219,13 @@ const statusLabel: Record<RunStatus, string> = {
   cancelled: 'Cancelada',
 };
 
+const runStatusOrder: Record<RunStatus, number> = {
+  pending_review: 0,
+  scheduled: 1,
+  posted: 2,
+  cancelled: 3,
+};
+
 const statusTone = (status: RunStatus) => {
   if (status === 'posted') return 'success' as const;
   if (status === 'pending_review') return 'warning' as const;
@@ -224,8 +249,16 @@ export function RecurringDuesWorkspace({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [busyId, setBusyId] = useState('');
-  const [planDrawerOpen, setPlanDrawerOpen] = useState(false);
+  // Epic #515 points 11/27: the plan editor is a full page inside the module, kept in the URL
+  // (`?plan=new` or `?plan=<id>`) so reload and back/forward behave like any other page.
+  const [planEditor, openPlanEditor, closePlanEditor] = useUrlViewToken('plan');
+  const planDrawerOpen = Boolean(planEditor);
+  const planEditorInitializedFor = useRef('');
   const [editingPlanId, setEditingPlanId] = useState('');
+  const [runFilter, setRunFilter] = useState<RunStatus | ''>('');
+  const [planFilter, setPlanFilter] = useState('');
+  const [runQuery, setRunQuery] = useState('');
+  const [detailRunId, setDetailRunId] = useState('');
   const [scopeDrawerOpen, setScopeDrawerOpen] = useState(false);
   const [scopeView, setScopeView] = useState<'catalog' | 'form'>('catalog');
   const [editingScopeId, setEditingScopeId] = useState('');
@@ -236,7 +269,6 @@ export function RecurringDuesWorkspace({
   } | null>(null);
   const [governanceReason, setGovernanceReason] = useState('');
   const [planToStop, setPlanToStop] = useState<RecurringPlan | null>(null);
-  const [expandedRunId, setExpandedRunId] = useState('');
   const [scopeForm, setScopeForm] = useState<ScopeForm>(initialScopeForm);
   const [planForm, setPlanForm] = useState<PlanForm>(() => initialPlanForm(concepts, []));
 
@@ -254,8 +286,8 @@ export function RecurringDuesWorkspace({
           `/v1/condominiums/${condominiumId}/recurring-charge-runs`,
           session,
         ),
-        apiRequest<Building[]>(`/v1/condominiums/${condominiumId}/buildings`, session),
-        apiRequest<Unit[]>(`/v1/condominiums/${condominiumId}/units`, session),
+        apiCachedRequest<Building[]>(`/v1/condominiums/${condominiumId}/buildings`, session),
+        apiCachedRequest<Unit[]>(`/v1/condominiums/${condominiumId}/units`, session),
       ]);
       setScopes(nextScopes);
       setPlans(nextPlans);
@@ -278,16 +310,15 @@ export function RecurringDuesWorkspace({
   }, [load]);
 
   useEffect(() => {
-    setPlanDrawerOpen(false);
     setEditingPlanId('');
     setScopeDrawerOpen(false);
     setRunToPost(null);
     setRunToGovern(null);
     setGovernanceReason('');
-    setExpandedRunId('');
+    setDetailRunId('');
   }, [condominiumId]);
 
-  const activeScopes = scopes.filter((scope) => scope.is_active);
+  const activeScopes = useMemo(() => scopes.filter((scope) => scope.is_active), [scopes]);
   const activeConcepts = useMemo(
     () => concepts.filter((concept) => concept.is_active !== false),
     [concepts],
@@ -315,15 +346,7 @@ export function RecurringDuesWorkspace({
   );
   const pendingRuns = runs.filter((run) => run.status === 'pending_review');
   const scheduledRuns = runs.filter((run) => run.status === 'scheduled');
-  const recentRuns = runs
-    .filter((run) => run.status === 'posted')
-    .sort((left, right) => right.period.localeCompare(left.period))
-    .slice(0, 3);
-  // Governance decisions must stay traceable even after the run leaves the pending-review list.
-  const cancelledRuns = runs
-    .filter((run) => run.status === 'cancelled')
-    .sort((left, right) => right.period.localeCompare(left.period))
-    .slice(0, 5);
+  const postedRuns = runs.filter((run) => run.status === 'posted');
   const latestGovernanceEvent = (run: RecurringRun) =>
     (run.recurring_charge_run_governance_events ?? [])[0];
 
@@ -380,21 +403,50 @@ export function RecurringDuesWorkspace({
   );
 
   const closePlanDrawer = () => {
-    setPlanDrawerOpen(false);
+    closePlanEditor();
     setEditingPlanId('');
   };
 
   const openPlanDrawer = () => {
     setEditingPlanId('');
-    setPlanForm(initialPlanForm(concepts, activeScopes));
-    setPlanDrawerOpen(true);
+    openPlanEditor('new');
   };
 
-  const openEditPlanDrawer = (plan: RecurringPlan) => {
+  const openEditPlanDrawer = (plan: RecurringPlan) => openPlanEditor(plan.id);
+
+  // Prefill the editor for whatever the URL asks for, once the plans are known. A plan that can
+  // no longer be edited (stopped, or with a period under review) closes the editor and says why.
+  useEffect(() => {
+    if (!planEditor) {
+      planEditorInitializedFor.current = '';
+      return;
+    }
+    if (loading || planEditorInitializedFor.current === planEditor) return;
+    planEditorInitializedFor.current = planEditor;
+    if (planEditor === 'new') {
+      setEditingPlanId('');
+      setPlanForm(initialPlanForm(concepts, activeScopes));
+      return;
+    }
+    const plan = plans.find((item) => item.id === planEditor);
+    const underReview = runs.some(
+      (run) => run.plan_id === planEditor && run.status === 'pending_review',
+    );
+    if (!plan || plan.status !== 'active' || underReview) {
+      closePlanEditor();
+      setEditingPlanId('');
+      setError(
+        !plan
+          ? 'La cuota solicitada no está disponible en este condominio.'
+          : underReview
+            ? 'Primero resuelve la cuota pendiente de revisión.'
+            : 'Reactiva la cuota para poder editar su configuración.',
+      );
+      return;
+    }
     setEditingPlanId(plan.id);
     setPlanForm(planFormFromPlan(plan));
-    setPlanDrawerOpen(true);
-  };
+  }, [activeScopes, closePlanEditor, concepts, loading, planEditor, plans, runs]);
 
   useEffect(() => {
     if (!planDrawerOpen || editingPlanId || !ordinaryConcepts.length) return;
@@ -582,7 +634,7 @@ export function RecurringDuesWorkspace({
         session,
         { method: 'POST' },
       );
-      setExpandedRunId(run.id);
+      setDetailRunId(run.id);
       await load();
     } catch (requestError) {
       setError(
@@ -603,7 +655,7 @@ export function RecurringDuesWorkspace({
         { method: 'POST' },
       );
       setRunToPost(null);
-      setExpandedRunId('');
+      setDetailRunId('');
       onLedgerChanged();
       await load();
     } catch (requestError) {
@@ -639,7 +691,7 @@ export function RecurringDuesWorkspace({
       });
       setRunToGovern(null);
       setGovernanceReason('');
-      setExpandedRunId(action === 'return-for-correction' ? run.id : '');
+      setDetailRunId(action === 'return-for-correction' ? run.id : '');
       await load();
     } catch (requestError) {
       setError(
@@ -652,10 +704,376 @@ export function RecurringDuesWorkspace({
     }
   };
 
+  const normalizedRunQuery = runQuery.trim().toLowerCase();
+  // One list for every period, most urgent first: what needs review, what is coming, history.
+  const visibleRuns = runs
+    .filter((run) => !runFilter || run.status === runFilter)
+    .filter((run) => !planFilter || run.plan_id === planFilter)
+    .filter(
+      (run) =>
+        !normalizedRunQuery ||
+        `${planById.get(run.plan_id)?.name ?? ''} ${run.period}`
+          .toLowerCase()
+          .includes(normalizedRunQuery),
+    )
+    .sort(
+      (left, right) =>
+        runStatusOrder[left.status] - runStatusOrder[right.status] ||
+        (left.status === 'scheduled'
+          ? left.period.localeCompare(right.period)
+          : right.period.localeCompare(left.period)),
+    );
+  const detailRun = runs.find((run) => run.id === detailRunId);
+  const toggleRunFilter = (status: RunStatus) =>
+    setRunFilter((current) => (current === status ? '' : status));
+  const selectedScope = scopeById.get(planForm.financialScopeId);
+  const allocationPreview = previewAllocation(
+    planForm.distribution,
+    planForm.amount,
+    selectedScope,
+    units,
+  );
+  const calendarPreview = upcomingPeriods(
+    planForm.startsOn,
+    planForm.endsOn,
+    Number(planForm.issueDay),
+    Number(planForm.dueDay),
+  );
+  const previewCurrency = /^[A-Z]{3}$/.test(planForm.currencyCode) ? planForm.currencyCode : 'USD';
+
   if (!canManage) return null;
 
+  if (planDrawerOpen) {
+    return (
+      <section
+        aria-labelledby="recurring-plan-title"
+        className="ux-task-page recurring-dues-plan-page"
+      >
+        <TaskPageHeading
+          intro={
+            editingPlanId
+              ? 'Actualiza la configuración para períodos no publicados. La historia financiera ya publicada no se reescribe.'
+              : 'Habitta crea el primer período como programado. Nada se carga a las unidades hasta que revises el reparto y publiques la ocurrencia.'
+          }
+          onBack={closePlanDrawer}
+          title={editingPlanId ? 'Editar cuota ordinaria' : 'Nueva cuota recurrente'}
+        />
+        {error ? (
+          <div className="recurring-dues-alert" role="alert">
+            {error}
+          </div>
+        ) : null}
+        <form className="recurring-dues-form ux-form" onSubmit={(event) => void savePlan(event)}>
+          <div className="ux-task-page__layout">
+            <div className="recurring-dues-plan-page__main">
+              <FormSection
+                actions={
+                  ordinaryConcepts.length ? (
+                    <Button onClick={onCreateConcept} size="sm" type="button" variant="secondary">
+                      Nuevo concepto
+                    </Button>
+                  ) : undefined
+                }
+                description="Define qué se cobra y a qué ámbito financiero se aplicará."
+                title="Definición"
+                variant="card"
+              >
+                <FormGrid>
+                  {ordinaryConcepts.length ? (
+                    <Field error={planValidation.errors.conceptId} label="Concepto" required>
+                      <Select
+                        required
+                        value={planForm.conceptId}
+                        onChange={(event) =>
+                          setPlanForm((current) => ({ ...current, conceptId: event.target.value }))
+                        }
+                      >
+                        <option value="">Selecciona un concepto</option>
+                        {selectedPlanConcept && selectedPlanConcept.category !== 'regular_dues' ? (
+                          <option disabled value={selectedPlanConcept.id}>
+                            {selectedPlanConcept.name} (concepto histórico no apto para cuota
+                            ordinaria)
+                          </option>
+                        ) : null}
+                        {ordinaryConcepts.map((concept) => (
+                          <option key={concept.id} value={concept.id}>
+                            {concept.name}
+                          </option>
+                        ))}
+                      </Select>
+                    </Field>
+                  ) : (
+                    <div className="recurring-dues-concept-empty" role="status">
+                      <div>
+                        <strong>Concepto</strong>
+                        <span>
+                          Crea un concepto de cuota regular. Los conceptos extraordinarios y
+                          puntuales se registran desde sus propios flujos.
+                        </span>
+                      </div>
+                      <Button onClick={onCreateConcept} size="sm" type="button" variant="secondary">
+                        Crear primer concepto
+                      </Button>
+                    </div>
+                  )}
+                  <Field
+                    error={planValidation.errors.financialScopeId}
+                    label="Ámbito financiero"
+                    required
+                  >
+                    <Select
+                      required
+                      value={planForm.financialScopeId}
+                      onChange={(event) =>
+                        setPlanForm((current) => ({
+                          ...current,
+                          financialScopeId: event.target.value,
+                        }))
+                      }
+                    >
+                      <option value="">Selecciona un ámbito</option>
+                      {activeScopes.map((scope) => (
+                        <option key={scope.id} value={scope.id}>
+                          {scope.name}
+                        </option>
+                      ))}
+                    </Select>
+                  </Field>
+                </FormGrid>
+                <Field error={planValidation.errors.name} label="Nombre del plan" required>
+                  <input
+                    className="input"
+                    maxLength={160}
+                    onChange={(event) =>
+                      setPlanForm((current) => ({ ...current, name: event.target.value }))
+                    }
+                    required
+                    value={planForm.name}
+                  />
+                </Field>
+              </FormSection>
+
+              <FormSection
+                description={
+                  planForm.distribution === 'participation_percentage'
+                    ? 'El presupuesto total del período se reparte proporcionalmente según la alícuota de cada unidad.'
+                    : 'Cada unidad del ámbito recibe exactamente el mismo monto.'
+                }
+                title="Reparto y monto"
+                variant="card"
+              >
+                <FormGrid columns={3}>
+                  <Field label="Distribución" required>
+                    <Select
+                      value={planForm.distribution}
+                      onChange={(event) =>
+                        setPlanForm((current) => ({
+                          ...current,
+                          distribution: event.target.value as Distribution,
+                        }))
+                      }
+                    >
+                      <option value="participation_percentage">Por alícuota / participación</option>
+                      <option value="fixed_per_unit">Monto fijo por unidad</option>
+                    </Select>
+                  </Field>
+                  <Field
+                    error={planValidation.errors.amount}
+                    label={
+                      planForm.distribution === 'participation_percentage'
+                        ? 'Presupuesto total por período'
+                        : 'Monto por unidad'
+                    }
+                    required
+                  >
+                    <input
+                      className="input"
+                      inputMode="decimal"
+                      onChange={(event) =>
+                        setPlanForm((current) => ({ ...current, amount: event.target.value }))
+                      }
+                      pattern="^(0|[1-9][0-9]*)(\.[0-9]{1,2})?$"
+                      placeholder="0.00"
+                      required
+                      value={planForm.amount}
+                    />
+                  </Field>
+                  <Field error={planValidation.errors.currencyCode} label="Moneda" required>
+                    <input
+                      className="input"
+                      maxLength={3}
+                      minLength={3}
+                      onChange={(event) =>
+                        setPlanForm((current) => ({
+                          ...current,
+                          currencyCode: event.target.value.toUpperCase(),
+                        }))
+                      }
+                      pattern="[A-Z]{3}"
+                      required
+                      value={planForm.currencyCode}
+                    />
+                  </Field>
+                </FormGrid>
+              </FormSection>
+
+              <FormSection
+                description="Configura el ciclo mensual y por cuánto tiempo estará vigente el plan."
+                title="Calendario"
+                variant="card"
+              >
+                <FormGrid>
+                  <Field error={planValidation.errors.issueDay} label="Día de emisión" required>
+                    <input
+                      className="input"
+                      max="28"
+                      min="1"
+                      onChange={(event) =>
+                        setPlanForm((current) => ({ ...current, issueDay: event.target.value }))
+                      }
+                      required
+                      type="number"
+                      value={planForm.issueDay}
+                    />
+                  </Field>
+                  <Field error={planValidation.errors.dueDay} label="Día de vencimiento" required>
+                    <input
+                      className="input"
+                      max="28"
+                      min={Number(planForm.issueDay) || 1}
+                      onChange={(event) =>
+                        setPlanForm((current) => ({ ...current, dueDay: event.target.value }))
+                      }
+                      required
+                      type="number"
+                      value={planForm.dueDay}
+                    />
+                  </Field>
+                </FormGrid>
+                <FormGrid>
+                  <Field error={planValidation.errors.startsOn} label="Comienza" required>
+                    <input
+                      className="input"
+                      onChange={(event) =>
+                        setPlanForm((current) => ({ ...current, startsOn: event.target.value }))
+                      }
+                      required
+                      type="date"
+                      value={planForm.startsOn}
+                    />
+                  </Field>
+                  <Field
+                    error={planValidation.errors.endsOn}
+                    hint="Opcional. Déjalo vacío para una cuota recurrente indefinida."
+                    label="Finaliza"
+                  >
+                    <input
+                      className="input"
+                      min={planForm.startsOn}
+                      onChange={(event) =>
+                        setPlanForm((current) => ({ ...current, endsOn: event.target.value }))
+                      }
+                      type="date"
+                      value={planForm.endsOn}
+                    />
+                  </Field>
+                </FormGrid>
+              </FormSection>
+            </div>
+            <aside aria-label="Previsualización" className="ux-task-page__aside">
+              <Surface className="recurring-dues-preview">
+                <h3>Calendario de los próximos períodos</h3>
+                {calendarPreview.length ? (
+                  <ol className="recurring-dues-preview__calendar">
+                    {calendarPreview.map((item) => (
+                      <li key={item.period}>
+                        <strong>{item.period}</strong>
+                        <span>
+                          Emisión {item.issueDate} · vence {item.dueDate}
+                        </span>
+                      </li>
+                    ))}
+                  </ol>
+                ) : (
+                  <p className="recurring-dues-muted">
+                    Completa la fecha de inicio y los días de emisión y vencimiento.
+                  </p>
+                )}
+              </Surface>
+              <Surface className="recurring-dues-preview">
+                <h3>
+                  Reparto estimado por período
+                  <InfoHint label="Cómo se calcula el reparto estimado">
+                    Usa las unidades activas del ámbito y sus alícuotas actuales. El reparto
+                    definitivo se congela al preparar cada período y puedes revisarlo antes de
+                    publicarlo.
+                  </InfoHint>
+                </h3>
+                {allocationPreview.ok ? (
+                  <>
+                    <p className="recurring-dues-preview__total">
+                      {allocationPreview.rows.length} unidad(es) ·{' '}
+                      <strong>{money(allocationPreview.totalCents / 100, previewCurrency)}</strong>{' '}
+                      por período
+                    </p>
+                    <div className="recurring-dues-preview__rows">
+                      {allocationPreview.rows.slice(0, 12).map((row) => (
+                        <div key={row.unitId}>
+                          <span>{unitLabel(row.unitId)}</span>
+                          <small>
+                            {row.percentage === null ? 'Monto fijo' : `Alícuota ${row.percentage}%`}
+                          </small>
+                          <b>{money(row.cents / 100, previewCurrency)}</b>
+                        </div>
+                      ))}
+                      {allocationPreview.rows.length > 12 ? (
+                        <p className="recurring-dues-muted">
+                          y {allocationPreview.rows.length - 12} unidad(es) más.
+                        </p>
+                      ) : null}
+                    </div>
+                  </>
+                ) : (
+                  <p className="recurring-dues-plan-warning" role="note">
+                    {allocationPreview.reason === 'no_units'
+                      ? 'El ámbito elegido no tiene unidades activas.'
+                      : allocationPreview.reason === 'missing_percentage'
+                        ? 'Hay unidades del ámbito sin alícuota configurada; el reparto por alícuota no podrá prepararse.'
+                        : 'Indica un monto válido para ver el reparto.'}
+                  </p>
+                )}
+              </Surface>
+              <div className="recurring-dues-safety-note">
+                <strong>Control financiero</strong>
+                <span>
+                  {editingPlanId
+                    ? 'Los cambios afectan períodos no publicados. Las cuotas ya publicadas conservan sus importes, fechas y cuentas por cobrar originales.'
+                    : 'Crear el plan no publica deuda. La distribución del período se congela en “Por aprobar” y después exige una acción separada para entrar al libro.'}
+                </span>
+              </div>
+            </aside>
+          </div>
+          <FormActions sticky>
+            <Button onClick={closePlanDrawer} type="button" variant="secondary">
+              Cancelar
+            </Button>
+            <Button disabled={busyId === 'plan' || !planValidation.valid} type="submit">
+              {busyId === 'plan'
+                ? editingPlanId
+                  ? 'Guardando…'
+                  : 'Creando…'
+                : editingPlanId
+                  ? 'Guardar cambios'
+                  : 'Crear y programar'}
+            </Button>
+          </FormActions>
+        </form>
+      </section>
+    );
+  }
+
   return (
-    <Surface className="recurring-dues-workspace">
+    <div className="recurring-dues-workspace">
       <div className="recurring-dues-heading">
         <div>
           <span className="receivables-kicker">Operación mensual</span>
@@ -667,16 +1085,14 @@ export function RecurringDuesWorkspace({
             </InfoHint>
           </h2>
         </div>
-        {canManage ? (
-          <div className="recurring-dues-actions">
-            <Button onClick={openScopeCatalog} size="sm" variant="secondary">
-              Ámbitos financieros
-            </Button>
-            <Button disabled={!activeScopes.length} onClick={openPlanDrawer} size="sm">
-              Nueva cuota ordinaria
-            </Button>
-          </div>
-        ) : null}
+        <div className="recurring-dues-actions">
+          <Button onClick={openScopeCatalog} size="sm" variant="secondary">
+            Ámbitos financieros
+          </Button>
+          <Button disabled={!activeScopes.length} onClick={openPlanDrawer} size="sm">
+            Nueva cuota ordinaria
+          </Button>
+        </div>
       </div>
 
       {error ? (
@@ -686,181 +1102,188 @@ export function RecurringDuesWorkspace({
       ) : null}
 
       {loading ? (
-        <div className="recurring-dues-loading">Cargando planes y períodos…</div>
-      ) : !scopes.length && canManage ? (
+        <div aria-busy="true" className="recurring-dues-loading">
+          <KpiGrid aria-label="Cargando cuotas mensuales">
+            {Array.from({ length: 4 }, (_, index) => (
+              <Skeleton className="skeleton--card" key={index} />
+            ))}
+          </KpiGrid>
+          <Skeleton className="receivables-panel-skeleton" />
+        </div>
+      ) : !scopes.length ? (
         <EmptyState
           actionLabel="Crear ámbito general"
           description="Primero define dónde se distribuye la cuota: todo el condominio, un edificio o un grupo de unidades."
           icon={<FeesIcon size={26} />}
-          onAction={() => setScopeDrawerOpen(true)}
+          onAction={openCreateScopeDrawer}
           title="Define el primer ámbito financiero"
         />
       ) : (
         <>
-          <div className="recurring-dues-metrics">
-            <div>
-              <strong>{activePlans.length}</strong>
-              <span>planes activos</span>
-            </div>
-            <div data-emphasis={pendingRuns.length > 0 || undefined}>
-              <strong>{pendingRuns.length}</strong>
-              <span>por aprobar</span>
-            </div>
-            <div>
-              <strong>{scheduledRuns.length}</strong>
-              <span>programadas</span>
-            </div>
-          </div>
+          <KpiGrid aria-label="Estado de las cuotas mensuales">
+            <KpiCard
+              detail="Planes que generan períodos."
+              icon={<FeesIcon size={20} />}
+              label="Planes activos"
+              tone="blue"
+              value={String(activePlans.length)}
+            />
+            <KpiCard
+              detail="Reparto congelado, todavía sin deuda."
+              icon={<ReportsIcon size={20} />}
+              label="Por aprobar"
+              onClick={() => toggleRunFilter('pending_review')}
+              selected={runFilter === 'pending_review'}
+              tone="amber"
+              value={String(pendingRuns.length)}
+            />
+            <KpiCard
+              detail="Próximos períodos sin preparar."
+              icon={<FeesIcon size={20} />}
+              label="Programadas"
+              onClick={() => toggleRunFilter('scheduled')}
+              selected={runFilter === 'scheduled'}
+              tone="navy"
+              value={String(scheduledRuns.length)}
+            />
+            <KpiCard
+              detail="Ya en cartera; inmutables."
+              icon={<CheckCircleIcon size={20} />}
+              label="Publicadas"
+              onClick={() => toggleRunFilter('posted')}
+              selected={runFilter === 'posted'}
+              tone="green"
+              value={String(postedRuns.length)}
+            />
+            <KpiCard
+              detail="Sin deuda; decisión trazable."
+              icon={<FeesIcon size={20} />}
+              label="Canceladas"
+              onClick={() => toggleRunFilter('cancelled')}
+              selected={runFilter === 'cancelled'}
+              tone="red"
+              value={String(runs.filter((run) => run.status === 'cancelled').length)}
+            />
+          </KpiGrid>
 
-          {pendingRuns.length ? (
-            <section
-              className="recurring-dues-section"
-              aria-label="Cuotas pendientes de aprobación"
-            >
-              <div className="recurring-dues-section__title">
-                <div>
-                  <h3>
-                    Requieren revisión
-                    <InfoHint label="Más información sobre requieren revisión">
-                      El reparto ya está congelado; todavía no existe deuda nueva.
-                    </InfoHint>
-                  </h3>
-                </div>
-                <Badge tone="warning">
-                  {pendingRuns.length} pendiente{pendingRuns.length === 1 ? '' : 's'}
-                </Badge>
+          <DataWorkspace aria-label="Períodos de cuotas mensuales">
+            <div className="recurring-dues-section__title">
+              <div>
+                <h3>
+                  Períodos
+                  <InfoHint label="Qué hace preparar un período">
+                    Preparar congela las unidades y alícuotas del período para que puedan revisarse.
+                    Publicar crea la deuda en cartera.
+                  </InfoHint>
+                </h3>
               </div>
-              <div className="recurring-dues-run-list">
-                {pendingRuns.map((run) => {
-                  const plan = planById.get(run.plan_id);
-                  const expanded = expandedRunId === run.id;
-                  return (
-                    <article className="recurring-dues-run" key={run.id}>
-                      <div className="recurring-dues-run__summary">
-                        <div>
-                          <strong>{plan?.name ?? 'Cuota ordinaria'}</strong>
-                          <span>
-                            {run.period} · vence {run.due_date}
-                          </span>
-                        </div>
-                        <div className="recurring-dues-run__amount">
-                          <b>{money(run.total_amount, run.currency_code)}</b>
+              {pendingRuns.length ? (
+                <Badge tone="warning">
+                  {pendingRuns.length} pendiente{pendingRuns.length === 1 ? '' : 's'} de aprobación
+                </Badge>
+              ) : null}
+            </div>
+            <DataToolbar>
+              <input
+                aria-label="Buscar período o cuota"
+                className="input ux-data-search"
+                onChange={(event) => setRunQuery(event.target.value)}
+                placeholder="Buscar por cuota o período (AAAA-MM)"
+                type="search"
+                value={runQuery}
+              />
+              <Select
+                aria-label="Estado del período"
+                onChange={(event) => setRunFilter(event.target.value as RunStatus | '')}
+                value={runFilter}
+              >
+                <option value="">Todos los estados</option>
+                {(Object.keys(statusLabel) as RunStatus[]).map((status) => (
+                  <option key={status} value={status}>
+                    {statusLabel[status]}
+                  </option>
+                ))}
+              </Select>
+              <Select
+                aria-label="Cuota"
+                onChange={(event) => setPlanFilter(event.target.value)}
+                value={planFilter}
+              >
+                <option value="">Todas las cuotas</option>
+                {visiblePlans.map((plan) => (
+                  <option key={plan.id} value={plan.id}>
+                    {plan.name}
+                  </option>
+                ))}
+              </Select>
+              <Button
+                disabled={!runFilter && !planFilter && !runQuery}
+                onClick={() => {
+                  setRunFilter('');
+                  setPlanFilter('');
+                  setRunQuery('');
+                }}
+                size="sm"
+                variant="secondary"
+              >
+                Limpiar
+              </Button>
+            </DataToolbar>
+            {visibleRuns.length ? (
+              <DataTable caption="Períodos de cuotas mensuales">
+                <thead>
+                  <tr>
+                    <th>Período</th>
+                    <th>Emisión</th>
+                    <th>Vence</th>
+                    <th>Total</th>
+                    <th>Estado</th>
+                    <th>Acciones</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {visibleRuns.map((run) => {
+                    const plan = planById.get(run.plan_id);
+                    const governanceEvent = latestGovernanceEvent(run);
+                    return (
+                      <tr key={run.id}>
+                        <td>
+                          <strong>
+                            {plan?.name ?? 'Cuota ordinaria'} · {run.period}
+                          </strong>
+                          {run.status === 'scheduled' && governanceEvent ? (
+                            <span className="recurring-dues-governance-event" role="note">
+                              Devuelta para corrección · {governanceEvent.reason} ·{' '}
+                              {new Date(governanceEvent.created_at).toLocaleString('es-VE')}
+                            </span>
+                          ) : null}
+                          {run.status === 'cancelled' && governanceEvent ? (
+                            <span className="recurring-dues-governance-event" role="note">
+                              Cancelada · {governanceEvent.reason}
+                            </span>
+                          ) : null}
+                        </td>
+                        <td>{run.issue_date}</td>
+                        <td>{run.due_date}</td>
+                        <td className="ux-data-table__amount">
+                          {run.total_amount === null
+                            ? '—'
+                            : money(run.total_amount, run.currency_code)}
+                        </td>
+                        <td>
                           <Badge tone={statusTone(run.status)}>{statusLabel[run.status]}</Badge>
-                        </div>
-                      </div>
-                      <div className="recurring-dues-run__actions">
-                        <Button
-                          onClick={() => setExpandedRunId(expanded ? '' : run.id)}
-                          size="sm"
-                          variant="ghost"
-                        >
-                          {expanded ? 'Ocultar reparto' : 'Revisar reparto'}
-                        </Button>
-                        {canManage ? (
-                          <>
+                        </td>
+                        <td>
+                          <span className="ux-data-table__actions">
                             <Button
-                              disabled={busyId === `return-for-correction:${run.id}`}
-                              onClick={() => openGovernanceDialog(run, 'return-for-correction')}
-                              size="sm"
-                              variant="secondary"
-                            >
-                              Devolver para corrección
-                            </Button>
-                            <Button
-                              disabled={busyId === `cancel:${run.id}`}
-                              onClick={() => openGovernanceDialog(run, 'cancel')}
+                              aria-label={`Ver detalle de ${plan?.name ?? 'la cuota'} ${run.period}`}
+                              onClick={() => setDetailRunId(run.id)}
                               size="sm"
                               variant="ghost"
                             >
-                              Cancelar período
+                              Ver detalle
                             </Button>
-                            <Button
-                              disabled={busyId === `post:${run.id}`}
-                              onClick={() => setRunToPost(run)}
-                              size="sm"
-                            >
-                              {busyId === `post:${run.id}` ? 'Publicando…' : 'Aprobar y publicar'}
-                            </Button>
-                          </>
-                        ) : null}
-                      </div>
-                      {expanded ? (
-                        <div className="recurring-dues-allocation">
-                          {(run.distribution_snapshot ?? []).map((row) => {
-                            const currentUnit = unitById.get(row.unit_id);
-                            const unitLabel = currentUnit
-                              ? unitReferenceLabel({
-                                  code: currentUnit.code,
-                                  buildingName: currentUnit.building_id
-                                    ? (buildingNameById[currentUnit.building_id] ?? null)
-                                    : null,
-                                })
-                              : row.unit_code || row.unit_id;
-
-                            return (
-                              <div key={row.unit_id}>
-                                <span>{unitLabel}</span>
-                                {row.participation_percentage ? (
-                                  <small>Alícuota {row.participation_percentage}%</small>
-                                ) : (
-                                  <small>Monto fijo</small>
-                                )}
-                                <strong>{money(row.amount, run.currency_code)}</strong>
-                              </div>
-                            );
-                          })}
-                          {(run.recurring_charge_run_governance_events ?? []).map((event) => (
-                            <p
-                              className="recurring-dues-governance-event"
-                              key={event.id}
-                              role="note"
-                            >
-                              {event.action === 'returned_for_correction'
-                                ? 'Devuelto para corrección'
-                                : 'Cancelado'}{' '}
-                              · {event.reason} ·{' '}
-                              {new Date(event.created_at).toLocaleString('es-VE')}
-                            </p>
-                          ))}
-                        </div>
-                      ) : null}
-                    </article>
-                  );
-                })}
-              </div>
-            </section>
-          ) : null}
-
-          {scheduledRuns.length ? (
-            <section className="recurring-dues-section" aria-label="Cuotas programadas">
-              <div className="recurring-dues-section__title">
-                <div>
-                  <h3>
-                    Próximas cuotas programadas
-                    <InfoHint label="Qué hace preparar un período">
-                      Preparar congela las unidades y alícuotas del período para que puedan
-                      revisarse.
-                    </InfoHint>
-                  </h3>
-                </div>
-              </div>
-              <div className="recurring-dues-compact-list">
-                {scheduledRuns.map((run) => {
-                  const plan = planById.get(run.plan_id);
-                  const returnedEvent = latestGovernanceEvent(run);
-                  return (
-                    <Fragment key={run.id}>
-                      <div>
-                        <div>
-                          <strong>{plan?.name ?? 'Cuota ordinaria'}</strong>
-                          <span>
-                            {run.period} · emisión {run.issue_date}
-                          </span>
-                        </div>
-                        <div className="recurring-dues-compact-list__actions">
-                          <Badge tone="info">Programada</Badge>
-                          {canManage ? (
-                            <>
+                            {run.status === 'scheduled' ? (
                               <Button
                                 disabled={busyId === `prepare:${run.id}`}
                                 onClick={() => void prepareRun(run)}
@@ -871,71 +1294,33 @@ export function RecurringDuesWorkspace({
                                   ? 'Preparando…'
                                   : 'Preparar para revisión'}
                               </Button>
+                            ) : null}
+                            {run.status === 'pending_review' ? (
                               <Button
-                                disabled={busyId === `cancel:${run.id}`}
-                                onClick={() => openGovernanceDialog(run, 'cancel')}
+                                disabled={busyId === `post:${run.id}`}
+                                onClick={() => setRunToPost(run)}
                                 size="sm"
-                                variant="ghost"
                               >
-                                Cancelar período
+                                {busyId === `post:${run.id}` ? 'Publicando…' : 'Aprobar y publicar'}
                               </Button>
-                            </>
-                          ) : null}
-                        </div>
-                      </div>
-                      {returnedEvent ? (
-                        <p className="recurring-dues-governance-event" role="note">
-                          Devuelta para corrección · {returnedEvent.reason} ·{' '}
-                          {new Date(returnedEvent.created_at).toLocaleString('es-VE')}
-                        </p>
-                      ) : null}
-                    </Fragment>
-                  );
-                })}
-              </div>
-            </section>
-          ) : null}
+                            ) : null}
+                          </span>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </DataTable>
+            ) : (
+              <p className="ux-data-empty">
+                {runs.length
+                  ? 'Ningún período coincide con los filtros.'
+                  : 'Todavía no hay períodos. Crea una cuota ordinaria para programar el primero.'}
+              </p>
+            )}
+          </DataWorkspace>
 
-          {cancelledRuns.length ? (
-            <section className="recurring-dues-section" aria-label="Períodos cancelados">
-              <div className="recurring-dues-section__title">
-                <div>
-                  <h3>
-                    Períodos cancelados
-                    <InfoHint label="Más información sobre períodos cancelados">
-                      Decisión trazable: sin deuda, cuentas por cobrar ni asientos. No pueden
-                      reabrirse para revisión.
-                    </InfoHint>
-                  </h3>
-                </div>
-              </div>
-              <div className="recurring-dues-compact-list">
-                {cancelledRuns.map((run) => {
-                  const plan = planById.get(run.plan_id);
-                  const cancelEvent = latestGovernanceEvent(run);
-                  return (
-                    <Fragment key={run.id}>
-                      <div>
-                        <div>
-                          <strong>{plan?.name ?? 'Cuota ordinaria'}</strong>
-                          <span>{run.period}</span>
-                        </div>
-                        <Badge tone="neutral">Cancelada</Badge>
-                      </div>
-                      {cancelEvent ? (
-                        <p className="recurring-dues-governance-event" role="note">
-                          {cancelEvent.reason} ·{' '}
-                          {new Date(cancelEvent.created_at).toLocaleString('es-VE')}
-                        </p>
-                      ) : null}
-                    </Fragment>
-                  );
-                })}
-              </div>
-            </section>
-          ) : null}
-
-          <section className="recurring-dues-section" aria-label="Planes recurrentes">
+          <DataWorkspace aria-label="Planes recurrentes">
             <div className="recurring-dues-section__title">
               <div>
                 <h3>
@@ -948,138 +1333,260 @@ export function RecurringDuesWorkspace({
               </div>
             </div>
             {visiblePlans.length ? (
-              <div className="recurring-dues-plan-grid">
-                {visiblePlans.map((plan) => {
-                  const scope = scopeById.get(plan.financial_scope_id);
-                  const concept = conceptById.get(plan.concept_id);
-                  const hasIncompatibleConcept = concept?.category !== 'regular_dues';
-                  const hasPendingReview = pendingRuns.some((run) => run.plan_id === plan.id);
-                  const stopped = plan.status !== 'active';
-                  return (
-                    <article data-stopped={stopped || undefined} key={plan.id}>
-                      <div>
-                        <strong>{plan.name}</strong>
-                        <Badge tone={stopped ? 'neutral' : 'success'}>
-                          {stopped ? 'Detenida' : 'Activo'}
-                        </Badge>
-                      </div>
-                      <p>
-                        {scope?.name ?? 'Ámbito no disponible'} ·{' '}
-                        {plan.distribution === 'participation_percentage'
-                          ? 'Por alícuota'
-                          : 'Monto fijo por unidad'}
-                      </p>
-                      {hasIncompatibleConcept ? (
-                        <p className="recurring-dues-plan-warning" role="note">
-                          Concepto histórico no ordinario{concept?.name ? `: ${concept.name}` : ''}.
-                          No se crearán períodos nuevos hasta elegir un concepto de cuota regular.
-                        </p>
-                      ) : null}
-                      <b>{money(plan.amount, plan.currency_code)}</b>
-                      {canManage ? (
-                        <div className="recurring-dues-plan-actions">
-                          <Button
-                            disabled={hasPendingReview || stopped}
-                            onClick={() => openEditPlanDrawer(plan)}
-                            size="sm"
-                            title={
-                              stopped
-                                ? 'Reactiva la cuota para poder editar su configuración.'
-                                : hasPendingReview
-                                  ? 'Primero resuelve la cuota pendiente de revisión.'
-                                  : hasIncompatibleConcept
-                                    ? 'Elige explícitamente un concepto de cuota regular antes de crear otro período.'
-                                    : 'Editar configuración de la cuota'
-                            }
-                            variant="secondary"
-                          >
-                            Editar
-                          </Button>
-                          {stopped ? null : (
-                            <Button
-                              disabled={hasIncompatibleConcept || busyId === `schedule:${plan.id}`}
-                              onClick={() => void scheduleNext(plan)}
-                              size="sm"
-                              title={
-                                hasIncompatibleConcept
-                                  ? 'Este plan conserva un concepto histórico no ordinario. Selecciona una cuota regular antes de programar otro período.'
-                                  : 'Programar el siguiente período sin crear deuda todavía'
-                              }
-                              variant="ghost"
-                            >
-                              {busyId === `schedule:${plan.id}`
-                                ? 'Programando…'
-                                : 'Programar siguiente período'}
-                            </Button>
-                          )}
-                          {stopped ? (
-                            <Button
-                              disabled={hasIncompatibleConcept || busyId === `status:${plan.id}`}
-                              onClick={() => void setPlanStatus(plan, true)}
-                              size="sm"
-                              title={
-                                hasIncompatibleConcept
-                                  ? 'Este plan no puede reactivarse con un concepto no ordinario.'
-                                  : 'Reactivar la cuota recurrente'
-                              }
-                              variant="ghost"
-                            >
-                              {busyId === `status:${plan.id}` ? 'Reactivando…' : 'Reactivar'}
-                            </Button>
+              <DataTable caption="Planes de cuotas ordinarias">
+                <thead>
+                  <tr>
+                    <th>Plan</th>
+                    <th>Ámbito y reparto</th>
+                    <th>Calendario</th>
+                    <th>Monto</th>
+                    <th>Estado</th>
+                    <th>Acciones</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {visiblePlans.map((plan) => {
+                    const scope = scopeById.get(plan.financial_scope_id);
+                    const concept = conceptById.get(plan.concept_id);
+                    const hasIncompatibleConcept = concept?.category !== 'regular_dues';
+                    const hasPendingReview = pendingRuns.some((run) => run.plan_id === plan.id);
+                    const stopped = plan.status !== 'active';
+                    return (
+                      <tr data-stopped={stopped || undefined} key={plan.id}>
+                        <td>
+                          <strong>{plan.name}</strong>
+                          {hasIncompatibleConcept ? (
+                            <span className="recurring-dues-plan-warning" role="note">
+                              Concepto histórico no ordinario
+                              {concept?.name ? `: ${concept.name}` : ''}. No se crearán períodos
+                              nuevos hasta elegir un concepto de cuota regular.
+                            </span>
                           ) : (
+                            <span>{concept?.name ?? 'Concepto no disponible'}</span>
+                          )}
+                        </td>
+                        <td>
+                          {scope?.name ?? 'Ámbito no disponible'}
+                          <br />
+                          <small>
+                            {plan.distribution === 'participation_percentage'
+                              ? 'Por alícuota'
+                              : 'Monto fijo por unidad'}
+                          </small>
+                        </td>
+                        <td>
+                          Emisión día {plan.issue_day} · vence día {plan.due_day}
+                          <br />
+                          <small>
+                            Desde {plan.starts_on}
+                            {plan.ends_on ? ` hasta ${plan.ends_on}` : ''}
+                          </small>
+                        </td>
+                        <td className="ux-data-table__amount">
+                          {money(plan.amount, plan.currency_code)}
+                        </td>
+                        <td>
+                          <Badge tone={stopped ? 'neutral' : 'success'}>
+                            {stopped ? 'Detenida' : 'Activo'}
+                          </Badge>
+                        </td>
+                        <td>
+                          <span className="ux-data-table__actions recurring-dues-plan-actions">
                             <Button
-                              disabled={hasPendingReview || busyId === `status:${plan.id}`}
-                              onClick={() => setPlanToStop(plan)}
+                              disabled={hasPendingReview || stopped}
+                              onClick={() => openEditPlanDrawer(plan)}
                               size="sm"
                               title={
-                                hasPendingReview
-                                  ? 'Primero resuelve la cuota pendiente de revisión.'
-                                  : 'Detener la cuota sin borrar lo ya publicado'
+                                stopped
+                                  ? 'Reactiva la cuota para poder editar su configuración.'
+                                  : hasPendingReview
+                                    ? 'Primero resuelve la cuota pendiente de revisión.'
+                                    : hasIncompatibleConcept
+                                      ? 'Elige explícitamente un concepto de cuota regular antes de crear otro período.'
+                                      : 'Editar configuración de la cuota'
                               }
-                              variant="ghost"
+                              variant="secondary"
                             >
-                              Detener
+                              Editar
                             </Button>
-                          )}
-                        </div>
-                      ) : null}
-                    </article>
-                  );
-                })}
-              </div>
+                            {stopped ? null : (
+                              <Button
+                                disabled={
+                                  hasIncompatibleConcept || busyId === `schedule:${plan.id}`
+                                }
+                                onClick={() => void scheduleNext(plan)}
+                                size="sm"
+                                title={
+                                  hasIncompatibleConcept
+                                    ? 'Este plan conserva un concepto histórico no ordinario. Selecciona una cuota regular antes de programar otro período.'
+                                    : 'Programar el siguiente período sin crear deuda todavía'
+                                }
+                                variant="ghost"
+                              >
+                                {busyId === `schedule:${plan.id}`
+                                  ? 'Programando…'
+                                  : 'Programar siguiente período'}
+                              </Button>
+                            )}
+                            {stopped ? (
+                              <Button
+                                disabled={hasIncompatibleConcept || busyId === `status:${plan.id}`}
+                                onClick={() => void setPlanStatus(plan, true)}
+                                size="sm"
+                                title={
+                                  hasIncompatibleConcept
+                                    ? 'Este plan no puede reactivarse con un concepto no ordinario.'
+                                    : 'Reactivar la cuota recurrente'
+                                }
+                                variant="ghost"
+                              >
+                                {busyId === `status:${plan.id}` ? 'Reactivando…' : 'Reactivar'}
+                              </Button>
+                            ) : (
+                              <Button
+                                disabled={hasPendingReview || busyId === `status:${plan.id}`}
+                                onClick={() => setPlanToStop(plan)}
+                                size="sm"
+                                title={
+                                  hasPendingReview
+                                    ? 'Primero resuelve la cuota pendiente de revisión.'
+                                    : 'Detener la cuota sin borrar lo ya publicado'
+                                }
+                                variant="ghost"
+                              >
+                                Detener
+                              </Button>
+                            )}
+                          </span>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </DataTable>
             ) : (
-              <p className="recurring-dues-muted">Aún no hay planes ordinarios recurrentes.</p>
+              <p className="ux-data-empty">Aún no hay planes ordinarios recurrentes.</p>
             )}
-          </section>
-
-          {recentRuns.length ? (
-            <section
-              className="recurring-dues-section recurring-dues-history"
-              aria-label="Cuotas recurrentes publicadas"
-            >
-              <div className="recurring-dues-section__title">
-                <div>
-                  <h3>
-                    Publicadas recientemente
-                    <InfoHint label="Más información sobre publicadas recientemente">
-                      Estos períodos son históricos e inmutables.
-                    </InfoHint>
-                  </h3>
-                </div>
-              </div>
-              {recentRuns.map((run) => (
-                <div key={run.id}>
-                  <span>
-                    {planById.get(run.plan_id)?.name ?? 'Cuota ordinaria'} · {run.period}
-                  </span>
-                  <strong>{money(run.total_amount, run.currency_code)}</strong>
-                  <Badge tone="success">Publicada</Badge>
-                </div>
-              ))}
-            </section>
-          ) : null}
+          </DataWorkspace>
         </>
       )}
+
+      {detailRun ? (
+        <Dialog
+          description={`${statusLabel[detailRun.status]} · ${
+            scopeById.get(planById.get(detailRun.plan_id)?.financial_scope_id ?? '')?.name ??
+            'Ámbito no disponible'
+          }`}
+          eyebrow="Período de cuota ordinaria"
+          onClose={() => setDetailRunId('')}
+          size="lg"
+          title={`${planById.get(detailRun.plan_id)?.name ?? 'Cuota ordinaria'} · ${detailRun.period}`}
+        >
+          <DialogBody>
+            <dl className="recurring-dues-detail-list">
+              <div>
+                <dt>Estado</dt>
+                <dd>
+                  <Badge tone={statusTone(detailRun.status)}>{statusLabel[detailRun.status]}</Badge>
+                </dd>
+              </div>
+              <div>
+                <dt>Emisión</dt>
+                <dd>{detailRun.issue_date}</dd>
+              </div>
+              <div>
+                <dt>Vencimiento</dt>
+                <dd>{detailRun.due_date}</dd>
+              </div>
+              <div>
+                <dt>Total</dt>
+                <dd>
+                  {detailRun.total_amount === null
+                    ? 'Se calcula al preparar'
+                    : money(detailRun.total_amount, detailRun.currency_code)}
+                </dd>
+              </div>
+            </dl>
+            {detailRun.distribution_snapshot?.length ? (
+              <DataTable caption="Reparto congelado del período">
+                <thead>
+                  <tr>
+                    <th>Unidad</th>
+                    <th>Base</th>
+                    <th>Monto</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {detailRun.distribution_snapshot.map((row) => (
+                    <tr key={row.unit_id}>
+                      <td>
+                        {unitById.has(row.unit_id)
+                          ? unitLabel(row.unit_id)
+                          : row.unit_code || row.unit_id}
+                      </td>
+                      <td>
+                        {row.participation_percentage
+                          ? `Alícuota ${row.participation_percentage}%`
+                          : 'Monto fijo'}
+                      </td>
+                      <td>{money(row.amount, detailRun.currency_code)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </DataTable>
+            ) : (
+              <p className="recurring-dues-muted">
+                {detailRun.status === 'scheduled'
+                  ? 'El reparto se congela al preparar el período para revisión.'
+                  : 'Este período no conserva un reparto.'}
+              </p>
+            )}
+            {(detailRun.recurring_charge_run_governance_events ?? []).map((event) => (
+              <p className="recurring-dues-governance-event" key={event.id} role="note">
+                {event.action === 'returned_for_correction'
+                  ? 'Devuelto para corrección'
+                  : 'Cancelado'}{' '}
+                · {event.reason} · {new Date(event.created_at).toLocaleString('es-VE')}
+              </p>
+            ))}
+          </DialogBody>
+          {detailRun.status === 'scheduled' || detailRun.status === 'pending_review' ? (
+            <DialogFooter>
+              {detailRun.status === 'pending_review' ? (
+                <Button
+                  disabled={busyId === `return-for-correction:${detailRun.id}`}
+                  onClick={() => openGovernanceDialog(detailRun, 'return-for-correction')}
+                  variant="secondary"
+                >
+                  Devolver para corrección
+                </Button>
+              ) : null}
+              <Button
+                disabled={busyId === `cancel:${detailRun.id}`}
+                onClick={() => openGovernanceDialog(detailRun, 'cancel')}
+                variant="ghost"
+              >
+                Cancelar período
+              </Button>
+              {detailRun.status === 'scheduled' ? (
+                <Button
+                  disabled={busyId === `prepare:${detailRun.id}`}
+                  onClick={() => void prepareRun(detailRun)}
+                >
+                  {busyId === `prepare:${detailRun.id}` ? 'Preparando…' : 'Preparar para revisión'}
+                </Button>
+              ) : (
+                <Button
+                  disabled={busyId === `post:${detailRun.id}`}
+                  onClick={() => setRunToPost(detailRun)}
+                >
+                  Aprobar y publicar
+                </Button>
+              )}
+            </DialogFooter>
+          ) : null}
+        </Dialog>
+      ) : null}
 
       {runToPost ? (
         <ConfirmDialog
@@ -1366,259 +1873,29 @@ export function RecurringDuesWorkspace({
           </form>
         </Drawer>
       ) : null}
+    </div>
+  );
+}
 
-      {planDrawerOpen ? (
-        <Drawer
-          eyebrow="Cuotas ordinarias"
-          onClose={closePlanDrawer}
-          prefix="recurring-dues"
-          title={editingPlanId ? 'Editar cuota ordinaria' : 'Nueva cuota recurrente'}
-          wide
-        >
-          <form className="recurring-dues-form ux-form" onSubmit={(event) => void savePlan(event)}>
-            <p className="recurring-dues-form__intro">
-              {editingPlanId
-                ? 'Actualiza la configuración para períodos no publicados. La historia financiera ya publicada no se reescribe.'
-                : 'Habitta crea el primer período como programado. Nada se carga a las unidades hasta que revises el reparto y publiques la ocurrencia.'}
-            </p>
-            <FormSection
-              actions={
-                ordinaryConcepts.length ? (
-                  <Button onClick={onCreateConcept} size="sm" type="button" variant="secondary">
-                    Nuevo concepto
-                  </Button>
-                ) : undefined
-              }
-              description="Define qué se cobra y a qué ámbito financiero se aplicará."
-              title="Definición"
-              variant="card"
-            >
-              <FormGrid>
-                {ordinaryConcepts.length ? (
-                  <Field error={planValidation.errors.conceptId} label="Concepto" required>
-                    <Select
-                      required
-                      value={planForm.conceptId}
-                      onChange={(event) =>
-                        setPlanForm((current) => ({ ...current, conceptId: event.target.value }))
-                      }
-                    >
-                      <option value="">Selecciona un concepto</option>
-                      {selectedPlanConcept && selectedPlanConcept.category !== 'regular_dues' ? (
-                        <option disabled value={selectedPlanConcept.id}>
-                          {selectedPlanConcept.name} (concepto histórico no apto para cuota
-                          ordinaria)
-                        </option>
-                      ) : null}
-                      {ordinaryConcepts.map((concept) => (
-                        <option key={concept.id} value={concept.id}>
-                          {concept.name}
-                        </option>
-                      ))}
-                    </Select>
-                  </Field>
-                ) : (
-                  <div className="recurring-dues-concept-empty" role="status">
-                    <div>
-                      <strong>Concepto</strong>
-                      <span>
-                        Crea un concepto de cuota regular. Los conceptos extraordinarios y puntuales
-                        se registran desde sus propios flujos.
-                      </span>
-                    </div>
-                    <Button onClick={onCreateConcept} size="sm" type="button" variant="secondary">
-                      Crear primer concepto
-                    </Button>
-                  </div>
-                )}
-                <Field
-                  error={planValidation.errors.financialScopeId}
-                  label="Ámbito financiero"
-                  required
-                >
-                  <Select
-                    required
-                    value={planForm.financialScopeId}
-                    onChange={(event) =>
-                      setPlanForm((current) => ({
-                        ...current,
-                        financialScopeId: event.target.value,
-                      }))
-                    }
-                  >
-                    <option value="">Selecciona un ámbito</option>
-                    {activeScopes.map((scope) => (
-                      <option key={scope.id} value={scope.id}>
-                        {scope.name}
-                      </option>
-                    ))}
-                  </Select>
-                </Field>
-              </FormGrid>
-              <Field error={planValidation.errors.name} label="Nombre del plan" required>
-                <input
-                  className="input"
-                  maxLength={160}
-                  onChange={(event) =>
-                    setPlanForm((current) => ({ ...current, name: event.target.value }))
-                  }
-                  required
-                  value={planForm.name}
-                />
-              </Field>
-            </FormSection>
-
-            <FormSection
-              description={
-                planForm.distribution === 'participation_percentage'
-                  ? 'El presupuesto total del período se reparte proporcionalmente según la alícuota de cada unidad.'
-                  : 'Cada unidad del ámbito recibe exactamente el mismo monto.'
-              }
-              title="Reparto y monto"
-              variant="card"
-            >
-              <FormGrid columns={3}>
-                <Field label="Distribución" required>
-                  <Select
-                    value={planForm.distribution}
-                    onChange={(event) =>
-                      setPlanForm((current) => ({
-                        ...current,
-                        distribution: event.target.value as Distribution,
-                      }))
-                    }
-                  >
-                    <option value="participation_percentage">Por alícuota / participación</option>
-                    <option value="fixed_per_unit">Monto fijo por unidad</option>
-                  </Select>
-                </Field>
-                <Field
-                  error={planValidation.errors.amount}
-                  label={
-                    planForm.distribution === 'participation_percentage'
-                      ? 'Presupuesto total por período'
-                      : 'Monto por unidad'
-                  }
-                  required
-                >
-                  <input
-                    className="input"
-                    inputMode="decimal"
-                    onChange={(event) =>
-                      setPlanForm((current) => ({ ...current, amount: event.target.value }))
-                    }
-                    pattern="^(0|[1-9][0-9]*)(\.[0-9]{1,2})?$"
-                    placeholder="0.00"
-                    required
-                    value={planForm.amount}
-                  />
-                </Field>
-                <Field error={planValidation.errors.currencyCode} label="Moneda" required>
-                  <input
-                    className="input"
-                    maxLength={3}
-                    minLength={3}
-                    onChange={(event) =>
-                      setPlanForm((current) => ({
-                        ...current,
-                        currencyCode: event.target.value.toUpperCase(),
-                      }))
-                    }
-                    pattern="[A-Z]{3}"
-                    required
-                    value={planForm.currencyCode}
-                  />
-                </Field>
-              </FormGrid>
-            </FormSection>
-
-            <FormSection
-              description="Configura el ciclo mensual y por cuánto tiempo estará vigente el plan."
-              title="Calendario"
-              variant="card"
-            >
-              <FormGrid>
-                <Field error={planValidation.errors.issueDay} label="Día de emisión" required>
-                  <input
-                    className="input"
-                    max="28"
-                    min="1"
-                    onChange={(event) =>
-                      setPlanForm((current) => ({ ...current, issueDay: event.target.value }))
-                    }
-                    required
-                    type="number"
-                    value={planForm.issueDay}
-                  />
-                </Field>
-                <Field error={planValidation.errors.dueDay} label="Día de vencimiento" required>
-                  <input
-                    className="input"
-                    max="28"
-                    min={Number(planForm.issueDay) || 1}
-                    onChange={(event) =>
-                      setPlanForm((current) => ({ ...current, dueDay: event.target.value }))
-                    }
-                    required
-                    type="number"
-                    value={planForm.dueDay}
-                  />
-                </Field>
-              </FormGrid>
-              <FormGrid>
-                <Field error={planValidation.errors.startsOn} label="Comienza" required>
-                  <input
-                    className="input"
-                    onChange={(event) =>
-                      setPlanForm((current) => ({ ...current, startsOn: event.target.value }))
-                    }
-                    required
-                    type="date"
-                    value={planForm.startsOn}
-                  />
-                </Field>
-                <Field
-                  error={planValidation.errors.endsOn}
-                  hint="Opcional. Déjalo vacío para una cuota recurrente indefinida."
-                  label="Finaliza"
-                >
-                  <input
-                    className="input"
-                    min={planForm.startsOn}
-                    onChange={(event) =>
-                      setPlanForm((current) => ({ ...current, endsOn: event.target.value }))
-                    }
-                    type="date"
-                    value={planForm.endsOn}
-                  />
-                </Field>
-              </FormGrid>
-            </FormSection>
-            <div className="recurring-dues-safety-note">
-              <strong>Control financiero</strong>
-              <span>
-                {editingPlanId
-                  ? 'Los cambios afectan períodos no publicados. Las cuotas ya publicadas conservan sus importes, fechas y cuentas por cobrar originales.'
-                  : 'Crear el plan no publica deuda. La distribución del período se congela en “Por aprobar” y después exige una acción separada para entrar al libro.'}
-              </span>
-            </div>
-            <FormActions sticky>
-              <Button onClick={closePlanDrawer} type="button" variant="secondary">
-                Cancelar
-              </Button>
-              <Button disabled={busyId === 'plan' || !planValidation.valid} type="submit">
-                {busyId === 'plan'
-                  ? editingPlanId
-                    ? 'Guardando…'
-                    : 'Creando…'
-                  : editingPlanId
-                    ? 'Guardar cambios'
-                    : 'Crear y programar'}
-              </Button>
-            </FormActions>
-          </form>
-        </Drawer>
-      ) : null}
-    </Surface>
+function TaskPageHeading({
+  title,
+  intro,
+  onBack,
+}: {
+  title: string;
+  intro: string;
+  onBack: () => void;
+}) {
+  return (
+    <header className="ux-task-page__header">
+      <div>
+        <span className="ux-task-page__kicker">Cuotas mensuales</span>
+        <h2 id="recurring-plan-title">{title}</h2>
+        <p>{intro}</p>
+      </div>
+      <Button onClick={onBack} size="sm" type="button" variant="secondary">
+        Volver a cuotas mensuales
+      </Button>
+    </header>
   );
 }

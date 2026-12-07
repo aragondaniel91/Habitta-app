@@ -11,7 +11,8 @@ import { ExpenseCategoryManager } from '../features/expenses/ExpenseCategoryMana
 import { VendorDirectoryDrawer } from '../features/expenses/VendorDirectoryDrawer';
 import { PrivateDocumentUploader } from '../features/documents/PrivateDocumentUploader';
 import { downloadPrivateDocument } from '../features/documents/api';
-import { apiRequest } from '../lib/api';
+import { apiCachedRequest, apiRequest } from '../lib/api';
+import { KpiCard } from '../components/WorkspaceUi';
 import type { PageInfo, PaginatedResponse } from '../lib/pagination';
 import {
   expenseEventLabels,
@@ -69,55 +70,6 @@ const statusTone = (status: ExpenseStatus) => {
   if (status === 'void') return 'neutral' as const;
   return 'info' as const;
 };
-
-function MetricCard({
-  icon,
-  label,
-  value,
-  detail,
-  tone,
-  onClick,
-  selected = false,
-}: {
-  icon: ReactNode;
-  label: string;
-  value: string;
-  detail: string;
-  tone: 'blue' | 'green' | 'navy' | 'red';
-  onClick?: () => void;
-  selected?: boolean;
-}) {
-  const content = (
-    <>
-      <div className="expenses-metric__top">
-        <span>{icon}</span>
-        <small>{label}</small>
-      </div>
-      <strong>{value}</strong>
-      <p>{detail}</p>
-    </>
-  );
-
-  if (onClick) {
-    return (
-      <button
-        aria-pressed={selected}
-        className="expenses-metric expenses-metric--interactive surface"
-        data-tone={tone}
-        onClick={onClick}
-        type="button"
-      >
-        {content}
-      </button>
-    );
-  }
-
-  return (
-    <Surface className="expenses-metric" data-tone={tone}>
-      {content}
-    </Surface>
-  );
-}
 
 const lifecycleRows: Array<{
   status: Exclude<ExpenseStatus, 'void'>;
@@ -197,7 +149,7 @@ export function ExpenseFinancialSummary({
       </div>
       <div className="expenses-metrics-grid">
         {lifecycleRows.map((row) => (
-          <MetricCard
+          <KpiCard
             detail={row.detail}
             icon={row.icon}
             key={row.status}
@@ -356,16 +308,12 @@ export function ExpensesPage({ condominiumId, condominiumName, session }: Props)
             session,
             requestInit,
           ),
-          apiRequest<ExpenseCategory[]>(
+          // Catalogs do not change with the page or filters; share them instead of refetching.
+          apiCachedRequest<ExpenseCategory[]>(
             `/v1/condominiums/${condominiumId}/expense-categories`,
             session,
-            requestInit,
           ),
-          apiRequest<ExpenseVendor[]>(
-            `/v1/condominiums/${condominiumId}/vendors`,
-            session,
-            requestInit,
-          ),
+          apiCachedRequest<ExpenseVendor[]>(`/v1/condominiums/${condominiumId}/vendors`, session),
           apiRequest<ExpenseSummary>(
             `/v1/condominiums/${condominiumId}/expenses/summary`,
             session,

@@ -110,10 +110,18 @@ export function rememberEntryFilters(search: string, condominiumId: string): voi
  */
 export function entryFilterSearch(condominiumId: string): string {
   if (typeof window === 'undefined') return '';
-  if (window.location.search.length > 1) return window.location.search;
-  if (!restoringFromHistory) return '';
-  const entry = readEntry(FILTERS_KEY, condominiumId);
-  return typeof entry?.search === 'string' ? `?${entry.search}` : '';
+  // The URL may also carry view selections (`?tab=`), which must not hide remembered filters.
+  const params = new URLSearchParams(window.location.search);
+  if (restoringFromHistory) {
+    const entry = readEntry(FILTERS_KEY, condominiumId);
+    if (typeof entry?.search === 'string') {
+      for (const [key, value] of new URLSearchParams(entry.search)) {
+        if (!params.has(key)) params.append(key, value);
+      }
+    }
+  }
+  const query = params.toString();
+  return query ? `?${query}` : '';
 }
 
 /** Record (or clear) the unit/person detail open in this history entry. */

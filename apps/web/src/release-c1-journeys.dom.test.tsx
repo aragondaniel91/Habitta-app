@@ -1,0 +1,311 @@
+// @vitest-environment jsdom
+
+/*
+ * Release C1 (Epic #515 points 10/27, 11, 17) end-to-end journeys through the real pages with the
+ * network stubbed: tabs that survive a reload, the recurring-plan editor as a full page that the
+ * browser's back button closes, KPI cards that filter, and settings limited to the role.
+ */
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { invalidateCachedRequests } from './lib/api';
+import { RolesProvider, type CondominiumRole } from './lib/roles';
+import { ReceivablesPage } from './pages/ReceivablesPage';
+import { SettingsPage } from './pages/SettingsPage';
+
+declare global {
+  var IS_REACT_ACT_ENVIRONMENT: boolean;
+}
+globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+
+const CONDO = '22222222-2222-4222-8222-222222222222';
+const UNIT_A = '33333333-3333-4333-8333-333333333331';
+const UNIT_B = '33333333-3333-4333-8333-333333333332';
+const SCOPE = '44444444-4444-4444-8444-444444444444';
+const CONCEPT = '55555555-5555-4555-8555-555555555555';
+const session = {
+  access_token: 'token',
+  user: { id: 'user-1', email: 'admin@example.test', user_metadata: { full_name: 'Ana Admin' } },
+} as never;
+
+const page = <T,>(items: T[]) => ({
+  items,
+  page: 1,
+  pageSize: 50,
+  total: items.length,
+  totalPages: 1,
+  hasNextPage: false,
+  hasPreviousPage: false,
+});
+
+const requests: string[] = [];
+
+function installFetch() {
+  requests.length = 0;
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((input: string) => {
+      const url = new URL(input);
+      requests.push(`${url.pathname}${url.search}`);
+      const path = url.pathname;
+      const body = (() => {
+        if (path.endsWith('/units'))
+          return [
+            {
+              id: UNIT_A,
+              code: 'A-1',
+              building_id: null,
+              ownership_percentage: 60,
+              status: 'active',
+            },
+            {
+              id: UNIT_B,
+              code: 'A-2',
+              building_id: null,
+              ownership_percentage: 40,
+              status: 'active',
+            },
+          ];
+        if (path.endsWith('/charge-concepts'))
+          return page([
+            {
+              id: CONCEPT,
+              name: 'Condominio',
+              category: 'regular_dues',
+              is_active: true,
+              default_amount: '100',
+              default_currency_code: 'USD',
+            },
+          ]);
+        if (path.endsWith('/receivables'))
+          return page([
+            {
+              id: 'r1',
+              unit_id: UNIT_A,
+              concept_id: CONCEPT,
+              description: 'Cuota de octubre',
+              currency_code: 'USD',
+              outstanding_amount: '50',
+              original_amount: '50',
+              status: 'open',
+              due_date: '2020-01-01',
+            },
+          ]);
+        if (path.endsWith('/financial-scopes'))
+          return [
+            {
+              id: SCOPE,
+              kind: 'condominium',
+              building_id: null,
+              code: 'general',
+              name: 'Condominio general',
+              is_active: true,
+            },
+          ];
+        if (path.endsWith('/notification-preferences')) return [];
+        if (path.endsWith('/payment-agreements')) return page([]);
+        return [];
+      })();
+      return Promise.resolve(
+        new Response(JSON.stringify(body), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+    }),
+  );
+}
+
+let root: Root | null = null;
+
+async function settle(rounds = 10) {
+  for (let index = 0; index < rounds; index += 1) {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  }
+}
+
+async function render(node: React.ReactNode) {
+  const element = document.createElement('div');
+  document.body.append(element);
+  root = createRoot(element);
+  await act(async () => root!.render(node));
+  await settle();
+  return element;
+}
+
+async function unmount() {
+  await act(async () => root?.unmount());
+  root = null;
+  document.body.innerHTML = '';
+}
+
+const fees = (roles: CondominiumRole[] = ['condominium_admin']) => (
+  <RolesProvider value={roles}>
+    <ReceivablesPage condominiumId={CONDO} condominiumName="Condominio Demo" session={session} />
+  </RolesProvider>
+);
+
+const settings = (roles: CondominiumRole[]) => (
+  <RolesProvider value={roles}>
+    <SettingsPage condominiumId={CONDO} condominiumName="Condominio Demo" session={session} />
+  </RolesProvider>
+);
+
+const tab = (label: string) =>
+  [...document.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(
+    (item) => item.textContent?.replace(/\d+$/, '').trim() === label,
+  );
+const button = (label: string) =>
+  [...document.querySelectorAll<HTMLButtonElement>('button')].find(
+    (item) => item.textContent?.replace(/\s+/g, ' ').trim() === label,
+  );
+
+async function click(element: HTMLElement | undefined) {
+  expect(element).toBeTruthy();
+  await act(async () => element!.click());
+  await settle();
+}
+
+async function back() {
+  const popped = new Promise<void>((resolve) =>
+    window.addEventListener('popstate', () => resolve(), { once: true }),
+  );
+  await act(async () => {
+    window.history.back();
+    await popped;
+  });
+  await settle();
+}
+
+beforeEach(() => {
+  installFetch();
+  invalidateCachedRequests();
+});
+
+afterEach(async () => {
+  await unmount();
+  vi.unstubAllGlobals();
+  window.history.replaceState(null, '', '/');
+});
+
+describe('Release C1 journeys', () => {
+  it('Cuotas: one section at a time, kept in the URL across a reload', async () => {
+    window.history.replaceState({}, '', '/app/fees');
+    await render(fees());
+    expect(tab('Resumen')?.getAttribute('aria-selected')).toBe('true');
+    // Recurring dues and agreements are not loaded until their section is opened.
+    expect(requests.some((request) => request.includes('/recurring-charge-runs'))).toBe(false);
+    expect(requests.some((request) => request.includes('/payment-agreements'))).toBe(false);
+    // Units and buildings are requested once, not once per panel.
+    expect(requests.filter((request) => request.endsWith('/units'))).toHaveLength(1);
+
+    await click(tab('Cuotas mensuales'));
+    expect(window.location.search).toBe('?tab=mensuales');
+    expect(document.body.textContent).toContain('Cuotas ordinarias recurrentes');
+    expect(document.body.textContent).not.toContain('Edad de la cartera');
+    expect(requests.filter((request) => request.endsWith('/units'))).toHaveLength(1);
+
+    // A reload lands on the same section.
+    await unmount();
+    await render(fees());
+    expect(tab('Cuotas mensuales')?.getAttribute('aria-selected')).toBe('true');
+  });
+
+  it('Cuotas: KPI cards filter the list of charges like Gastos', async () => {
+    window.history.replaceState({}, '', '/app/fees');
+    await render(fees());
+    await click(
+      [...document.querySelectorAll<HTMLButtonElement>('.ux-kpi--interactive')].find((item) =>
+        item.textContent?.includes('Pendientes'),
+      ),
+    );
+    expect(tab('Cargos')?.getAttribute('aria-selected')).toBe('true');
+    expect(window.location.search).toBe('?tab=cargos');
+    const status = [...document.querySelectorAll('select')].find(
+      (select) => select.value === 'open',
+    );
+    expect(status).toBeTruthy();
+    expect(document.body.textContent).toContain('Cuota de octubre');
+  });
+
+  it('Cuotas mensuales: the plan editor is a full page with preview, and Back closes it', async () => {
+    window.history.replaceState({}, '', '/app/fees?tab=mensuales');
+    await render(fees());
+    await click(button('Nueva cuota ordinaria'));
+    expect(window.location.search).toBe('?tab=mensuales&plan=new');
+    expect(document.querySelector('#recurring-plan-title')?.textContent).toBe(
+      'Nueva cuota recurrente',
+    );
+    // Full page, not an overlay: no dialog is open and the period list is not rendered.
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(document.body.textContent).not.toContain('Planes configurados');
+    // Preview of the calendar and of the split (100 USD by participation 60/40).
+    expect(document.body.textContent).toContain('Calendario de los próximos períodos');
+    expect(document.body.textContent).toContain('2 unidad(es)');
+    expect(document.body.textContent).toContain('Alícuota 60%');
+    // Creating the plan still publishes nothing.
+    expect(document.body.textContent).toContain('Crear el plan no publica deuda');
+
+    await back();
+    expect(window.location.search).toBe('?tab=mensuales');
+    expect(document.querySelector('#recurring-plan-title')).toBeNull();
+    expect(document.body.textContent).toContain('Planes configurados');
+  });
+
+  it('Configuración: a resident only sees personal sections and resident events', async () => {
+    window.history.replaceState({}, '', '/app/settings');
+    await render(settings(['owner']));
+    const tabs = [...document.querySelectorAll('[role="tab"]')].map((item) => item.textContent);
+    expect(tabs).toEqual(['Notificaciones', 'Cuenta y accesos']);
+    expect(document.body.textContent).not.toContain('Automatización de recordatorios');
+    expect(document.body.textContent).not.toContain('Pago enviado');
+    expect(document.body.textContent).toContain('Pago aprobado');
+    // The admin-only rules endpoint is never called for a resident.
+    expect(requests.some((request) => request.includes('/notification-settings'))).toBe(false);
+
+    await click(tab('Cuenta y accesos'));
+    expect(window.location.search).toBe('?tab=cuenta');
+    expect(document.body.textContent).toContain('Propietario');
+    expect(document.body.textContent).toContain('Desde aquí no se pueden ampliar permisos');
+  });
+
+  it('Configuración: a resident cannot open an admin section through the URL', async () => {
+    window.history.replaceState({}, '', '/app/settings?tab=seguridad');
+    await render(settings(['tenant']));
+    expect(tab('Notificaciones')?.getAttribute('aria-selected')).toBe('true');
+    expect(document.body.textContent).not.toContain('Seguridad');
+    expect(document.body.textContent).not.toContain('Pago aprobado');
+  });
+
+  it('tab bars follow the keyboard pattern: one tab stop, arrows move and select', async () => {
+    window.history.replaceState({}, '', '/app/settings');
+    await render(settings(['owner']));
+    const first = tab('Notificaciones')!;
+    expect(first.tabIndex).toBe(0);
+    expect(tab('Cuenta y accesos')!.tabIndex).toBe(-1);
+    first.focus();
+    await act(async () => {
+      first.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    });
+    await settle();
+    expect(tab('Cuenta y accesos')?.getAttribute('aria-selected')).toBe('true');
+    expect(document.activeElement).toBe(tab('Cuenta y accesos'));
+    expect(window.location.search).toBe('?tab=cuenta');
+  });
+
+  it('Configuración: the administrator keeps every section', async () => {
+    window.history.replaceState({}, '', '/app/settings');
+    await render(settings(['condominium_admin']));
+    const tabs = [...document.querySelectorAll('[role="tab"]')].map((item) => item.textContent);
+    expect(tabs).toEqual([
+      'Notificaciones',
+      'Cuenta y accesos',
+      'Perfil del condominio',
+      'Plan y cobros',
+      'Seguridad',
+    ]);
+    expect(document.body.textContent).toContain('Pago enviado');
+  });
+});

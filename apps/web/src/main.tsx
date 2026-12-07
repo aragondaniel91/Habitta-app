@@ -6,6 +6,7 @@ import { CustomerInvitationExperience } from './components/CustomerInvitationExp
 import { ResidentInvitationExperience } from './components/ResidentInvitationExperience';
 import { getMyCustomerOnboardingInvitation } from './lib/customerInvitation';
 import { installClientObservability } from './lib/client-observability';
+import { installApiTimingConsole } from './lib/api-timing';
 import { supabase } from './supabase';
 import './styles.css';
 import './auth.css';
@@ -105,6 +106,7 @@ function CustomerInvitationEntry({ rawToken }: { rawToken: string }) {
 }
 
 installClientObservability();
+installApiTimingConsole();
 
 const residentToken = residentInvitationToken(window.location.pathname);
 const customerToken = customerInvitationToken(window.location.pathname, window.location.search);

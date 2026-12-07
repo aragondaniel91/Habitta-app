@@ -1,11 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { ReactNode } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { ArrowRightIcon, CheckCircleIcon, FeesIcon, ReportsIcon } from '../components/icons';
 import { FinancialPagination } from '../components/FinancialPagination';
 import { Badge, Button, EmptyState, InfoHint, Select, Skeleton, Surface } from '../components/ui';
 import { PageHeader } from '../components/PageHeader';
-import { apiRequest } from '../lib/api';
+import { apiCachedRequest, apiRequest } from '../lib/api';
+import {
+  KpiCard,
+  KpiGrid,
+  ModuleTabPanel,
+  ModuleTabs,
+  type ModuleTabItem,
+} from '../components/WorkspaceUi';
+import { useUrlTab, writeViewParam } from '../lib/url-view-state';
 import { canManage, useCondominiumRoles } from '../lib/roles';
 import { unitReferenceLabel } from '../lib/unit-domain';
 import { formatDashboardAmount, formatDashboardDate } from '../lib/dashboard';
@@ -68,6 +75,8 @@ type Props = {
 };
 
 const RECEIVABLES_PAGE_SIZE = 50;
+const FEES_TABS = ['resumen', 'cargos', 'mensuales', 'acuerdos'] as const;
+type FeesTab = (typeof FEES_TABS)[number];
 const REFERENCE_PAGE_SIZE = 100;
 
 const initialFilters: ReceivableFilters = {
@@ -105,31 +114,6 @@ function CurrencyTabs({
   );
 }
 
-function MetricCard({
-  icon,
-  label,
-  value,
-  detail,
-  tone,
-}: {
-  icon: ReactNode;
-  label: string;
-  value: string;
-  detail: string;
-  tone: 'blue' | 'green' | 'navy' | 'red';
-}) {
-  return (
-    <Surface className="receivables-metric" data-tone={tone}>
-      <div className="receivables-metric__heading">
-        <span>{icon}</span>
-        <small>{label}</small>
-      </div>
-      <strong>{value}</strong>
-      <p>{detail}</p>
-    </Surface>
-  );
-}
-
 function StatusBadge({ status }: { status: string }) {
   const tone = ['paid', 'settled'].includes(status)
     ? 'success'
@@ -143,7 +127,7 @@ function ReceivablesLoading() {
   return (
     <div className="receivables-page" aria-label="Cargando cuentas por cobrar">
       <PageHeader eyebrow="Control financiero" title="Cuotas y cuentas por cobrar" />
-      <div className="receivables-metrics-grid">
+      <div className="ux-kpi-grid">
         {Array.from({ length: 4 }, (_, index) => (
           <Skeleton className="skeleton--card" key={index} />
         ))}
@@ -181,6 +165,16 @@ export function ReceivablesPage({ condominiumId, condominiumName, onOpenUnit, se
   const [lateFeeDrawerOpen, setLateFeeDrawerOpen] = useState(false);
   const [chargeChooserOpen, setChargeChooserOpen] = useState(false);
   const [chargePlanOpen, setChargePlanOpen] = useState(false);
+  // Epic #515 points 10/27: one section at a time instead of an endless page, kept in the URL.
+  // A dashboard KPI asks for a filtered list of charges, so it opens on that tab.
+  const [tab_, selectTab] = useUrlTab<FeesTab>(
+    'tab',
+    FEES_TABS,
+    'resumen',
+    deepLinkRef.current.status || deepLinkRef.current.due || deepLinkRef.current.unitId
+      ? 'cargos'
+      : undefined,
+  );
 
   const load = useCallback(
     async (background = false) => {
@@ -188,7 +182,7 @@ export function ReceivablesPage({ condominiumId, condominiumName, onOpenUnit, se
       setError('');
       try {
         const conceptsPromise = collectAllPages((page) =>
-          apiRequest<PaginatedResponse<ChargeConcept>>(
+          apiCachedRequest<PaginatedResponse<ChargeConcept>>(
             financialPagePath(
               `/v1/condominiums/${condominiumId}/charge-concepts`,
               page,
@@ -199,8 +193,8 @@ export function ReceivablesPage({ condominiumId, condominiumName, onOpenUnit, se
         );
         const [units, buildings, concepts, itemsPage, summaries, aging, creditBalances] =
           await Promise.all([
-            apiRequest<ReceivableUnit[]>(`/v1/condominiums/${condominiumId}/units`, session),
-            apiRequest<Building[]>(`/v1/condominiums/${condominiumId}/buildings`, session),
+            apiCachedRequest<ReceivableUnit[]>(`/v1/condominiums/${condominiumId}/units`, session),
+            apiCachedRequest<Building[]>(`/v1/condominiums/${condominiumId}/buildings`, session),
             conceptsPromise,
             apiRequest<PaginatedResponse<ReceivableItem>>(
               financialPagePath(
@@ -387,21 +381,25 @@ export function ReceivablesPage({ condominiumId, condominiumName, onOpenUnit, se
   const openDrawer = (mode: Exclude<ReceivablesDrawerMode, null>) => setDrawer(mode);
   const chooseOrdinaryCharge = () => {
     setChargeChooserOpen(false);
-    requestAnimationFrame(() => {
-      document.querySelector('.recurring-dues-workspace')?.scrollIntoView({
-        behavior: 'smooth',
-        block: 'start',
-      });
-    });
+    // A recurring plan is a complex task: it opens as a full page inside "Cuotas mensuales".
+    selectTab('mensuales');
+    writeViewParam('plan', 'new', 'push');
   };
   const openPaymentAgreements = () => {
     setChargeChooserOpen(false);
-    requestAnimationFrame(() => {
-      document.querySelector('#payment-agreements-workspace')?.scrollIntoView({
-        behavior: 'smooth',
-        block: 'start',
-      });
-    });
+    selectTab('acuerdos');
+  };
+
+  const tabs: ModuleTabItem<FeesTab>[] = [
+    { id: 'resumen', label: 'Resumen' },
+    { id: 'cargos', label: 'Cargos', badge: data.itemsPage.total },
+    ...(manage ? [{ id: 'mensuales' as const, label: 'Cuotas mensuales' }] : []),
+    { id: 'acuerdos', label: 'Acuerdos de pago' },
+  ];
+  const activeTab: FeesTab = tabs.some((tab) => tab.id === tab_) ? tab_ : 'resumen';
+  const filterByStatus = (status: string) => {
+    setFilters({ ...filters, status });
+    selectTab('cargos');
   };
 
   return (
@@ -447,470 +445,494 @@ export function ReceivablesPage({ condominiumId, condominiumName, onOpenUnit, se
           {error} Se mantienen los últimos datos cargados.
         </div>
       ) : null}
-      {data.items.length < data.itemsPage.total ? (
-        <div className="receivables-inline-alert" role="status">
-          Los saldos y la antigüedad usan los agregados completos del servidor. La composición por
-          estado, búsquedas y tabla usan {data.items.length} de {data.itemsPage.total} cargos
-          cargados; “Cargar más” amplía el historial sin traerlo completo de una vez.
-        </div>
-      ) : null}
 
-      <RecurringDuesWorkspace
-        canManage={manage}
-        concepts={data.concepts}
-        condominiumId={condominiumId}
-        onCreateConcept={() => openDrawer('concept')}
-        onLedgerChanged={() => void load(true)}
-        session={session}
+      <ModuleTabs
+        active={activeTab}
+        idPrefix="fees"
+        label="Secciones de cuotas y cuentas por cobrar"
+        onChange={selectTab}
+        tabs={tabs}
       />
 
-      <PaymentAgreementsPanel
-        canManage={manage}
-        condominiumId={condominiumId}
-        session={session}
-        unitLabel={unitLabel}
-      />
-
-      <div className="receivables-currency-row">
-        <div>
-          <strong>
-            Vista financiera
-            <InfoHint label="Cómo se agrupan las monedas">
-              Nunca se combinan valores de monedas diferentes.
-            </InfoHint>
-          </strong>
-        </div>
-        {currencies.length ? (
-          <CurrencyTabs
-            currencies={currencies}
-            onChange={setSelectedCurrency}
-            selected={selectedCurrency}
-          />
-        ) : null}
-      </div>
-
-      <section className="receivables-metrics-grid" aria-label="Indicadores de cartera">
-        <MetricCard
-          detail="Saldo neto aún pendiente de cobro."
-          icon={<FeesIcon size={20} />}
-          label="Saldo pendiente"
-          tone="blue"
-          value={formatDashboardAmount(summary.net_outstanding, selectedCurrency || 'USD')}
-        />
-        <MetricCard
-          detail="Cargos registrados en el libro financiero."
-          icon={<ReportsIcon size={20} />}
-          label="Débitos acumulados"
-          tone="navy"
-          value={formatDashboardAmount(summary.total_debits, selectedCurrency || 'USD')}
-        />
-        <MetricCard
-          detail="Pagos, créditos y ajustes aplicados."
-          icon={<CheckCircleIcon size={20} />}
-          label="Créditos aplicados"
-          tone="green"
-          value={formatDashboardAmount(summary.total_credits, selectedCurrency || 'USD')}
-        />
-        <MetricCard
-          detail="Cartera con fecha de vencimiento superada."
-          icon={<FeesIcon size={20} />}
-          label="Saldo vencido"
-          tone="red"
-          value={formatDashboardAmount(overdue, selectedCurrency || 'USD')}
-        />
-      </section>
-
-      <section className="receivables-insights-grid">
-        <Surface className="receivables-panel receivables-aging-panel">
-          <div className="receivables-section-heading">
+      {activeTab === 'resumen' ? (
+        <ModuleTabPanel id="resumen" idPrefix="fees">
+          <div className="receivables-currency-row">
             <div>
-              <span className="receivables-kicker">Antigüedad</span>
-              <h2>
-                Edad de la cartera
-                <InfoHint label="Más información sobre edad de la cartera">
-                  Visualiza cuánto está al día y cuánto necesita gestión de cobranza.
+              <strong>
+                Vista financiera
+                <InfoHint label="Cómo se agrupan las monedas">
+                  Nunca se combinan valores de monedas diferentes.
                 </InfoHint>
-              </h2>
+              </strong>
             </div>
-            {selectedCurrency ? <Badge tone="info">{selectedCurrency}</Badge> : null}
-          </div>
-          <div className="receivables-aging-bar" aria-label="Distribución por antigüedad">
-            {agingSegments.map((segment) => (
-              <span
-                data-bucket={segment.key}
-                key={segment.key}
-                style={{ width: `${segment.percentage}%` }}
-                title={`${segment.label}: ${segment.percentage.toFixed(1)}%`}
+            {currencies.length ? (
+              <CurrencyTabs
+                currencies={currencies}
+                onChange={setSelectedCurrency}
+                selected={selectedCurrency}
               />
-            ))}
-          </div>
-          <div className="receivables-aging-list">
-            {agingSegments.map((segment) => (
-              <div key={segment.key}>
-                <span data-bucket={segment.key} />
-                <div>
-                  <strong>{segment.label}</strong>
-                  <small>{segment.percentage.toFixed(1)}% de la cartera</small>
-                </div>
-                <b>{formatDashboardAmount(segment.amount, selectedCurrency || 'USD')}</b>
-              </div>
-            ))}
-          </div>
-        </Surface>
-
-        <Surface className="receivables-panel receivables-status-panel">
-          <div className="receivables-section-heading">
-            <div>
-              <span className="receivables-kicker">Estado</span>
-              <h2>
-                Composición de cargos
-                <InfoHint label="Más información sobre composición de cargos">
-                  Volumen de obligaciones según los cargos cargados en esta vista.
-                </InfoHint>
-              </h2>
-            </div>
-          </div>
-          <div className="receivables-status-list">
-            <button onClick={() => setFilters({ ...filters, status: 'open' })} type="button">
-              <span data-tone="blue">
-                <FeesIcon size={18} />
-              </span>
-              <div>
-                <strong>Pendientes</strong>
-                <small>Sin pagos aplicados</small>
-              </div>
-              <b>{statusCounts.open}</b>
-            </button>
-            <button
-              onClick={() => setFilters({ ...filters, status: 'partially_paid' })}
-              type="button"
-            >
-              <span data-tone="warning">
-                <ReportsIcon size={18} />
-              </span>
-              <div>
-                <strong>Pagos parciales</strong>
-                <small>Con saldo restante</small>
-              </div>
-              <b>{statusCounts.partiallyPaid}</b>
-            </button>
-            <button onClick={() => setFilters({ ...filters, status: 'settled' })} type="button">
-              <span data-tone="green">
-                <CheckCircleIcon size={18} />
-              </span>
-              <div>
-                <strong>Saldados</strong>
-                <small>Pagados o cerrados</small>
-              </div>
-              <b>{statusCounts.settled}</b>
-            </button>
-            <button onClick={() => setFilters({ ...filters, status: 'reversed' })} type="button">
-              <span data-tone="neutral">
-                <FeesIcon size={18} />
-              </span>
-              <div>
-                <strong>Reversados</strong>
-                <small>Conservan su historial</small>
-              </div>
-              <b>{statusCounts.reversed}</b>
-            </button>
-          </div>
-        </Surface>
-      </section>
-
-      <Surface className="receivables-panel receivables-credit-panel">
-        <div className="receivables-section-heading">
-          <div>
-            <span className="receivables-kicker">Cobranza</span>
-            <h2>
-              Créditos autorizados disponibles
-              <InfoHint label="Más información sobre créditos autorizados">
-                Dinero ya recibido y registrado para la unidad que todavía no se aplicó a ningún
-                cargo. No es un estado de cuenta; abre el estado de cuenta de la unidad para ver el
-                detalle completo.
-              </InfoHint>
-            </h2>
-          </div>
-          <Badge tone="info">
-            {formatDashboardAmount(
-              getTotalCreditBalance(data.creditBalances, selectedCurrency),
-              selectedCurrency || 'USD',
-            )}
-          </Badge>
-        </div>
-
-        <label className="receivables-search">
-          <span>Buscar por unidad</span>
-          <input
-            onChange={(event) => setCreditQuery(event.target.value)}
-            placeholder="Código de unidad"
-            type="search"
-            value={creditQuery}
-          />
-        </label>
-
-        {visibleCreditBalances.length ? (
-          <div className="receivables-table-wrap">
-            <table className="receivables-table">
-              <thead>
-                <tr>
-                  <th>Unidad</th>
-                  <th>Crédito disponible</th>
-                  <th>Entradas de crédito</th>
-                  <th>Desde</th>
-                  <th aria-label="Acciones" />
-                </tr>
-              </thead>
-              <tbody>
-                {visibleCreditBalances.map((row) => (
-                  <tr key={`${row.unit_id}-${row.currency_code}`}>
-                    <td data-label="Unidad">
-                      <strong>{unitLabel(row.unit_id)}</strong>
-                    </td>
-                    <td data-label="Crédito disponible">
-                      <strong>
-                        {formatDashboardAmount(row.credit_balance, row.currency_code)}
-                      </strong>
-                    </td>
-                    <td data-label="Entradas de crédito">{row.credit_entry_count}</td>
-                    <td data-label="Desde">
-                      {row.oldest_credit_date ? formatDashboardDate(row.oldest_credit_date) : '—'}
-                    </td>
-                    <td>
-                      <button
-                        aria-label={`Ver estado de cuenta de ${unitLabel(row.unit_id)}`}
-                        onClick={() => openUnitStatement(row.unit_id)}
-                        type="button"
-                      >
-                        <ArrowRightIcon size={17} />
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        ) : (
-          <EmptyState
-            description="Ninguna unidad visible tiene crédito sin aplicar en esta moneda."
-            icon={<CheckCircleIcon size={27} />}
-            title="Sin créditos pendientes de aplicar"
-          />
-        )}
-      </Surface>
-
-      <Surface className="receivables-workspace">
-        <div className="receivables-workspace__heading">
-          <div>
-            <span className="receivables-kicker">Cartera</span>
-            <h2>Cargos registrados</h2>
-            <p>
-              {visibleItems.length} visibles · {data.items.length} de {data.itemsPage.total}{' '}
-              cargados en {selectedCurrency || 'la moneda seleccionada'}.
-            </p>
-          </div>
-          <div className="receivables-tools-menu">
-            {manage ? (
-              <>
-                <Button onClick={() => openDrawer('concept')} size="sm" variant="ghost">
-                  Nuevo concepto
-                </Button>
-                <Button onClick={() => openDrawer('opening')} size="sm" variant="ghost">
-                  Importar saldos
-                </Button>
-              </>
             ) : null}
-            <Button disabled={loading} onClick={() => void load()} size="sm" variant="ghost">
-              {loading ? 'Actualizando…' : 'Actualizar'}
-            </Button>
           </div>
-        </div>
 
-        <div className="receivables-filter-grid">
-          <label className="receivables-search">
-            <span>Buscar</span>
-            <input
-              onChange={(event) => setFilters({ ...filters, query: event.target.value })}
-              placeholder="Unidad, concepto o descripción"
-              type="search"
-              value={filters.query}
+          <KpiGrid aria-label="Indicadores de cartera">
+            <KpiCard
+              detail="Saldo neto aún pendiente de cobro."
+              icon={<FeesIcon size={20} />}
+              label="Saldo pendiente"
+              tone="blue"
+              value={formatDashboardAmount(summary.net_outstanding, selectedCurrency || 'USD')}
             />
-          </label>
-          <label>
-            <span>Unidad</span>
-            <Select
-              onChange={(event) => setFilters({ ...filters, unitId: event.target.value })}
-              value={filters.unitId}
-            >
-              <option value="">Todas</option>
-              {data.units.map((unit) => (
-                <option key={unit.id} value={unit.id}>
-                  {unitReferenceLabel({
-                    code: unit.code,
-                    buildingName: unit.building_id
-                      ? (buildingNameById[unit.building_id] ?? null)
-                      : null,
-                  })}
-                </option>
-              ))}
-            </Select>
-          </label>
-          <label>
-            <span>Concepto</span>
-            <Select
-              onChange={(event) => setFilters({ ...filters, conceptId: event.target.value })}
-              value={filters.conceptId}
-            >
-              <option value="">Todos</option>
-              {data.concepts.map((concept) => (
-                <option key={concept.id} value={concept.id}>
-                  {concept.name}
-                </option>
-              ))}
-            </Select>
-          </label>
-          <label>
-            <span>Estado</span>
-            <Select
-              onChange={(event) => setFilters({ ...filters, status: event.target.value })}
-              value={filters.status}
-            >
-              <option value="">Todos</option>
-              <option value="open">Pendiente</option>
-              <option value="partially_paid">Pago parcial</option>
-              <option value="settled">Saldado</option>
-              <option value="reversed">Reversado</option>
-            </Select>
-          </label>
-          <label>
-            <span>Vencimiento</span>
-            <Select
-              onChange={(event) =>
-                setFilters({ ...filters, due: event.target.value as ReceivableFilters['due'] })
-              }
-              value={filters.due}
-            >
-              <option value="">Todos</option>
-              <option value="overdue">Vencidos</option>
-              <option value="upcoming">Vigentes</option>
-              <option value="without_due_date">Sin fecha</option>
-            </Select>
-          </label>
-          <Button
-            disabled={Object.values(filters).every((value) => !value)}
-            onClick={() => setFilters(initialFilters)}
-            size="sm"
-            variant="secondary"
-          >
-            Limpiar
-          </Button>
-        </div>
+            <KpiCard
+              detail="Cargos registrados en el libro financiero."
+              icon={<ReportsIcon size={20} />}
+              label="Débitos acumulados"
+              tone="navy"
+              value={formatDashboardAmount(summary.total_debits, selectedCurrency || 'USD')}
+            />
+            <KpiCard
+              detail="Pagos, créditos y ajustes aplicados."
+              icon={<CheckCircleIcon size={20} />}
+              label="Créditos aplicados"
+              tone="green"
+              value={formatDashboardAmount(summary.total_credits, selectedCurrency || 'USD')}
+            />
+            <KpiCard
+              detail="Cartera con fecha de vencimiento superada."
+              icon={<FeesIcon size={20} />}
+              label="Saldo vencido"
+              onClick={() => {
+                setFilters({ ...filters, due: 'overdue' });
+                selectTab('cargos');
+              }}
+              tone="red"
+              value={formatDashboardAmount(overdue, selectedCurrency || 'USD')}
+            />
+          </KpiGrid>
 
-        {visibleItems.length ? (
-          <div className="receivables-table-wrap">
-            <table className="receivables-table">
-              <thead>
-                <tr>
-                  <th>Cuota</th>
-                  <th>Unidad</th>
-                  <th>Emisión</th>
-                  <th>Vencimiento</th>
-                  <th>Saldo</th>
-                  <th>Estado</th>
-                  <th aria-label="Acciones" />
-                </tr>
-              </thead>
-              <tbody>
-                {visibleItems.map((item) => {
-                  const dueState = getReceivableDueState(item);
-                  return (
-                    <tr key={item.id}>
-                      <td data-label="Cuota">
-                        <div className="receivables-item-name">
-                          <span>
-                            <FeesIcon size={18} />
-                          </span>
-                          <div>
-                            <strong>{item.description}</strong>
-                            <small>{getConceptName(item.concept_id, data.concepts)}</small>
-                          </div>
-                        </div>
-                      </td>
-                      <td data-label="Unidad">
-                        {onOpenUnit ? (
+          <section className="receivables-insights-grid">
+            <Surface className="receivables-panel receivables-aging-panel">
+              <div className="receivables-section-heading">
+                <div>
+                  <span className="receivables-kicker">Antigüedad</span>
+                  <h2>
+                    Edad de la cartera
+                    <InfoHint label="Más información sobre edad de la cartera">
+                      Visualiza cuánto está al día y cuánto necesita gestión de cobranza.
+                    </InfoHint>
+                  </h2>
+                </div>
+                {selectedCurrency ? <Badge tone="info">{selectedCurrency}</Badge> : null}
+              </div>
+              <div className="receivables-aging-bar" aria-label="Distribución por antigüedad">
+                {agingSegments.map((segment) => (
+                  <span
+                    data-bucket={segment.key}
+                    key={segment.key}
+                    style={{ width: `${segment.percentage}%` }}
+                    title={`${segment.label}: ${segment.percentage.toFixed(1)}%`}
+                  />
+                ))}
+              </div>
+              <div className="receivables-aging-list">
+                {agingSegments.map((segment) => (
+                  <div key={segment.key}>
+                    <span data-bucket={segment.key} />
+                    <div>
+                      <strong>{segment.label}</strong>
+                      <small>{segment.percentage.toFixed(1)}% de la cartera</small>
+                    </div>
+                    <b>{formatDashboardAmount(segment.amount, selectedCurrency || 'USD')}</b>
+                  </div>
+                ))}
+              </div>
+            </Surface>
+
+            <Surface className="receivables-panel receivables-status-panel">
+              <div className="receivables-section-heading">
+                <div>
+                  <span className="receivables-kicker">Estado</span>
+                  <h2>
+                    Composición de cargos
+                    <InfoHint label="Más información sobre composición de cargos">
+                      Volumen de obligaciones según los cargos cargados. Elige un estado para ver
+                      sus cargos.
+                    </InfoHint>
+                  </h2>
+                </div>
+              </div>
+              <KpiGrid aria-label="Cargos por estado" className="receivables-status-kpis">
+                <KpiCard
+                  detail="Sin pagos aplicados"
+                  icon={<FeesIcon size={18} />}
+                  label="Pendientes"
+                  onClick={() => filterByStatus('open')}
+                  selected={filters.status === 'open'}
+                  tone="blue"
+                  value={String(statusCounts.open)}
+                />
+                <KpiCard
+                  detail="Con saldo restante"
+                  icon={<ReportsIcon size={18} />}
+                  label="Pagos parciales"
+                  onClick={() => filterByStatus('partially_paid')}
+                  selected={filters.status === 'partially_paid'}
+                  tone="amber"
+                  value={String(statusCounts.partiallyPaid)}
+                />
+                <KpiCard
+                  detail="Pagados o cerrados"
+                  icon={<CheckCircleIcon size={18} />}
+                  label="Saldados"
+                  onClick={() => filterByStatus('settled')}
+                  selected={filters.status === 'settled'}
+                  tone="green"
+                  value={String(statusCounts.settled)}
+                />
+                <KpiCard
+                  detail="Conservan su historial"
+                  icon={<FeesIcon size={18} />}
+                  label="Reversados"
+                  onClick={() => filterByStatus('reversed')}
+                  selected={filters.status === 'reversed'}
+                  tone="navy"
+                  value={String(statusCounts.reversed)}
+                />
+              </KpiGrid>
+            </Surface>
+          </section>
+
+          <Surface className="receivables-panel receivables-credit-panel">
+            <div className="receivables-section-heading">
+              <div>
+                <span className="receivables-kicker">Cobranza</span>
+                <h2>
+                  Créditos autorizados disponibles
+                  <InfoHint label="Más información sobre créditos autorizados">
+                    Dinero ya recibido y registrado para la unidad que todavía no se aplicó a ningún
+                    cargo. No es un estado de cuenta; abre el estado de cuenta de la unidad para ver
+                    el detalle completo.
+                  </InfoHint>
+                </h2>
+              </div>
+              <Badge tone="info">
+                {formatDashboardAmount(
+                  getTotalCreditBalance(data.creditBalances, selectedCurrency),
+                  selectedCurrency || 'USD',
+                )}
+              </Badge>
+            </div>
+
+            <label className="receivables-search">
+              <span>Buscar por unidad</span>
+              <input
+                onChange={(event) => setCreditQuery(event.target.value)}
+                placeholder="Código de unidad"
+                type="search"
+                value={creditQuery}
+              />
+            </label>
+
+            {visibleCreditBalances.length ? (
+              <div className="receivables-table-wrap">
+                <table className="receivables-table">
+                  <thead>
+                    <tr>
+                      <th>Unidad</th>
+                      <th>Crédito disponible</th>
+                      <th>Entradas de crédito</th>
+                      <th>Desde</th>
+                      <th aria-label="Acciones" />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {visibleCreditBalances.map((row) => (
+                      <tr key={`${row.unit_id}-${row.currency_code}`}>
+                        <td data-label="Unidad">
+                          <strong>{unitLabel(row.unit_id)}</strong>
+                        </td>
+                        <td data-label="Crédito disponible">
+                          <strong>
+                            {formatDashboardAmount(row.credit_balance, row.currency_code)}
+                          </strong>
+                        </td>
+                        <td data-label="Entradas de crédito">{row.credit_entry_count}</td>
+                        <td data-label="Desde">
+                          {row.oldest_credit_date
+                            ? formatDashboardDate(row.oldest_credit_date)
+                            : '—'}
+                        </td>
+                        <td>
                           <button
-                            className="receivables-unit-link"
-                            onClick={() => onOpenUnit(item.unit_id)}
+                            aria-label={`Ver estado de cuenta de ${unitLabel(row.unit_id)}`}
+                            onClick={() => openUnitStatement(row.unit_id)}
                             type="button"
                           >
-                            {unitLabel(item.unit_id)}
+                            <ArrowRightIcon size={17} />
                           </button>
-                        ) : (
-                          <strong>{unitLabel(item.unit_id)}</strong>
-                        )}
-                      </td>
-                      <td data-label="Emisión">
-                        {item.issue_date ? formatDashboardDate(item.issue_date) : '—'}
-                      </td>
-                      <td data-label="Vencimiento">
-                        <span className="receivables-due" data-state={dueState}>
-                          {item.due_date ? formatDashboardDate(item.due_date) : 'Sin fecha'}
-                        </span>
-                      </td>
-                      <td data-label="Saldo">
-                        <strong>
-                          {formatDashboardAmount(item.outstanding_amount, item.currency_code)}
-                        </strong>
-                        {item.status === 'partially_paid' && item.original_amount ? (
-                          <small>
-                            Importe original:{' '}
-                            {formatDashboardAmount(item.original_amount, item.currency_code)}
-                          </small>
-                        ) : null}
-                      </td>
-                      <td data-label="Estado">
-                        <StatusBadge status={item.status} />
-                      </td>
-                      <td>
-                        <button
-                          aria-label={`Ver ${item.description}`}
-                          onClick={() => {
-                            setSelectedReceivableId(item.id);
-                            openDrawer('receivable');
-                          }}
-                          type="button"
-                        >
-                          <ArrowRightIcon size={17} />
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        ) : (
-          <EmptyState
-            actionLabel="Limpiar filtros"
-            description={
-              data.items.length < data.itemsPage.total
-                ? 'No hay coincidencias en los cargos cargados. Carga más historial para ampliar la búsqueda.'
-                : 'Prueba otra búsqueda o registra una nueva cuota para comenzar.'
-            }
-            icon={<FeesIcon size={27} />}
-            onAction={() => setFilters(initialFilters)}
-            title="No hay cargos para esta vista"
-          />
-        )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <EmptyState
+                description="Ninguna unidad visible tiene crédito sin aplicar en esta moneda."
+                icon={<CheckCircleIcon size={27} />}
+                title="Sin créditos pendientes de aplicar"
+              />
+            )}
+          </Surface>
+        </ModuleTabPanel>
+      ) : null}
 
-        <FinancialPagination
-          itemLabel="cargos"
-          loaded={data.items.length}
-          loading={loadingMoreItems}
-          onLoadMore={() => void loadMoreItems()}
-          total={data.itemsPage.total}
-        />
-      </Surface>
+      {activeTab === 'cargos' ? (
+        <ModuleTabPanel id="cargos" idPrefix="fees">
+          {data.items.length < data.itemsPage.total ? (
+            <div className="receivables-inline-alert" role="status">
+              Los saldos y la antigüedad usan los agregados completos del servidor. La composición
+              por estado, búsquedas y tabla usan {data.items.length} de {data.itemsPage.total}{' '}
+              cargos cargados; “Cargar más” amplía el historial sin traerlo completo de una vez.
+            </div>
+          ) : null}
+          <Surface className="receivables-workspace">
+            <div className="receivables-workspace__heading">
+              <div>
+                <span className="receivables-kicker">Cartera</span>
+                <h2>Cargos registrados</h2>
+                <p>
+                  {visibleItems.length} visibles · {data.items.length} de {data.itemsPage.total}{' '}
+                  cargados en {selectedCurrency || 'la moneda seleccionada'}.
+                </p>
+              </div>
+              <div className="receivables-tools-menu">
+                {manage ? (
+                  <>
+                    <Button onClick={() => openDrawer('concept')} size="sm" variant="ghost">
+                      Nuevo concepto
+                    </Button>
+                    <Button onClick={() => openDrawer('opening')} size="sm" variant="ghost">
+                      Importar saldos
+                    </Button>
+                  </>
+                ) : null}
+                <Button disabled={loading} onClick={() => void load()} size="sm" variant="ghost">
+                  {loading ? 'Actualizando…' : 'Actualizar'}
+                </Button>
+              </div>
+            </div>
+
+            <div className="receivables-filter-grid">
+              <label className="receivables-search">
+                <span>Buscar</span>
+                <input
+                  onChange={(event) => setFilters({ ...filters, query: event.target.value })}
+                  placeholder="Unidad, concepto o descripción"
+                  type="search"
+                  value={filters.query}
+                />
+              </label>
+              <label>
+                <span>Unidad</span>
+                <Select
+                  onChange={(event) => setFilters({ ...filters, unitId: event.target.value })}
+                  value={filters.unitId}
+                >
+                  <option value="">Todas</option>
+                  {data.units.map((unit) => (
+                    <option key={unit.id} value={unit.id}>
+                      {unitReferenceLabel({
+                        code: unit.code,
+                        buildingName: unit.building_id
+                          ? (buildingNameById[unit.building_id] ?? null)
+                          : null,
+                      })}
+                    </option>
+                  ))}
+                </Select>
+              </label>
+              <label>
+                <span>Concepto</span>
+                <Select
+                  onChange={(event) => setFilters({ ...filters, conceptId: event.target.value })}
+                  value={filters.conceptId}
+                >
+                  <option value="">Todos</option>
+                  {data.concepts.map((concept) => (
+                    <option key={concept.id} value={concept.id}>
+                      {concept.name}
+                    </option>
+                  ))}
+                </Select>
+              </label>
+              <label>
+                <span>Estado</span>
+                <Select
+                  onChange={(event) => setFilters({ ...filters, status: event.target.value })}
+                  value={filters.status}
+                >
+                  <option value="">Todos</option>
+                  <option value="open">Pendiente</option>
+                  <option value="partially_paid">Pago parcial</option>
+                  <option value="settled">Saldado</option>
+                  <option value="reversed">Reversado</option>
+                </Select>
+              </label>
+              <label>
+                <span>Vencimiento</span>
+                <Select
+                  onChange={(event) =>
+                    setFilters({ ...filters, due: event.target.value as ReceivableFilters['due'] })
+                  }
+                  value={filters.due}
+                >
+                  <option value="">Todos</option>
+                  <option value="overdue">Vencidos</option>
+                  <option value="upcoming">Vigentes</option>
+                  <option value="without_due_date">Sin fecha</option>
+                </Select>
+              </label>
+              <Button
+                disabled={Object.values(filters).every((value) => !value)}
+                onClick={() => setFilters(initialFilters)}
+                size="sm"
+                variant="secondary"
+              >
+                Limpiar
+              </Button>
+            </div>
+
+            {visibleItems.length ? (
+              <div className="receivables-table-wrap">
+                <table className="receivables-table">
+                  <thead>
+                    <tr>
+                      <th>Cuota</th>
+                      <th>Unidad</th>
+                      <th>Emisión</th>
+                      <th>Vencimiento</th>
+                      <th>Saldo</th>
+                      <th>Estado</th>
+                      <th aria-label="Acciones" />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {visibleItems.map((item) => {
+                      const dueState = getReceivableDueState(item);
+                      return (
+                        <tr key={item.id}>
+                          <td data-label="Cuota">
+                            <div className="receivables-item-name">
+                              <span>
+                                <FeesIcon size={18} />
+                              </span>
+                              <div>
+                                <strong>{item.description}</strong>
+                                <small>{getConceptName(item.concept_id, data.concepts)}</small>
+                              </div>
+                            </div>
+                          </td>
+                          <td data-label="Unidad">
+                            {onOpenUnit ? (
+                              <button
+                                className="receivables-unit-link"
+                                onClick={() => onOpenUnit(item.unit_id)}
+                                type="button"
+                              >
+                                {unitLabel(item.unit_id)}
+                              </button>
+                            ) : (
+                              <strong>{unitLabel(item.unit_id)}</strong>
+                            )}
+                          </td>
+                          <td data-label="Emisión">
+                            {item.issue_date ? formatDashboardDate(item.issue_date) : '—'}
+                          </td>
+                          <td data-label="Vencimiento">
+                            <span className="receivables-due" data-state={dueState}>
+                              {item.due_date ? formatDashboardDate(item.due_date) : 'Sin fecha'}
+                            </span>
+                          </td>
+                          <td data-label="Saldo">
+                            <strong>
+                              {formatDashboardAmount(item.outstanding_amount, item.currency_code)}
+                            </strong>
+                            {item.status === 'partially_paid' && item.original_amount ? (
+                              <small>
+                                Importe original:{' '}
+                                {formatDashboardAmount(item.original_amount, item.currency_code)}
+                              </small>
+                            ) : null}
+                          </td>
+                          <td data-label="Estado">
+                            <StatusBadge status={item.status} />
+                          </td>
+                          <td>
+                            <button
+                              aria-label={`Ver ${item.description}`}
+                              onClick={() => {
+                                setSelectedReceivableId(item.id);
+                                openDrawer('receivable');
+                              }}
+                              type="button"
+                            >
+                              <ArrowRightIcon size={17} />
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <EmptyState
+                actionLabel="Limpiar filtros"
+                description={
+                  data.items.length < data.itemsPage.total
+                    ? 'No hay coincidencias en los cargos cargados. Carga más historial para ampliar la búsqueda.'
+                    : 'Prueba otra búsqueda o registra una nueva cuota para comenzar.'
+                }
+                icon={<FeesIcon size={27} />}
+                onAction={() => setFilters(initialFilters)}
+                title="No hay cargos para esta vista"
+              />
+            )}
+
+            <FinancialPagination
+              itemLabel="cargos"
+              loaded={data.items.length}
+              loading={loadingMoreItems}
+              onLoadMore={() => void loadMoreItems()}
+              total={data.itemsPage.total}
+            />
+          </Surface>
+        </ModuleTabPanel>
+      ) : null}
+
+      {activeTab === 'mensuales' ? (
+        <ModuleTabPanel id="mensuales" idPrefix="fees">
+          <RecurringDuesWorkspace
+            canManage={manage}
+            concepts={data.concepts}
+            condominiumId={condominiumId}
+            onCreateConcept={() => openDrawer('concept')}
+            onLedgerChanged={() => void load(true)}
+            session={session}
+          />
+        </ModuleTabPanel>
+      ) : null}
+
+      {activeTab === 'acuerdos' ? (
+        <ModuleTabPanel id="acuerdos" idPrefix="fees">
+          <PaymentAgreementsPanel
+            canManage={manage}
+            condominiumId={condominiumId}
+            session={session}
+            unitLabel={unitLabel}
+          />
+        </ModuleTabPanel>
+      ) : null}
 
       {chargeChooserOpen ? (
         <ChargeCreationChooser

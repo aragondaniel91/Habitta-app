@@ -35,6 +35,12 @@ export const criticalFinancialRoute = (value: unknown) => {
   return match?.[1]?.toLowerCase() ?? null;
 };
 
+const UUID_SEGMENT = /\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?=\/|$)/gi;
+
+/** Route template without identifiers or query: `/v1/condominiums/:id/receivables`. */
+export const latencyRouteTemplate = (value: unknown) =>
+  sanitizePathname(value).replace(UUID_SEGMENT, '/:id');
+
 export type ClientErrorEvent = {
   kind: 'error' | 'unhandledrejection';
   message: string;
@@ -125,3 +131,29 @@ export const clientErrorLog = (
   ...(event.stack ? { stack: event.stack } : {}),
   path: event.path,
 });
+
+/**
+ * Epic #515 point 6: one structured line per authenticated API request with its route template,
+ * status and duration, so Workers Observability can compute p75/p95 per endpoint. It carries no
+ * identifiers, query string, body or user data.
+ */
+export const apiLatencyLog = (
+  request: Request,
+  requestId: string,
+  env: ObservabilityEnv,
+  status: number,
+  durationMs: number,
+) => {
+  const route = latencyRouteTemplate(new URL(request.url).pathname);
+  if (!route.startsWith('/v1/') || request.method === 'OPTIONS') return null;
+  return {
+    event: 'api_latency',
+    requestId,
+    environment: env.APP_ENV ?? 'development',
+    commit: env.BUILD_COMMIT ?? 'unknown',
+    method: request.method,
+    route,
+    status,
+    durationMs,
+  };
+};
