@@ -13,6 +13,9 @@
     "test": "playwright test",
     "test:public": "playwright test --project=public-chromium --project=public-mobile",
     "test:financial": "playwright test --project=financial-chromium",
+    "release-a:check": "node scripts/check-release-a-coverage.mjs",
+    "release-a:seed": "node scripts/seed-release-a-review-data.mjs",
+    "test:release-a": "playwright test --project=release-a-required",
     "test:ui": "playwright test --ui",
     "report": "playwright show-report"
   },

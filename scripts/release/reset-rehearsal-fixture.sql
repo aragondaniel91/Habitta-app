@@ -74,3 +74,16 @@ select set_config('request.jwt.claim.sub', '', false);
 -- Mail waiting to go out for the live-email tenant, produced by the same service functions the
 -- Worker's cron calls.
 select public.process_notification_event(c.id) from public.claim_notification_events(50) as c;
+
+-- HAB-418: a completed onboarding invitation blocks both parent deletes.
+insert into public.customer_invitations (
+  email, plan_code, token_hash, status, expires_at, accepted_at, accepted_by,
+  created_by, billing_period, onboarding_organization_id, onboarding_condominium_id,
+  onboarding_completed_at, onboarding_result
+) values (
+  'owner-a@rehearsal.invalid', 'esencial', 'hab418-synthetic-onboarding-token-hash',
+  'accepted', now() + interval '1 day', now(), '7e570000-0000-0000-0000-000000000001',
+  '7e570000-0000-0000-0000-0000000000a1', 'monthly',
+  '7e571000-0000-0000-0000-000000000001', '7e572000-0000-0000-0000-000000000001',
+  now(), '{}'::jsonb
+);

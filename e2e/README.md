@@ -44,6 +44,10 @@ E2E_FIXTURE_ID
 
 Authentication state files belong under `e2e/playwright/.auth/` and must never be committed. Playwright storage state can impersonate a test user.
 
+## Release A required tests
+
+`release-a/coverage.json` names the 16 tests Release A requires and the four it excludes, with the reason. The workflow runs the required ones in the `release-a-required` project, on a reset database with the base fixture plus `release-a:seed` (12 synthetic pending payments). `release-a:check` fails if the configuration or a required test is missing, or if one is skipped, fails or runs twice. Any other test the general run skips must be classified there.
+
 ## Local Platform Admin suite
 
 `platform-admin-local` is a test-only HAB-484/HAB-486 harness. With `E2E_BASE_URL` unset it serves the raw Platform Admin files on `127.0.0.1:4174`, generates an in-memory local `config.js`, seeds the existing browser session before navigation, and intercepts only that surface's Supabase and Worker requests. It uses no privileged credentials and makes no email delivery request or simulation.
