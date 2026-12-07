@@ -36,6 +36,7 @@ import type {
 } from '../lib/receivables';
 import { ReceivablesDrawerHost, type ReceivablesDrawerMode } from './ReceivablesDrawers';
 import { consumeDeepLinkParams, readReceivablesDeepLink } from '../lib/dashboard-deep-links';
+import { entryFilterSearch } from '../lib/return-context';
 import { ChargeCreationChooser } from '../features/receivables/ChargeCreationChooser';
 import { ChargeInstallmentPlanDrawer } from '../features/receivables/ChargeInstallmentPlanDrawer';
 import { LateFeeSettingsDrawer } from '../features/receivables/LateFeeSettingsDrawer';
@@ -160,7 +161,7 @@ export function ReceivablesPage({ condominiumId, condominiumName, onOpenUnit, se
   const manage = canManage(roles);
   // A dashboard KPI deep link (currency/status/due/unit) is read once on first mount; the
   // reset-on-condominium-change effect below must not stomp it before it has been applied.
-  const deepLinkRef = useRef(readReceivablesDeepLink(window.location.search));
+  const deepLinkRef = useRef(readReceivablesDeepLink(entryFilterSearch(condominiumId)));
   const isInitialFiltersMount = useRef(true);
   const [data, setData] = useState<ReceivablesData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -268,7 +269,8 @@ export function ReceivablesPage({ condominiumId, condominiumName, onOpenUnit, se
     const deepLink = deepLinkRef.current;
     if (!deepLink.status && !deepLink.currencyCode && !deepLink.due && !deepLink.unitId) return;
     deepLinkRef.current = {};
-    consumeDeepLinkParams(['status', 'currency', 'due', 'unit']);
+    consumeDeepLinkParams(['status', 'currency', 'due', 'unit'], condominiumId);
+    // Applied once per mount; the page remounts for each condominium.
   }, []);
 
   const currencies = useMemo(

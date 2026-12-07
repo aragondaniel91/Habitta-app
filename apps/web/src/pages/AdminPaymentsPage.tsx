@@ -39,6 +39,7 @@ import {
 import type { PaymentFilters } from '../lib/payments';
 import { PaymentMethodsView, PaymentsDrawerHost, type PaymentsDrawerMode } from './PaymentsDrawers';
 import { consumeDeepLinkParams, readPaymentsDeepLink } from '../lib/dashboard-deep-links';
+import { entryFilterSearch } from '../lib/return-context';
 import { isDirectoryIdentifier } from '../lib/directory-deep-links';
 import '../payments.css';
 
@@ -281,7 +282,7 @@ export function PaymentsPage({
 }: Props) {
   // A dashboard KPI deep link (status/currency) is read once on first mount; the
   // reset-on-condominium-change effect below must not stomp it before it has been applied.
-  const deepLinkRef = useRef(readPaymentsDeepLink(window.location.search));
+  const deepLinkRef = useRef(readPaymentsDeepLink(entryFilterSearch(condominiumId)));
   const isInitialFiltersMount = useRef(true);
   const deepLinkStatus = deepLinkRef.current.status;
   // Epic #515 point 29: Unidades/Personas open Pagos already narrowed to one unit.
@@ -454,7 +455,8 @@ export function PaymentsPage({
     const deepLink = deepLinkRef.current;
     if (!deepLink.status && !deepLink.currencyCode && !deepLink.unitId) return;
     deepLinkRef.current = {};
-    consumeDeepLinkParams(['status', 'currency', 'unit']);
+    consumeDeepLinkParams(['status', 'currency', 'unit'], condominiumId);
+    // Applied once per mount; the page remounts for each condominium.
   }, []);
 
   const currencies = useMemo(

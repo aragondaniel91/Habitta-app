@@ -33,6 +33,7 @@ import {
 } from '../../lib/directory-deep-links';
 import { canAccessRoute, useCondominiumRoles } from '../../lib/roles';
 import { APP_ROUTES } from '../../navigation';
+import { rememberEntryDetail, rememberedEntryDetail } from '../../lib/return-context';
 import { buildPersonUnitRelationships } from './person-unit-relationships';
 import type { PersonUnitRelationshipSummary } from './person-unit-relationships';
 import { PersonEditorDrawerV3 } from './PersonEditorDrawerV3';
@@ -152,8 +153,12 @@ export function PeoplePanelV3({
   const roles = useCondominiumRoles();
   const unitsRoute = APP_ROUTES.find((route) => route.key === 'units');
   const canOpenUnits = Boolean(unitsRoute && canAccessRoute(unitsRoute, roles));
-  const [requestedPersonId] = useState(() =>
-    directoryRequestedId('people', window.location.search),
+  // A link names the person in its URL; back/forward into this entry restores the person that
+  // was open here, only within the same condominium (PR #649 review, point 29).
+  const [requestedPersonId] = useState(
+    () =>
+      directoryRequestedId('people', window.location.search) ??
+      rememberedEntryDetail('people', condominiumId),
   );
   const autoPersonSelectionRef = useRef('');
   const [directoryLoadedFor, setDirectoryLoadedFor] = useState('');
@@ -161,6 +166,17 @@ export function PeoplePanelV3({
   const [units, setUnits] = useState<Unit[]>([]);
   const [buildings, setBuildings] = useState<Building[]>([]);
   const [selected, setSelected] = useState<Person | null>(null);
+  const rememberedPersonRef = useRef(false);
+  const selectedPersonId = selected?.id ?? null;
+  useEffect(() => {
+    if (selectedPersonId) {
+      rememberEntryDetail('people', selectedPersonId, condominiumId);
+      rememberedPersonRef.current = true;
+    } else if (rememberedPersonRef.current) {
+      rememberEntryDetail('people', null, condominiumId);
+      rememberedPersonRef.current = false;
+    }
+  }, [condominiumId, selectedPersonId]);
   const [ownerships, setOwnerships] = useState<Ownership[]>([]);
   const [occupancies, setOccupancies] = useState<Occupancy[]>([]);
   const [communicationAssignments, setCommunicationAssignments] = useState<

@@ -25,7 +25,9 @@ import {
 import { paymentsDeepLinkSearch, receivablesDeepLinkSearch } from './lib/dashboard-deep-links';
 import {
   createReturnContext,
+  currentEntryHref,
   historyStateWithReturn,
+  setHistoryRestore,
   returnContextFromState,
   type ReturnContext,
 } from './lib/return-context';
@@ -277,6 +279,8 @@ function HabittaApp() {
 
   useEffect(() => {
     const onPopState = () => {
+      // Back/forward re-enters an entry: its pages restore the filters and detail it kept.
+      setHistoryRestore(true);
       setAdminInvitationToken(invitationTokenFromPath(window.location.pathname));
       setCurrentRoute(getRouteFromPath(window.location.pathname));
       setUnitStructureView(window.location.pathname === '/app/units/structure');
@@ -299,6 +303,7 @@ function HabittaApp() {
 
   const navigate = (route: AppRoute) => {
     setAddingCondominium(false);
+    setHistoryRestore(false);
     window.history.pushState({}, '', route.path);
     setCurrentRoute(route);
     setUnitStructureView(false);
@@ -435,11 +440,14 @@ function HabittaApp() {
   // Epic #515 points 1 and 29: a jump between modules keeps the origin in the history entry so
   // the destination can offer "Volver a ..." and the browser back button restores the same place.
   const navigateFromCurrent = (route: AppRoute, href: string) => {
+    // The origin includes what its URL already consumed (filters, open unit or person).
     const origin = createReturnContext(
-      `${window.location.pathname}${window.location.search}`,
+      currentEntryHref(selectedCondominiumId),
       activeRoute.label,
+      selectedCondominiumId,
     );
     setAddingCondominium(false);
+    setHistoryRestore(false);
     window.history.pushState(historyStateWithReturn(origin), '', href);
     setCurrentRoute(route);
     setUnitStructureView(false);
@@ -476,6 +484,7 @@ function HabittaApp() {
       return;
     }
     const origin = getRouteFromPath(returnContext.path.split('?')[0] ?? '');
+    setHistoryRestore(false);
     window.history.pushState({}, '', returnContext.path);
     setCurrentRoute(origin);
     setUnitStructureView(false);
@@ -720,6 +729,7 @@ function HabittaApp() {
           setAddingCondominium(false);
           // The origin belongs to the previous condominium's context.
           setReturnContext(null);
+          setHistoryRestore(false);
           setSelectedCondominiumId(condominiumId);
         }}
         onNavigate={navigate}
@@ -742,7 +752,9 @@ function HabittaApp() {
             navigate(fallbackRoute ?? safeFallback);
           }}
         >
-          {returnContext && !addingCondominium ? (
+          {returnContext &&
+          !addingCondominium &&
+          returnContext.condominiumId === selectedCondominiumId ? (
             <ReturnContextBar label={returnContext.label} onReturn={returnToOrigin} />
           ) : null}
           <Suspense key={selectedCondominiumId} fallback={<ModuleLoading />}>
