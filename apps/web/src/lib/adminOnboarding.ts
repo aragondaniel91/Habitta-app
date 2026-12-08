@@ -5,10 +5,11 @@ import {
   type SelfServiceTrialIntent,
 } from './selfServiceOnboarding';
 import { supabase } from '../supabase';
+import { apiBaseUrl } from './api';
 
 export type OrganizationType = 'independent' | 'management_company';
 export type PropertyTopology =
-  'house_community' | 'single_building' | 'multi_building_complex' | 'mixed';
+  'house_community' | 'single_building' | 'multi_building_complex' | 'mixed' | 'single_home';
 
 export type AdminOnboardingInput = {
   organizationId: string;
@@ -33,6 +34,10 @@ export type AdminOnboardingInput = {
   declaredUnitCount: string;
   declaredBuildingCount: string;
   firstBuildingName: string;
+  /** Epic #515 C3 (P15): a multi-building condominium charges per apartment or per whole building. */
+  chargeScope: 'unit' | 'building';
+  /** One building name per line, when charging per whole building. */
+  buildingNames: string;
 };
 
 export type AdminOnboardingErrors = Partial<Record<keyof AdminOnboardingInput, string | undefined>>;
@@ -46,6 +51,8 @@ export type AdminOnboardingResult = {
     property_topology?: string;
   } | null;
   building?: { id: string; name: string } | null;
+  /** Whole-building billing accounts created right after the condominium (P15). */
+  buildingBilling?: { created: number } | { error: string } | null;
   trial?: {
     subscription_id: string;
     status: string;
@@ -111,6 +118,11 @@ export const PROPERTY_TOPOLOGY_OPTIONS: Array<{
     value: 'house_community',
     title: 'Conjunto de casas',
     description: 'Casas independientes administradas bajo un mismo condominio.',
+  },
+  {
+    value: 'single_home',
+    title: 'Casa individual',
+    description: 'Una sola casa administrada por su propietario, sin torres ni Junta.',
   },
   {
     value: 'single_building',
@@ -200,7 +212,17 @@ export function createEmptyAdminOnboardingInput(organizationId = ''): AdminOnboa
     declaredUnitCount: '',
     declaredBuildingCount: '',
     firstBuildingName: '',
+    chargeScope: 'unit',
+    buildingNames: '',
   };
+}
+
+/** The building names typed one per line, trimmed, without empty lines. */
+export function buildingNamesFromInput(input: Pick<AdminOnboardingInput, 'buildingNames'>) {
+  return input.buildingNames
+    .split('\n')
+    .map((name) => name.trim())
+    .filter(Boolean);
 }
 
 function validCount(value: string, maximum: number) {
@@ -265,6 +287,17 @@ export function validateAdminOnboarding(
     ) {
       errors.declaredBuildingCount = 'Indica al menos 2 edificios o torres.';
     }
+    if (input.chargeScope === 'building') {
+      const names = buildingNamesFromInput(input);
+      const unique = new Set(names.map((name) => name.toLowerCase()));
+      if (names.length !== Number(input.declaredBuildingCount)) {
+        errors.buildingNames = 'Escribe un nombre por edificio, uno por línea.';
+      } else if (unique.size !== names.length) {
+        errors.buildingNames = 'Cada edificio necesita un nombre distinto.';
+      } else if (names.some((name) => name.length > 40)) {
+        errors.buildingNames = 'Cada nombre puede tener hasta 40 caracteres.';
+      }
+    }
   } else if (input.propertyTopology === 'mixed') {
     if (input.declaredUnitCount && !validCount(input.declaredUnitCount, 100000)) {
       errors.declaredUnitCount = 'Introduce un número de unidades válido.';
@@ -301,9 +334,14 @@ function rpcPayload(input: AdminOnboardingInput) {
     municipality: input.municipality.trim() || null,
     parish: input.parish.trim() || null,
     postal_code: input.postalCode.trim() || null,
-    declared_unit_count: countOrNull(input.declaredUnitCount),
+    declared_unit_count:
+      input.propertyTopology === 'single_home' ? 1 : countOrNull(input.declaredUnitCount),
     declared_building_count:
-      input.propertyTopology === 'single_building' ? 1 : countOrNull(input.declaredBuildingCount),
+      input.propertyTopology === 'single_building'
+        ? 1
+        : input.propertyTopology === 'single_home'
+          ? null
+          : countOrNull(input.declaredBuildingCount),
     first_building_name:
       input.propertyTopology === 'single_building' ? input.firstBuildingName.trim() || null : null,
   };
@@ -416,7 +454,48 @@ export async function submitAdminOnboarding(
     );
   }
 
-  return result.data as AdminOnboardingResult | null;
+  const created = result.data as AdminOnboardingResult | null;
+  if (
+    created?.condominium?.id &&
+    input.propertyTopology === 'multi_building_complex' &&
+    input.chargeScope === 'building'
+  ) {
+    created.buildingBilling = await provisionBuildingBilling(
+      created.condominium.id,
+      buildingNamesFromInput(input),
+    );
+  }
+  return created;
+}
+
+/**
+ * The condominium already exists when this runs, so a failure here is reported, not thrown: the
+ * administrator completes the accounts from Estructura instead of creating a duplicate.
+ */
+async function provisionBuildingBilling(condominiumId: string, buildings: string[]) {
+  try {
+    const session = supabase ? (await supabase.auth.getSession()).data.session : null;
+    if (!session) return { error: 'Tu sesión no está disponible.' };
+    const response = await fetch(
+      `${apiBaseUrl}/v1/condominiums/${condominiumId}/building-billing-accounts`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${session.access_token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ buildings }),
+      },
+    );
+    const body = (await response.json().catch(() => ({}))) as {
+      created_accounts?: number;
+      error?: string;
+    };
+    if (!response.ok) return { error: body.error ?? 'No se pudieron crear las cuentas.' };
+    return { created: body.created_accounts ?? buildings.length };
+  } catch {
+    return { error: 'No se pudieron crear las cuentas.' };
+  }
 }
 
 export const PROGRESSIVE_SETUP_ITEMS = [

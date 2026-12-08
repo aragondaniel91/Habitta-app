@@ -94,6 +94,7 @@ const topologyGuidance: Record<PropertyTopology, string | null> = {
   single_building: null,
   multi_building_complex: null,
   mixed: null,
+  single_home: 'Una casa individual tiene una sola unidad: la casa. No lleva torres.',
 };
 
 export function UnitsPage({

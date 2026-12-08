@@ -41,6 +41,8 @@ import { PeopleImportDrawerV3 } from './PeopleImportDrawerV3';
 import { PersonRelationshipHistoryDrawerV3 } from './PersonRelationshipHistoryDrawerV3';
 import { PersonRequestOwnership, shouldShowInitialProfileSkeleton } from './request-ownership';
 import { PersonUnitRelationshipDrawerV3 } from './PersonUnitRelationshipDrawerV3';
+import { PersonCapabilitiesSection } from './PersonCapabilitiesSection';
+import { communityRelationshipChoices, representativeLabel, useRolesContext } from './roles-model';
 import {
   PeopleDirectoryView,
   PeopleProfileEmpty,
@@ -50,6 +52,8 @@ import {
   type PeopleProfileTab,
 } from './PeopleWorkspaceComponents';
 import {
+  activeOccupancies,
+  activeOwnerships,
   condominiumRelationshipLabels,
   directoryUnitLabel,
   personSearchText,
@@ -151,6 +155,9 @@ export function PeoplePanelV3({
   onOpenPayments,
 }: Props) {
   const roles = useCondominiumRoles();
+  // Epic #515 C3: topology and buildings shape the community roles (D5, D6).
+  const rolesContext = useRolesContext(condominiumId, session);
+  const relationshipChoices = communityRelationshipChoices(rolesContext?.propertyTopology);
   const unitsRoute = APP_ROUTES.find((route) => route.key === 'units');
   const canOpenUnits = Boolean(unitsRoute && canAccessRoute(unitsRoute, roles));
   // A link names the person in its URL; back/forward into this entry restores the person that
@@ -220,7 +227,19 @@ export function PeoplePanelV3({
   const [relationshipDraft, setRelationshipDraft] = useState({
     relationshipType: 'board_member' as CondominiumRelationshipType,
     title: '',
+    buildingId: '',
+    termEndsOn: '',
   });
+  // A single home has no board: its first choice is a household responsible.
+  const topologyForChoices = rolesContext?.propertyTopology;
+  useEffect(() => {
+    const choices = communityRelationshipChoices(topologyForChoices);
+    setRelationshipDraft((current) =>
+      choices.includes(current.relationshipType)
+        ? current
+        : { ...current, relationshipType: choices[0] ?? 'other' },
+    );
+  }, [topologyForChoices]);
   const [editingCommunityRelationshipId, setEditingCommunityRelationshipId] = useState<
     string | null
   >(null);
@@ -272,7 +291,12 @@ export function PeoplePanelV3({
     setAdminNoteError('');
     setEditingAdminNote(false);
     setEditingCommunityRelationshipId(null);
-    setRelationshipDraft({ relationshipType: 'board_member', title: '' });
+    setRelationshipDraft({
+      relationshipType: relationshipChoices[0] ?? 'board_member',
+      title: '',
+      buildingId: '',
+      termEndsOn: '',
+    });
     setDetailLoading(false);
     setHasLoadedSelectedProfile(false);
     setBusyAction('');
@@ -837,11 +861,24 @@ export function PeoplePanelV3({
           body: JSON.stringify({
             relationshipType: relationshipDraft.relationshipType,
             ...(relationshipDraft.title.trim() ? { title: relationshipDraft.title.trim() } : {}),
+            ...(relationshipDraft.relationshipType === 'representative' &&
+            relationshipDraft.buildingId
+              ? { buildingId: relationshipDraft.buildingId }
+              : {}),
+            ...(relationshipDraft.relationshipType === 'board_member' &&
+            relationshipDraft.termEndsOn
+              ? { termEndsOn: relationshipDraft.termEndsOn }
+              : {}),
           }),
         },
       );
       if (!ownsOperation(personId, selectionVersion, operationId)) return;
-      setRelationshipDraft({ relationshipType: 'board_member', title: '' });
+      setRelationshipDraft({
+        relationshipType: relationshipChoices[0] ?? 'board_member',
+        title: '',
+        buildingId: '',
+        termEndsOn: '',
+      });
       await refreshAfterPersistedMutation(
         personId,
         selectionVersion,
@@ -878,7 +915,12 @@ export function PeoplePanelV3({
       );
       if (!ownsOperation(personId, selectionVersion, operationId)) return;
       setEditingCommunityRelationshipId(null);
-      setRelationshipDraft({ relationshipType: 'board_member', title: '' });
+      setRelationshipDraft({
+        relationshipType: relationshipChoices[0] ?? 'board_member',
+        title: '',
+        buildingId: '',
+        termEndsOn: '',
+      });
       await refreshAfterPersistedMutation(
         personId,
         selectionVersion,
@@ -1294,6 +1336,33 @@ export function PeoplePanelV3({
     </WorkspaceSection>
   );
 
+  // Units a unit capability can name: the person's current ownerships and occupancies and, in a
+  // single home, the house when the person is a current household responsible (D6).
+  const capabilityUnits = (() => {
+    const linked = [...activeOwnerships(ownerships), ...activeOccupancies(occupancies)].map(
+      (item) => item.units,
+    );
+    if (
+      rolesContext?.propertyTopology === 'single_home' &&
+      condominiumRelationships.some(
+        (item) => item.relationship_type === 'household_responsible' && !item.ends_at,
+      )
+    ) {
+      for (const unit of units) {
+        linked.push({
+          id: unit.id,
+          code: unit.code,
+          condominium_id: condominiumId,
+          building_id: null,
+          buildings: null,
+        });
+      }
+    }
+    return linked.filter(
+      (unit, index) => linked.findIndex((other) => other.id === unit.id) === index,
+    );
+  })();
+
   const renderCommunityRoles = () => (
     <div className="people-v3-tab-stack">
       <WorkspaceSection
@@ -1323,18 +1392,63 @@ export function PeoplePanelV3({
               }
               value={relationshipDraft.relationshipType}
             >
-              {(
-                Object.entries(condominiumRelationshipLabels) as [
-                  CondominiumRelationshipType,
-                  string,
-                ][]
-              ).map(([value, label]) => (
-                <option key={value} value={value}>
-                  {label}
-                </option>
-              ))}
+              {relationshipChoices
+                .concat(
+                  relationshipChoices.includes(relationshipDraft.relationshipType)
+                    ? []
+                    : [relationshipDraft.relationshipType],
+                )
+                .map((value) => (
+                  <option key={value} value={value}>
+                    {condominiumRelationshipLabels[value]}
+                  </option>
+                ))}
             </Select>
           </Field>
+          {relationshipDraft.relationshipType === 'representative' &&
+          !editingCommunityRelationshipId &&
+          rolesContext?.buildings.length ? (
+            <Field
+              hint="Opcional. Representa al edificio; no da acceso a sus finanzas."
+              label="Edificio"
+            >
+              <Select
+                onChange={(event) =>
+                  setRelationshipDraft((current) => ({
+                    ...current,
+                    buildingId: event.target.value,
+                  }))
+                }
+                value={relationshipDraft.buildingId}
+              >
+                <option value="">Todo el condominio</option>
+                {rolesContext.buildings.map((building) => (
+                  <option key={building.id} value={building.id}>
+                    {building.name}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          ) : null}
+          {relationshipDraft.relationshipType === 'board_member' &&
+          !editingCommunityRelationshipId ? (
+            <Field
+              hint="Informativo. El acceso termina cuando cierras el periodo."
+              label="Fin previsto del periodo"
+            >
+              <input
+                className="input"
+                onChange={(event) =>
+                  setRelationshipDraft((current) => ({
+                    ...current,
+                    termEndsOn: event.target.value,
+                  }))
+                }
+                type="date"
+                value={relationshipDraft.termEndsOn}
+              />
+            </Field>
+          ) : null}
           <Field label="Cargo o detalle">
             <input
               className="input"
@@ -1357,7 +1471,12 @@ export function PeoplePanelV3({
             <Button
               onClick={() => {
                 setEditingCommunityRelationshipId(null);
-                setRelationshipDraft({ relationshipType: 'board_member', title: '' });
+                setRelationshipDraft({
+                  relationshipType: relationshipChoices[0] ?? 'board_member',
+                  title: '',
+                  buildingId: '',
+                  termEndsOn: '',
+                });
               }}
               type="button"
               variant="ghost"
@@ -1379,11 +1498,22 @@ export function PeoplePanelV3({
               return (
                 <article key={relationship.id}>
                   <div>
-                    <strong>{condominiumRelationshipLabels[relationship.relationship_type]}</strong>
+                    <strong>
+                      {relationship.relationship_type === 'representative' &&
+                      relationship.buildings?.name
+                        ? representativeLabel(relationship.buildings.name)
+                        : condominiumRelationshipLabels[relationship.relationship_type]}
+                    </strong>
                     <span>{relationship.title || 'Sin cargo adicional'}</span>
                     <small>
                       Desde {formatDate(relationship.starts_at)}
                       {relationship.ends_at ? ` · hasta ${formatDate(relationship.ends_at)}` : ''}
+                      {!relationship.ends_at && relationship.term_ends_on
+                        ? ` · fin previsto ${formatDate(relationship.term_ends_on)}`
+                        : ''}
+                      {relationship.revoked_at
+                        ? ` · acceso cerrado el ${new Date(relationship.revoked_at).toLocaleString('es-VE', { dateStyle: 'medium', timeStyle: 'short' })}`
+                        : ''}
                     </small>
                   </div>
                   <Badge tone={current ? 'success' : 'neutral'}>
@@ -1397,6 +1527,8 @@ export function PeoplePanelV3({
                           setRelationshipDraft({
                             relationshipType: relationship.relationship_type,
                             title: relationship.title ?? '',
+                            buildingId: '',
+                            termEndsOn: '',
                           });
                         }}
                         size="sm"
@@ -1429,6 +1561,17 @@ export function PeoplePanelV3({
           <p className="people-v3-muted">Sin roles institucionales registrados.</p>
         )}
       </WorkspaceSection>
+
+      {selected ? (
+        <PersonCapabilitiesSection
+          canManage={roles.includes('condominium_admin')}
+          condominiumId={condominiumId}
+          linkedUnits={capabilityUnits}
+          personId={selected.id}
+          personName={`${selected.first_name} ${selected.last_name}`.trim()}
+          session={session}
+        />
+      ) : null}
     </div>
   );
 
@@ -1972,7 +2115,7 @@ export function PeoplePanelV3({
           busy={busyAction === `close:${pendingClose.id}`}
           busyLabel="Cerrando relación…"
           confirmLabel="Cerrar relación"
-          description={`${pendingClose.label} dejará de estar activa desde hoy. Habitta conservará el registro histórico y cualquier nueva relación deberá registrarse explícitamente.`}
+          description={`${pendingClose.label} dejará de dar acceso en este momento; se registra la fecha y la hora. Los permisos de sus otras relaciones vigentes se conservan. Habitta conserva el registro histórico y cualquier nueva relación deberá registrarse explícitamente.`}
           onCancel={() => !busyAction && setPendingClose(null)}
           onConfirm={() => void confirmCloseRelationship()}
           title="Cerrar relación activa"

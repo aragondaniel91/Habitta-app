@@ -13,6 +13,7 @@ import { apiRequest } from '../../lib/api';
 import { directoryDetailHref, isDirectoryIdentifier } from '../../lib/directory-deep-links';
 import { UNIT_TYPE_LABELS, unitReferenceLabel } from '../../lib/unit-domain';
 import type { DirectoryOccupancy, DirectoryOwner, DirectoryUnit } from './types';
+import { participationWarning } from '../people/roles-model';
 
 type DetailTab = 'summary' | 'ownership' | 'occupancy' | 'actions';
 
@@ -195,10 +196,13 @@ export function UnitDetailDrawer({
   const [archivalHistory, setArchivalHistory] = useState<StructureAuditRow[]>([]);
   const [historyLoading, setHistoryLoading] = useState(true);
   const [historyError, setHistoryError] = useState('');
+  const [reloadKey, setReloadKey] = useState(0);
+  const [designating, setDesignating] = useState('');
+  const [designationError, setDesignationError] = useState('');
 
   useEffect(() => {
     let active = true;
-    setTab('summary');
+    if (reloadKey === 0) setTab('summary');
     setHistoryLoading(true);
     setHistoryError('');
     void Promise.all([
@@ -239,7 +243,40 @@ export function UnitDetailDrawer({
     return () => {
       active = false;
     };
-  }, [condominiumId, session, unit.id]);
+  }, [condominiumId, session, unit.id, reloadKey]);
+
+  // D3: incomplete participation only warns. D6: with co-owners, one is the principal responsible.
+  const currentOwners = ownersHistory.filter((owner) => !owner.ends_at);
+  const participationNotice = participationWarning({
+    owners: currentOwners.length,
+    known_percentage: currentOwners.reduce(
+      (sum, owner) =>
+        sum + (owner.ownership_percentage == null ? 0 : Number(owner.ownership_percentage)),
+      0,
+    ),
+    unknown_owners: currentOwners.filter((owner) => owner.ownership_percentage == null).length,
+  });
+  const designatePrincipal = async (ownershipId: string) => {
+    setDesignating(ownershipId);
+    setDesignationError('');
+    try {
+      await apiRequest(
+        `/v1/condominiums/${condominiumId}/units/${unit.id}/primary-owner`,
+        session,
+        {
+          method: 'POST',
+          body: JSON.stringify({ ownershipId }),
+        },
+      );
+      setReloadKey((value) => value + 1);
+    } catch (reason) {
+      setDesignationError(
+        reason instanceof Error ? reason.message : 'No se pudo designar al responsable principal.',
+      );
+    } finally {
+      setDesignating('');
+    }
+  };
 
   const peopleById = useMemo(() => new Map(people.map((person) => [person.id, person])), [people]);
   const historyPersonName = (personId: string) => {
@@ -314,6 +351,10 @@ export function UnitDetailDrawer({
       {!historyLoading && historyError ? (
         <InlineNotice tone="error">{historyError}</InlineNotice>
       ) : null}
+      {!historyLoading && !historyError && participationNotice ? (
+        <InlineNotice title="Participación">{participationNotice}</InlineNotice>
+      ) : null}
+      {designationError ? <InlineNotice tone="error">{designationError}</InlineNotice> : null}
       {!historyLoading && !historyError && ownersHistory.length ? (
         <div className="units-v3-history-list">
           {ownersHistory.map((owner) => {
@@ -329,10 +370,23 @@ export function UnitDetailDrawer({
                   </small>
                 </div>
                 <div className="units-v3-history-list__badges">
-                  {owner.is_primary_contact ? <Badge tone="info">Contacto principal</Badge> : null}
+                  {owner.is_primary_contact ? (
+                    <Badge tone="info">Responsable principal</Badge>
+                  ) : null}
                   <Badge tone={current ? 'success' : 'neutral'}>
                     {current ? 'Actual' : 'Histórica'}
                   </Badge>
+                  {canMutate && current && !owner.is_primary_contact && currentOwners.length > 1 ? (
+                    <Button
+                      disabled={Boolean(designating)}
+                      onClick={() => void designatePrincipal(owner.id)}
+                      size="sm"
+                      type="button"
+                      variant="secondary"
+                    >
+                      {designating === owner.id ? 'Designando…' : 'Designar responsable principal'}
+                    </Button>
+                  ) : null}
                 </div>
               </article>
             );

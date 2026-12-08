@@ -50,6 +50,7 @@ import { peopleRelationshipRoutes } from './people-relationships-routes';
 import { recurringDuesRoutes } from './recurring-dues-routes';
 import { receivablesC2Routes } from './receivables-c2-routes';
 import { unitsDirectoryRoutes } from './units-directory-routes';
+import { c3RolesRoutes } from './c3-roles-routes';
 import { tenancyRoutes } from './tenancy-routes';
 import { withinRateLimit } from './http-security';
 import { attachPaymentActorNames } from './payment-actor-names';
@@ -102,6 +103,7 @@ app.route('/v1/condominiums', recurringDuesRoutes);
 // Before the generic /receivables/:receivableId route below, so its static paths win.
 app.route('/v1/condominiums', receivablesC2Routes);
 app.route('/v1/condominiums', unitsDirectoryRoutes);
+app.route('/v1/condominiums', c3RolesRoutes);
 registerPaymentAgreementRoutes(app.basePath('/v1/condominiums'));
 const rest = (
   c: Context<{ Bindings: Bindings; Variables: Variables }>,

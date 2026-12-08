@@ -37,6 +37,12 @@ c2_present() {
 if [[ "${MODE}" == "success" ]]; then
   [[ "$(psql_exec -c "select count(*) from public.receivable_ledger_entries where credit_application_id is not null;")" == "0" ]] \
     || { echo 'C2 rollback: success rehearsal needs a database without posted applications' >&2; exit 1; }
+  # Releases roll back newest first: with Release C3 applied on top, C3 is rolled back before C2,
+  # and `supabase migration up` below re-applies both in order.
+  if [[ "$(psql_exec -c "select to_regclass('public.person_capability_grants') is not null;")" == "t" ]]; then
+    psql_exec < "${ROOT}/scripts/release/release-c3-rollback.sql"
+    echo 'C2 rollback: Release C3 rolled back first.'
+  fi
   psql_exec < "${ROLLBACK}"
   [[ "$(c2_present)" == "f" ]] || { echo 'C2 rollback: C2 tables still present' >&2; exit 1; }
   if psql_exec -c "select pg_get_functiondef('public.reverse_payment(uuid,uuid,text)'::regprocedure);" | grep -q 'payment_credit_already_applied'; then

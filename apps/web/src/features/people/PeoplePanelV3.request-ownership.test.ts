@@ -1173,7 +1173,7 @@ describe('PeoplePanelV3 request ownership', () => {
     expect(host.querySelector('[role="dialog"]')).not.toBeNull();
     click('Request relationship close');
     await flush();
-    expect(host.textContent).toContain('test ownership dejará de estar activa');
+    expect(host.textContent).toContain('test ownership dejará de dar acceso en este momento');
     click('Close relationship drawer');
     await flush();
     expect(host.textContent).not.toContain('Relationship drawer');

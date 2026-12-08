@@ -26,6 +26,7 @@ import { supportsBuildingStructure } from '../lib/unit-domain';
 import type { PropertyTopology } from '../lib/unit-domain';
 import { APP_ROUTES } from '../navigation';
 import type { AppRoute } from '../navigation';
+import { BoardRosterSection } from '../features/people/BoardRosterSection';
 import '../community.css';
 
 type CommunityData = {
@@ -251,6 +252,14 @@ export function CommunityPage({ condominiumId, condominiumName, session, onNavig
           value={String(data.people.length - stats.peopleWithBoth)}
         />
       </section>
+
+      {manage ? (
+        <BoardRosterSection
+          condominiumId={condominiumId}
+          propertyTopology={data.propertyTopology}
+          session={session}
+        />
+      ) : null}
 
       <section className="community-grid">
         <Surface className="community-panel community-buildings-panel">

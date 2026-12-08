@@ -14,6 +14,7 @@ export const condominiumRelationshipLabels: Record<CondominiumRelationshipType, 
   representative: 'Representante legal',
   emergency_contact: 'Contacto de emergencia',
   other: 'Otra relación',
+  household_responsible: 'Responsable del hogar',
 };
 
 export const occupancyLabels: Record<Occupancy['occupancy_type'], string> = {

@@ -28,7 +28,7 @@ jobs:
           fi
           git fetch --no-tags origin "$GITHUB_BASE_REF"
           CHANGED=$(git diff --name-only "origin/$GITHUB_BASE_REF"...HEAD)
-          if echo "$CHANGED" | grep -qE '^(supabase/|\.github/workflows/supabase-tests\.yml|scripts/pre-launch-production-reset\.sh|scripts/release/reset-rehearsal-fixture\.sql|scripts/release/release-c2-rollback\.sql)'; then
+          if echo "$CHANGED" | grep -qE '^(supabase/|\.github/workflows/supabase-tests\.yml|scripts/pre-launch-production-reset\.sh|scripts/release/reset-rehearsal-fixture\.sql|scripts/release/release-c2-rollback\.sql|scripts/release/release-c3-rollback\.sql)'; then
             echo 'relevant=true' >> "$GITHUB_OUTPUT"
           else
             echo 'relevant=false' >> "$GITHUB_OUTPUT"
@@ -59,9 +59,23 @@ jobs:
         if: ${{ !cancelled() && steps.scope.outputs.relevant == 'true' }}
         run: |
           [ -f supabase-test-db.log ] || exit 0
-          echo "::notice title=pgTAP::$(grep -E '^(Files=|Result:)|hab515_c2_' supabase-test-db.log | sed ':a;N;$!ba;s/\n/%0A/g')"
+          echo "::notice title=pgTAP::$(grep -E '^(Files=|Result:)|hab515_c[23]_' supabase-test-db.log | sed ':a;N;$!ba;s/\n/%0A/g')"
           FAILED="$(grep -E '^not ok|Failed test|^# +(got|expected)' supabase-test-db.log | head -40 | sed ':a;N;$!ba;s/\n/%0A/g')"
           [ -z "$FAILED" ] || echo "::warning title=pgTAP failures::$FAILED"
+
+      # Epic #515 Release C3. Releases roll back newest first: C3 is rehearsed on the clean post-pgTAP
+      # schema and re-applied before the C2 rehearsal (which rolls C3 back again before C2); the C3
+      # refusal runs last, once C3 data exists.
+      - name: Rehearse the C3 emergency rollback and C2 schema compatibility
+        if: ${{ !cancelled() && steps.scope.outputs.relevant == 'true' }}
+        run: |
+          set -o pipefail
+          if bash supabase/tests/hab515_c3_rollback_rehearsal.sh success 2>&1 | tee c3-rollback-success.log; then
+            echo "::notice title=c3-rollback-success.log::$(grep -E 'ok|C3 ' c3-rollback-success.log | sed ':a;N;$!ba;s/\n/%0A/g')"
+          else
+            echo "::error title=c3-rollback-success.log::$(tail -n 60 c3-rollback-success.log | sed ':a;N;$!ba;s/\n/%0A/g')"
+            exit 1
+          fi
 
       # Epic #515 Release C2. Order matters: the rollback is rehearsed on the clean post-pgTAP
       # database (no posted applications), C2 is re-applied and checked to be a superset of the C1
@@ -97,6 +111,17 @@ jobs:
             echo "::notice title=c2-rollback-refusal.log::$(grep -E 'ok|C2 ' c2-rollback-refusal.log | sed ':a;N;$!ba;s/\n/%0A/g')"
           else
             echo "::error title=c2-rollback-refusal.log::$(tail -n 60 c2-rollback-refusal.log | sed ':a;N;$!ba;s/\n/%0A/g')"
+            exit 1
+          fi
+
+      - name: Rehearse the C3 rollback refusal once C3 data exists
+        if: ${{ !cancelled() && steps.scope.outputs.relevant == 'true' }}
+        run: |
+          set -o pipefail
+          if bash supabase/tests/hab515_c3_rollback_rehearsal.sh refusal 2>&1 | tee c3-rollback-refusal.log; then
+            echo "::notice title=c3-rollback-refusal.log::$(grep -E 'ok|C3 ' c3-rollback-refusal.log | sed ':a;N;$!ba;s/\n/%0A/g')"
+          else
+            echo "::error title=c3-rollback-refusal.log::$(tail -n 60 c3-rollback-refusal.log | sed ':a;N;$!ba;s/\n/%0A/g')"
             exit 1
           fi
 
@@ -140,6 +165,8 @@ jobs:
             c2-rollback-success.log
             c2-concurrency.log
             c2-rollback-refusal.log
+            c3-rollback-success.log
+            c3-rollback-refusal.log
             reset-rehearsal.log
           if-no-files-found: ignore
 

@@ -149,12 +149,14 @@ jobs:
         run: npm --prefix e2e run test:financial -- --reporter=github,json
 
       # Per-test evidence readable from the annotations: the Release C2 write journey (proposal,
-      # independent approval, reversal) and workspaces must pass on their first attempt.
+      # independent approval, reversal) and workspaces, and the Release C3 roles journey
+      # (capabilities, immediate revocation, board, single home) must pass on their first attempt.
       - name: Report Release C2 E2E evidence
         if: ${{ !cancelled() && steps.scope.outputs.relevant == 'true' }}
         run: |
           node e2e/scripts/report-e2e-results.mjs "$RUNNER_TEMP/financial-e2e.json" 'Financial E2E'
           node e2e/scripts/report-e2e-results.mjs "$RUNNER_TEMP/financial-e2e.json" 'Release C2 E2E' '^financial-release-c2-'
+          node e2e/scripts/report-e2e-results.mjs "$RUNNER_TEMP/financial-e2e.json" 'Release C3 E2E' '^financial-release-c3-'
 
       # A test that silently starts skipping must be classified in e2e/release-a/coverage.json.
       - name: Classify skipped financial tests

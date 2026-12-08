@@ -68,6 +68,19 @@ Correcciones del fundador tras la auditoría de Codex del PR #638 (30 de noviemb
   - Pagos ya pendientes de aprobación al introducir esta regla: la condición se inicializa con la evidencia registrada: el historial auditado de cambios de rol, suspensiones y retiros del equipo y las fechas de incorporación (primera incorporación al equipo, creación de la membresía e invitaciones aceptadas, que no dejan evento de equipo); si no hay nada registrado después del registro del pago, se usa el rol vigente al migrar (alternativa documentada). Los pagos finalizados, los recibos y el ledger no se modifican. Si faltara la condición, la regla falla en cerrado y nunca usa el rol actual.
 - Reglas 2 y 4: si existe un revisor de pagos elegible (distinto del autor), el pago registrado por un administrador debe aprobarlo un revisor distinto del autor, no otro administrador. Para los pagos de residentes y de otros roles se mantiene que, con un revisor, solo queda bloqueado el autor.
 
+## Roles, permisos y delegaciones (Release C3)
+
+Decisiones del fundador del 8 de diciembre de 2026 (Epic #515, puntos 15, 16, 19 a 23; #597):
+
+- **D1:** cerrar un vínculo revoca su acceso de inmediato y registra la fecha y la hora. Se conservan los permisos que correspondan a otros vínculos vigentes.
+- **D2:** el voto está asociado a la unidad, respetando la ponderación y la elegibilidad. Se preservan los votos emitidos, los traspasos no duplican votos y se mantienen el quórum y el historial.
+- **D3:** la participación es como máximo del 100%. Los porcentajes desconocidos o incompletos se permiten con advertencia, sin bloquear.
+- **D4:** roles fijos y un catálogo cerrado de capacidades adicionales por persona, periodo y alcance, validado en el servidor. Se prohíbe el escalamiento de privilegios y se preserva la aprobación financiera independiente.
+- **D5:** una Junta por condominio y representantes por edificio cuando corresponda, sin acceso financiero implícito. Los modelos autónomo, híbrido y centralizado quedan diferidos.
+- **D6:** la casa individual no tiene Junta ni torres. El propietario la administra, se designa un responsable principal cuando hay copropiedad y se pueden delegar capacidades limitadas a responsables del hogar.
+
+Detalle de implementación y reversión: `docs/release/RELEASE-C3-MIGRATIONS-AND-ROLLBACK.md`.
+
 ## Stack
 
 - Aplicación web: React + Vite + TypeScript
