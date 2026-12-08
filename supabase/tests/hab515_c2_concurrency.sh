@@ -20,6 +20,9 @@ psql_exec() {
 ORG='51510000-0000-4000-8000-000000000001'
 CONDO='51520000-0000-4000-8000-000000000001'
 UNIT='51530000-0000-4000-8000-000000000001'
+# Two more units of the same condominium for the cross-unit idempotency race (case 2b).
+UNIT2='51530000-0000-4000-8000-000000000002'
+UNIT3='51530000-0000-4000-8000-000000000003'
 METHOD='51540000-0000-4000-8000-000000000001'
 CONCEPT='51550000-0000-4000-8000-000000000001'
 PERSON='51560000-0000-4000-8000-000000000001'
@@ -122,12 +125,16 @@ insert into public.condominium_memberships(condominium_id, user_id, role) values
   ('${CONDO}', '${ACCOUNTANT}', 'accountant'),
   ('${CONDO}', '${REVIEWER}', 'payment_reviewer'),
   ('${CONDO}', '${OWNER}', 'owner');
-insert into public.units(id, condominium_id, code, type, created_by)
-  values ('${UNIT}', '${CONDO}', 'C2-1', 'apartment', '${ADMIN}');
+insert into public.units(id, condominium_id, code, type, created_by) values
+  ('${UNIT}', '${CONDO}', 'C2-1', 'apartment', '${ADMIN}'),
+  ('${UNIT2}', '${CONDO}', 'C2-2', 'apartment', '${ADMIN}'),
+  ('${UNIT3}', '${CONDO}', 'C2-3', 'apartment', '${ADMIN}');
 insert into public.people(id, condominium_id, auth_user_id, first_name, last_name, created_by)
   values ('${PERSON}', '${CONDO}', '${OWNER}', 'Owner', 'C2', '${ADMIN}');
-insert into public.unit_owners(unit_id, person_id, starts_at, ends_at, created_by)
-  values ('${UNIT}', '${PERSON}', current_date, null, '${ADMIN}');
+insert into public.unit_owners(unit_id, person_id, starts_at, ends_at, created_by) values
+  ('${UNIT}', '${PERSON}', current_date, null, '${ADMIN}'),
+  ('${UNIT2}', '${PERSON}', current_date, null, '${ADMIN}'),
+  ('${UNIT3}', '${PERSON}', current_date, null, '${ADMIN}');
 insert into public.condominium_payment_methods(
   id, condominium_id, method_type, display_name, currency_code, requires_reference, requires_proof, is_active, created_by
 ) values ('${METHOD}', '${CONDO}', 'cash', 'Cash USD', 'USD', false, false, true, '${ADMIN}');
@@ -137,21 +144,36 @@ SQL
 
 as_user "${ADMIN}" "
 select public.create_receivable_item('${CONDO}','${UNIT}','${CONCEPT}','C2C charge 1',20.00,'USD',current_date-30,current_date-20);
-select public.create_receivable_item('${CONDO}','${UNIT}','${CONCEPT}','C2C charge 2',20.00,'USD',current_date,current_date+10);" >/dev/null
+select public.create_receivable_item('${CONDO}','${UNIT}','${CONCEPT}','C2C charge 2',20.00,'USD',current_date,current_date+10);
+select public.create_receivable_item('${CONDO}','${UNIT2}','${CONCEPT}','C2C unit 2 charge',10.00,'USD',current_date,current_date+10);
+select public.create_receivable_item('${CONDO}','${UNIT3}','${CONCEPT}','C2C unit 3 charge',10.00,'USD',current_date,current_date+10);" >/dev/null
 as_user "${OWNER}" "
 select public.create_payment_draft('${CONDO}','${UNIT}','${METHOD}',null,current_date,30.00,'USD','Owner C2',null,null,'c2c-pay-30');
-select public.submit_payment('${CONDO}',(select id from public.payments where idempotency_key='c2c-pay-30'));" >/dev/null
+select public.submit_payment('${CONDO}',(select id from public.payments where idempotency_key='c2c-pay-30'));
+select public.create_payment_draft('${CONDO}','${UNIT2}','${METHOD}',null,current_date,10.00,'USD','Owner C2',null,null,'c2c-pay-u2-10');
+select public.submit_payment('${CONDO}',(select id from public.payments where idempotency_key='c2c-pay-u2-10'));
+select public.create_payment_draft('${CONDO}','${UNIT3}','${METHOD}',null,current_date,10.00,'USD','Owner C2',null,null,'c2c-pay-u3-10');
+select public.submit_payment('${CONDO}',(select id from public.payments where idempotency_key='c2c-pay-u3-10'));" >/dev/null
 as_user "${ACCOUNTANT}" "
-select public.approve_payment('${CONDO}',(select id from public.payments where idempotency_key='c2c-pay-30'),'[]'::jsonb);" >/dev/null
+select public.approve_payment('${CONDO}',(select id from public.payments where idempotency_key='c2c-pay-30'),'[]'::jsonb);
+select public.approve_payment('${CONDO}',(select id from public.payments where idempotency_key='c2c-pay-u2-10'),'[]'::jsonb);
+select public.approve_payment('${CONDO}',(select id from public.payments where idempotency_key='c2c-pay-u3-10'),'[]'::jsonb);" >/dev/null
 
 ITEM1="$(psql_exec -c "select id from public.receivable_items where description='C2C charge 1';")"
 ITEM2="$(psql_exec -c "select id from public.receivable_items where description='C2C charge 2';")"
+ITEM_U2="$(psql_exec -c "select id from public.receivable_items where description='C2C unit 2 charge';")"
+ITEM_U3="$(psql_exec -c "select id from public.receivable_items where description='C2C unit 3 charge';")"
 POOL="$(psql_exec -c "select public.unit_available_credit('${UNIT}','USD');")"
 [[ "${POOL}" == "30.00" ]] || fail "expected 30.00 of credit, found ${POOL}"
+# proposal ITEM AMOUNT KEY [UNIT]
 proposal() {
   printf "select public.propose_credit_application('%s','%s','USD',jsonb_build_array(jsonb_build_object('receivable_item_id','%s','receivable_amount','%s')),'%s')" \
-    "${CONDO}" "${UNIT}" "$1" "$2" "$3"
+    "${CONDO}" "${4:-${UNIT}}" "$1" "$2" "$3"
 }
+for unit in "${UNIT2}" "${UNIT3}"; do
+  [[ "$(psql_exec -c "select public.unit_available_credit('${unit}','USD');")" == "10.00" ]] \
+    || fail "expected 10.00 of credit on unit ${unit}"
+done
 
 # ----------------------------------------- 1. two proposals cannot commit the same credit twice
 start_session a1 "${ACCOUNTANT}" "$(proposal "${ITEM1}" 20.00 c2c-key-a);" 6
@@ -182,6 +204,28 @@ grep -q 'idempotency key reused with different request' "${LOG_DIR}/c2.log" || f
 [[ "$(psql_exec -c "select count(*) from public.credit_application_proposals where idempotency_key='c2c-key-same';")" == "1" ]] \
   || fail 'the key must map to exactly one proposal'
 echo 'case 2 ok: one proposal per key; same request returned, different request refused'
+
+# ------------- 2b. the same key from two sessions on two different units of the same condominium
+# The unit locks do not serialize these two (different rows): the unique (condominium, key) index
+# does. B must wait on A's uncommitted proposal, then be refused as a different request.
+start_session a2b "${ACCOUNTANT}" "$(proposal "${ITEM_U2}" 10.00 c2c-key-cross "${UNIT2}");" 6
+wait_for_hold a2b
+start_session b2b "${ACCOUNTANT}" "$(proposal "${ITEM_U3}" 10.00 c2c-key-cross "${UNIT3}") /* c2_probe_b2b */;"
+wait_for_lock_wait c2_probe_b2b
+finish a2b; finish b2b
+grep -q 'ERROR' "${LOG_DIR}/a2b.log" && fail 'the first cross-unit proposal should have succeeded'
+grep -q 'idempotency key reused with different request' "${LOG_DIR}/b2b.log" \
+  || fail 'the same key on another unit must be refused as a different request'
+[[ "$(psql_exec -c "select count(*) || ':' || min(unit_id::text) from public.credit_application_proposals where condominium_id='${CONDO}' and idempotency_key='c2c-key-cross';")" == "1:${UNIT2}" ]] \
+  || fail 'the key must map to exactly one proposal, on the first unit'
+[[ "$(psql_exec -c "select count(*) from public.credit_applications where unit_id='${UNIT3}';")" == "0" ]] \
+  || fail 'the refused request must leave nothing on the second unit'
+[[ "$(psql_exec -c "select count(*) from public.credit_application_proposals where unit_id='${UNIT3}';")" == "0" ]] \
+  || fail 'the refused request must not create a proposal on the second unit'
+# The refusal is the key alone: the same request under its own key is accepted.
+as_user "${ACCOUNTANT}" "$(proposal "${ITEM_U3}" 10.00 c2c-key-cross-u3 "${UNIT3}");" >"${LOG_DIR}/d2b.log" 2>&1 \
+  || fail 'the second unit request under its own key should be accepted'
+echo 'case 2b ok: same key on two units at once; one proposal, the incompatible request refused'
 
 # ------------------------------- 3. approving twice at once consumes the credit only once
 PROPOSAL_A="$(psql_exec -c "select id from public.credit_application_proposals where idempotency_key='c2c-key-a';")"

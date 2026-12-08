@@ -14,8 +14,12 @@
 ## Validación
 
 - **pgTAP:**
-  - `supabase/tests/hab515_c2_credit_receivables_treasury.sql` (45 aserciones): aplicación de saldo, aprobación independiente, prohibición de autoaprobación con beneficio propio, doble consumo, reversos, CxC por rol, recordatorios, conciliaciones cerradas y libro auxiliar.
+  - `supabase/tests/hab515_c2_credit_receivables_treasury.sql` (66 aserciones): aplicación de saldo, idempotencia, aprobación independiente, prohibición de autoaprobación con beneficio propio, doble consumo, invariantes medidos contra el estado previo (banco, pagos, recibos, deuda, saldo y asientos compensatorios), multimoneda revalidada al aprobar (política, monedas, vigencia, redondeo y reversos en ambas monedas), CxC por rol, recordatorios, conciliaciones cerradas y libro auxiliar.
   - `hab_sec_009_rls_bypass_class.sql`: registra las 14 funciones nuevas con su base de autorización.
+- **Concurrencia con dos sesiones reales** (`supabase/tests/hab515_c2_concurrency.sh`, job Supabase DB Tests): propuestas sobre el mismo saldo, misma clave en la misma unidad y en dos unidades distintas del condominio, aprobaciones simultáneas, reverso de pago contra aplicación y los dos órdenes de cierre de Tesorería.
+- **Reversión de emergencia** (`supabase/tests/hab515_c2_rollback_rehearsal.sh`): éxito sin aplicaciones (y reaplicación de C2 sin perder firmas ni columnas de C1) y rechazo con aplicaciones contabilizadas.
+- **Compatibilidad operativa de C1** (`e2e/scripts/run-base-financial-suite.sh`, job Financial E2E): el Worker, la web, el fixture y las pruebas financieras de la rama base se ejecutan sobre el esquema de C2.
+- **E2E de escritura** (`financial-release-c2-credit-application.spec.ts`): propuesta por el Worker, aprobación independiente y reverso, con invariantes leídos de la base de datos.
 - **API y web:** pruebas de rutas y recorridos (`receivables-c2-routes.test.ts` y `release-c2-journeys.dom.test.tsx`).
 
 ## Reversión

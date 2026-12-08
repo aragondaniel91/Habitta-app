@@ -54,27 +54,51 @@ jobs:
           set -o pipefail
           SUPABASE_INTERNAL_IMAGE_REGISTRY=docker.io supabase test db 2>&1 | tee supabase-test-db.log
 
+      # Evidence readable from the annotations: the pgTAP totals, the C2 file and any failed test.
+      - name: Report pgTAP evidence
+        if: ${{ !cancelled() && steps.scope.outputs.relevant == 'true' }}
+        run: |
+          [ -f supabase-test-db.log ] || exit 0
+          echo "::notice title=pgTAP::$(grep -E '^(Files=|Result:)|hab515_c2_' supabase-test-db.log | sed ':a;N;$!ba;s/\n/%0A/g')"
+          FAILED="$(grep -E '^not ok|Failed test|^# +(got|expected)' supabase-test-db.log | head -40 | sed ':a;N;$!ba;s/\n/%0A/g')"
+          [ -z "$FAILED" ] || echo "::warning title=pgTAP failures::$FAILED"
+
       # Epic #515 Release C2. Order matters: the rollback is rehearsed on the clean post-pgTAP
       # database (no posted applications), C2 is re-applied and checked to be a superset of the C1
       # schema, the two-session concurrency cases then post real applications, and the rollback
       # must refuse to run on that history.
       - name: Rehearse the C2 emergency rollback and C1 schema compatibility
-        if: steps.scope.outputs.relevant == 'true'
+        if: ${{ !cancelled() && steps.scope.outputs.relevant == 'true' }}
         run: |
           set -o pipefail
-          bash supabase/tests/hab515_c2_rollback_rehearsal.sh success 2>&1 | tee c2-rollback-success.log
+          if bash supabase/tests/hab515_c2_rollback_rehearsal.sh success 2>&1 | tee c2-rollback-success.log; then
+            echo "::notice title=c2-rollback-success.log::$(grep -E 'ok|C2 ' c2-rollback-success.log | sed ':a;N;$!ba;s/\n/%0A/g')"
+          else
+            echo "::error title=c2-rollback-success.log::$(tail -n 60 c2-rollback-success.log | sed ':a;N;$!ba;s/\n/%0A/g')"
+            exit 1
+          fi
 
       - name: Run C2 credit and treasury concurrency with two real sessions
-        if: steps.scope.outputs.relevant == 'true'
+        if: ${{ !cancelled() && steps.scope.outputs.relevant == 'true' }}
         run: |
           set -o pipefail
-          bash supabase/tests/hab515_c2_concurrency.sh 2>&1 | tee c2-concurrency.log
+          if bash supabase/tests/hab515_c2_concurrency.sh 2>&1 | tee c2-concurrency.log; then
+            echo "::notice title=c2-concurrency.log::$(grep -E 'ok|C2 ' c2-concurrency.log | sed ':a;N;$!ba;s/\n/%0A/g')"
+          else
+            echo "::error title=c2-concurrency.log::$(tail -n 60 c2-concurrency.log | sed ':a;N;$!ba;s/\n/%0A/g')"
+            exit 1
+          fi
 
       - name: Rehearse the C2 rollback refusal once applications are posted
-        if: steps.scope.outputs.relevant == 'true'
+        if: ${{ !cancelled() && steps.scope.outputs.relevant == 'true' }}
         run: |
           set -o pipefail
-          bash supabase/tests/hab515_c2_rollback_rehearsal.sh refusal 2>&1 | tee c2-rollback-refusal.log
+          if bash supabase/tests/hab515_c2_rollback_rehearsal.sh refusal 2>&1 | tee c2-rollback-refusal.log; then
+            echo "::notice title=c2-rollback-refusal.log::$(grep -E 'ok|C2 ' c2-rollback-refusal.log | sed ':a;N;$!ba;s/\n/%0A/g')"
+          else
+            echo "::error title=c2-rollback-refusal.log::$(tail -n 60 c2-rollback-refusal.log | sed ':a;N;$!ba;s/\n/%0A/g')"
+            exit 1
+          fi
 
       - name: Run HAB-322 cross-tenant concurrency regression
         if: steps.scope.outputs.relevant == 'true'

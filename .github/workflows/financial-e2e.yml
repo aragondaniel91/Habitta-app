@@ -39,6 +39,10 @@ jobs:
             exit 0
           fi
           CHANGED=$(git diff --name-only "origin/$GITHUB_BASE_REF"...HEAD)
+          # A schema change must keep the base branch's code working on it (edge rollback).
+          if echo "$CHANGED" | grep -qE '^supabase/migrations/'; then
+            echo 'schema=true' >> "$GITHUB_OUTPUT"
+          fi
           if echo "$CHANGED" | grep -qE '^(e2e/|supabase/|apps/api/|packages/|apps/web/src/features/payments/|apps/web/src/features/receivables/|apps/web/src/pages/Payments|apps/web/src/pages/AdminPaymentsPage\.tsx|apps/web/src/pages/(CommunityDirectory|StructureManagement|Units)Page\.tsx|apps/web/src/features/(people|units)/|apps/web/src/components/ModuleRecoveryBoundary\.tsx|apps/web/src/payments\.css|apps/web/src/pages/ExpensesPage\.tsx|apps/web/src/components/Dialog\.tsx|apps/web/src/components/PageHeader\.tsx|apps/web/src/page-header\.css|apps/web/src/ux-contract\.css|\.github/workflows/financial-e2e\.yml)'; then
             echo 'relevant=true' >> "$GITHUB_OUTPUT"
           else
@@ -144,6 +148,14 @@ jobs:
           PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/financial-e2e.json
         run: npm --prefix e2e run test:financial -- --reporter=github,json
 
+      # Per-test evidence readable from the annotations: the Release C2 write journey (proposal,
+      # independent approval, reversal) and workspaces must pass on their first attempt.
+      - name: Report Release C2 E2E evidence
+        if: ${{ !cancelled() && steps.scope.outputs.relevant == 'true' }}
+        run: |
+          node e2e/scripts/report-e2e-results.mjs "$RUNNER_TEMP/financial-e2e.json" 'Financial E2E'
+          node e2e/scripts/report-e2e-results.mjs "$RUNNER_TEMP/financial-e2e.json" 'Release C2 E2E' '^financial-release-c2-'
+
       # A test that silently starts skipping must be classified in e2e/release-a/coverage.json.
       - name: Classify skipped financial tests
         if: ${{ !cancelled() && steps.scope.outputs.relevant == 'true' }}
@@ -194,6 +206,21 @@ jobs:
       - name: Rehearse application rollback for Release A PR 645
         if: ${{ !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.number == 645 && steps.scope.outputs.relevant == 'true' }}
         run: bash scripts/release/release-a-ci-rollback.sh
+
+      # Operational backward compatibility: the base branch's Worker, web app, fixture and financial
+      # specs run against this branch's schema (what production runs after an edge rollback).
+      - name: Run the base branch financial suite on this branch's schema
+        if: ${{ !cancelled() && steps.scope.outputs.schema == 'true' }}
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/base-financial-e2e.json
+        run: bash e2e/scripts/run-base-financial-suite.sh
+
+      - name: Report base-code compatibility evidence
+        if: ${{ !cancelled() && steps.scope.outputs.schema == 'true' }}
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: node e2e/scripts/report-e2e-results.mjs "$RUNNER_TEMP/base-financial-e2e.json" "Base ${BASE_SHA:0:8} code on this schema"
 
       - name: Reset financial fixture
         if: always() && steps.scope.outputs.relevant == 'true'

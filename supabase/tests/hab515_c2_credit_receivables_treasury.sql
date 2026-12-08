@@ -240,23 +240,23 @@ select public.submit_payment('95200000-0000-0000-0000-000000000001',(select id f
 select set_config('request.jwt.claim.sub','95000000-0000-0000-0000-000000000002',true);
 select public.approve_payment('95200000-0000-0000-0000-000000000001',(select id from public.payments where idempotency_key='c2-pay-ves-400'),'[]'::jsonb);
 
-select lives_ok(format($$select public.propose_credit_application('95200000-0000-0000-0000-000000000001','95300000-0000-0000-0000-000000000002','VES',jsonb_build_array(jsonb_build_object('receivable_item_id',%L,'receivable_amount','10.00')),'c2-fx-1')$$,
+select lives_ok(format($$select public.propose_credit_application('95200000-0000-0000-0000-000000000001','95300000-0000-0000-0000-000000000002','VES',jsonb_build_array(jsonb_build_object('receivable_item_id',%L,'receivable_amount','10.00')),'c2-fx-apply-1')$$,
   (select id from public.receivable_items where description='C2 Y usd 10')),
   'accounting proposes paying 10.00 USD from the VES credit');
-select is((select credit_amount::text from public.credit_applications where idempotency_key='c2-fx-1'),'361.01','10.00 / 0.0277 rounds half up to 361.01 VES (currency precision)');
+select is((select credit_amount::text from public.credit_applications where idempotency_key='c2-fx-apply-1'),'361.01','10.00 / 0.0277 rounds half up to 361.01 VES (currency precision)');
 select set_config('request.jwt.claim.sub','95000000-0000-0000-0000-000000000003',true);
-select lives_ok($$select public.approve_credit_application('95200000-0000-0000-0000-000000000001',(select proposal_id from public.credit_applications where idempotency_key='c2-fx-1'))$$,'approved under the current policy and a valid rate');
+select lives_ok($$select public.approve_credit_application('95200000-0000-0000-0000-000000000001',(select proposal_id from public.credit_applications where idempotency_key='c2-fx-apply-1'))$$,'approved under the current policy and a valid rate');
 reset role;
 select is(public.unit_available_credit('95300000-0000-0000-0000-000000000002','VES'),38.99::numeric,'VES credit falls by 361.01; the remainder stays in VES');
 select is(public.receivable_item_outstanding((select id from public.receivable_items where description='C2 Y usd 10')),0.00::numeric,'the USD charge is settled');
 select is(
-  (select string_agg(currency_code || ':' || direction::text || ':' || amount::text, ',' order by currency_code) from public.receivable_ledger_entries where credit_application_id=(select id from public.credit_applications where idempotency_key='c2-fx-1')),
+  (select string_agg(currency_code || ':' || direction::text || ':' || amount::text, ',' order by currency_code) from public.receivable_ledger_entries where credit_application_id=(select id from public.credit_applications where idempotency_key='c2-fx-apply-1')),
   'USD:credit:10.00,VES:debit:361.01','each leg is posted in its own currency');
 set local role authenticated;
-select lives_ok($$select public.reverse_credit_application('95200000-0000-0000-0000-000000000001',(select proposal_id from public.credit_applications where idempotency_key='c2-fx-1'),'Tasa equivocada')$$,'the cross-currency application is reversed');
+select lives_ok($$select public.reverse_credit_application('95200000-0000-0000-0000-000000000001',(select proposal_id from public.credit_applications where idempotency_key='c2-fx-apply-1'),'Tasa equivocada')$$,'the cross-currency application is reversed');
 reset role;
 select is(
-  (select string_agg(currency_code || ':' || direction::text || ':' || amount::text, ',' order by currency_code) from public.receivable_ledger_entries where credit_application_id=(select id from public.credit_applications where idempotency_key='c2-fx-1') and entry_type='reversal'),
+  (select string_agg(currency_code || ':' || direction::text || ':' || amount::text, ',' order by currency_code) from public.receivable_ledger_entries where credit_application_id=(select id from public.credit_applications where idempotency_key='c2-fx-apply-1') and entry_type='reversal'),
   'USD:debit:10.00,VES:credit:361.01','the reversal compensates each currency with its own amount');
 select is(public.unit_available_credit('95300000-0000-0000-0000-000000000002','VES'),400.00::numeric,'VES credit is fully restored');
 set local role authenticated;
@@ -264,16 +264,16 @@ set local role authenticated;
 -- A proposal valid when made cannot be approved once the policy no longer allows conversion.
 select set_config('request.jwt.claim.sub','95000000-0000-0000-0000-000000000002',true);
 select public.propose_credit_application('95200000-0000-0000-0000-000000000001','95300000-0000-0000-0000-000000000002','VES',
-  jsonb_build_array(jsonb_build_object('receivable_item_id',(select id from public.receivable_items where description='C2 Y usd 10'),'receivable_amount','10.00')),'c2-fx-2');
+  jsonb_build_array(jsonb_build_object('receivable_item_id',(select id from public.receivable_items where description='C2 Y usd 10'),'receivable_amount','10.00')),'c2-fx-apply-2');
 select set_config('request.jwt.claim.sub','95000000-0000-0000-0000-000000000001',true);
 select public.configure_condominium_currency_policy('95200000-0000-0000-0000-000000000001','USD',array['USD','VES'],'disabled','BCV',7::smallint);
 select set_config('request.jwt.claim.sub','95000000-0000-0000-0000-000000000003',true);
-select throws_ok($$select public.approve_credit_application('95200000-0000-0000-0000-000000000001',(select proposal_id from public.credit_applications where idempotency_key='c2-fx-2'))$$,
+select throws_ok($$select public.approve_credit_application('95200000-0000-0000-0000-000000000001',(select proposal_id from public.credit_applications where idempotency_key='c2-fx-apply-2'))$$,
   'P0001','currency conversion disabled','approval revalidates the current conversion policy');
 select set_config('request.jwt.claim.sub','95000000-0000-0000-0000-000000000001',true);
 select public.configure_condominium_currency_policy('95200000-0000-0000-0000-000000000001','USD',array['USD'],'approved_rates_only','BCV',7::smallint);
 select set_config('request.jwt.claim.sub','95000000-0000-0000-0000-000000000003',true);
-select throws_ok($$select public.approve_credit_application('95200000-0000-0000-0000-000000000001',(select proposal_id from public.credit_applications where idempotency_key='c2-fx-2'))$$,
+select throws_ok($$select public.approve_credit_application('95200000-0000-0000-0000-000000000001',(select proposal_id from public.credit_applications where idempotency_key='c2-fx-apply-2'))$$,
   'P0001','currency conversion disabled','approval revalidates the accepted currencies');
 
 -- A rate that expires between proposal and approval is refused.
@@ -281,7 +281,7 @@ select set_config('request.jwt.claim.sub','95000000-0000-0000-0000-000000000001'
 select public.configure_condominium_currency_policy('95200000-0000-0000-0000-000000000001','USD',array['USD','VES'],'approved_rates_only','BCV',7::smallint);
 select public.configure_currency_rate_rule('95200000-0000-0000-0000-000000000001','VES','BCV',0::smallint);
 select set_config('request.jwt.claim.sub','95000000-0000-0000-0000-000000000003',true);
-select throws_ok($$select public.approve_credit_application('95200000-0000-0000-0000-000000000001',(select proposal_id from public.credit_applications where idempotency_key='c2-fx-2'))$$,
+select throws_ok($$select public.approve_credit_application('95200000-0000-0000-0000-000000000001',(select proposal_id from public.credit_applications where idempotency_key='c2-fx-apply-2'))$$,
   'P0001','approved exchange rate expired','a rate older than the configured validity is refused at approval');
 reset role;
 select is(public.unit_available_credit('95300000-0000-0000-0000-000000000002','VES'),400.00::numeric,'refused approvals move nothing');
