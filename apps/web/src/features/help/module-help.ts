@@ -218,6 +218,43 @@ export const MODULE_HELP: ModuleHelpByRoute = {
     permissions:
       'Los roles de gestión pueden crear y actualizar mantenimiento; junta y contabilidad pueden tener acceso de consulta o a evidencia según autorización.',
   },
+  receivables: {
+    topicId: 'module-help.receivables',
+    contentVersion: MODULE_HELP_CONTENT_VERSION,
+    purpose:
+      'Gestiona la cartera de cuentas por cobrar: deuda bruta, aplicaciones, deuda pendiente, antigüedad y saldos a favor por unidad y por persona, con cobranza y aplicación controlada de saldos.',
+    actions: [
+      'Revisar la cartera por moneda, por unidad y por titular sin mezclar monedas.',
+      'Proponer, aprobar o reversar la aplicación de un saldo a favor a cargos pendientes.',
+      'Enviar recordatorios y abrir los cargos, pagos o acuerdos de una unidad.',
+    ],
+    steps: [
+      'Elige la moneda arriba; todas las cifras de la vista pertenecen a esa moneda.',
+      'En Resumen pulsa Deuda vencida para ver las unidades en mora, o Créditos disponibles para ir a Saldos a favor.',
+      'En Por unidad usa Ver detalle para revisar la posición de una unidad y sus accesos a cargos y pagos.',
+      'Para aplicar un saldo pulsa Aplicar saldo a favor: Habitta sugiere empezar por el cargo vencido más antiguo y puedes ajustar los importes.',
+      'La propuesta queda Pendiente de aprobación; otra persona autorizada la aprueba en Saldos a favor.',
+      'Si una aplicación fue un error, pulsa Reversar y documenta el motivo: el saldo vuelve a estar disponible.',
+    ],
+    beforeConfirm: [
+      'Confirma unidad, moneda e importes: aplicar un saldo no registra un ingreso nuevo ni un movimiento bancario.',
+      'No apruebes aplicaciones sobre unidades de las que eres propietario u ocupante; Habitta lo impide.',
+    ],
+    result: [
+      'Al aprobarse, el saldo a favor baja y los cargos elegidos quedan saldados o reducidos, con trazabilidad.',
+      'Los recordatorios llegan a los responsables financieros de la unidad una vez por cargo y día.',
+    ],
+    troubleshooting: [
+      'Si no puedes proponer un importe, revisa que no supere el saldo disponible menos lo comprometido en propuestas pendientes.',
+      'Si un pago no se puede reversar porque su saldo ya se aplicó, reversa primero esa aplicación.',
+    ],
+    tips: [
+      'La junta ve solo los totales; el detalle por unidad y persona es para administración y contabilidad.',
+      'Usa Por persona para hablar con un propietario de todas sus unidades a la vez.',
+    ],
+    permissions:
+      'Administración y contabilidad proponen aplicaciones y envían recordatorios; la revisión de pagos aprueba; la junta solo consulta totales.',
+  },
   fees: {
     topicId: 'module-help.fees',
     contentVersion: MODULE_HELP_CONTENT_VERSION,

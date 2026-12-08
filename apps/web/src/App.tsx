@@ -114,6 +114,11 @@ const PaymentsPage = lazy(() =>
 const ReceivablesPage = lazy(() =>
   import('./pages/ReceivablesPage').then((module) => ({ default: module.ReceivablesPage })),
 );
+const ReceivablesPortfolioPage = lazy(() =>
+  import('./pages/ReceivablesPortfolioPage').then((module) => ({
+    default: module.ReceivablesPortfolioPage,
+  })),
+);
 const ReportsPage = lazy(() =>
   import('./pages/ReportsPage').then((module) => ({ default: module.ReportsPage })),
 );
@@ -599,6 +604,18 @@ function HabittaApp() {
         condominiumName={condominiumName}
         onOpenPerson={(personId) => navigateDirectory('people', personId)}
         onOpenUnit={(unitId) => navigateDirectory('units', unitId)}
+        session={session}
+      />
+    );
+  } else if (activeRoute.key === 'receivables') {
+    page = (
+      <ReceivablesPortfolioPage
+        condominiumId={selectedCondominiumId}
+        condominiumName={condominiumName}
+        onOpenPerson={(personId) => navigateDirectory('people', personId)}
+        onOpenUnit={(unitId) => navigateDirectory('units', unitId)}
+        onOpenUnitCharges={canOpenReceivables ? navigateToReceivablesForUnit : undefined}
+        onOpenUnitPayments={canOpenPayments ? navigateToPaymentsForUnit : undefined}
         session={session}
       />
     );

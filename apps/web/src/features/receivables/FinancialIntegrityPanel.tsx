@@ -5,6 +5,7 @@ import { FormActions, FormGrid } from '../../components/FormLayout';
 import { Badge, Button, Field, Select } from '../../components/ui';
 import { apiRequest } from '../../lib/api';
 import { formatDashboardDate } from '../../lib/dashboard';
+import { CurrencyRateRulesCard } from './CurrencyRateRulesCard';
 
 type CurrencyPolicy = {
   condominium_id: string;
@@ -503,6 +504,11 @@ export function FinancialIntegrityPanel({ condominiumId, session }: Props) {
           ))}
         </div>
       ) : null}
+      <CurrencyRateRulesCard
+        acceptedCurrencies={normalizedAccepted}
+        condominiumId={condominiumId}
+        session={session}
+      />
     </section>
   );
 }

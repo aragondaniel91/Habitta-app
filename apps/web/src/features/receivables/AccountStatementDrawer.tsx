@@ -173,6 +173,11 @@ function movementLabel(movement: StatementMovement) {
       return isUnappliedPaymentCredit(movement) ? 'Crédito sin aplicar' : 'Pago aplicado';
     case 'late_fee_charge':
       return 'Recargo por mora';
+    // Epic #515 point 13: credit moved from the unit's balance to a charge; not a new payment.
+    case 'credit_application':
+      return movement.receivable_item_id === null
+        ? 'Saldo a favor utilizado'
+        : 'Saldo a favor aplicado';
     case 'reversal':
       return movement.debit != null ? 'Reversión (débito)' : 'Reversión (crédito)';
     default:
@@ -196,6 +201,10 @@ function movementSummaryCategory(movement: StatementMovement) {
         : { key: 'payment_credit', label: 'Pagos aplicados' };
     case 'late_fee_charge':
       return { key: 'late_fee_charge', label: 'Recargos por mora' };
+    case 'credit_application':
+      return movement.receivable_item_id === null
+        ? { key: 'credit_application_used', label: 'Saldo a favor utilizado' }
+        : { key: 'credit_application_applied', label: 'Saldo a favor aplicado' };
     case 'reversal':
       return { key: `reversal_${direction}`, label: movementLabel(movement) };
     default:

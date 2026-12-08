@@ -28,6 +28,7 @@ export type AppRoute = {
     | 'maintenance'
     | 'fees'
     | 'payments'
+    | 'receivables'
     | 'treasury'
     | 'expenses'
     | 'budgets'
@@ -172,6 +173,19 @@ export const APP_ROUTES = [
       'owner',
       'tenant',
     ],
+  },
+  {
+    key: 'receivables',
+    path: '/app/receivables',
+    label: 'Cuentas por cobrar',
+    shortLabel: 'CxC',
+    title: 'Cuentas por cobrar',
+    description:
+      'Deuda bruta, aplicaciones, saldos a favor, antigüedad y cobranza por unidad y persona.',
+    section: 'finanzas',
+    icon: ReportsIcon,
+    scope: ['Cartera y antigüedad', 'Saldos a favor', 'Cobranza'],
+    roles: ['condominium_admin', 'accountant', 'payment_reviewer', 'board_member'],
   },
   {
     key: 'treasury',

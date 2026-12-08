@@ -13,6 +13,7 @@ import type {
   Receivable,
 } from '../features/payments/types';
 import { apiRequest } from '../lib/api';
+import { ResidentCreditCard } from '../features/receivables/ResidentCreditCard';
 import { collectAllPages, financialPagePath, mergePageItems, pageInfo } from '../lib/pagination';
 import {
   financialUnitOptions,
@@ -349,6 +350,8 @@ export function ResidentPaymentsPage({ condominiumId, condominiumName, session }
         unitLabels={unitLabels}
         unitOptions={financialUnits}
       />
+
+      <ResidentCreditCard condominiumId={condominiumId} session={session} unitLabels={unitLabels} />
 
       {wizardOpen && payableUnits.length > 0 ? (
         <ResidentPaymentWizard

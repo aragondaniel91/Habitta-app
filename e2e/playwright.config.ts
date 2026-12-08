@@ -66,8 +66,10 @@ const webServers = [
     ? [
         {
           // Local Supabase keys are the CLI's published defaults, not secrets.
+          // Built once and served without an esbuild watcher: see scripts/start-local-worker.mjs
+          // for the CI failure this prevents (Worker exiting mid-suite, then ECONNREFUSED).
           command: [
-            'pnpm --filter @habitta/api exec wrangler dev --local --port 8787',
+            'node e2e/scripts/start-local-worker.mjs',
             `--var SUPABASE_URL:${process.env.E2E_SUPABASE_URL}`,
             `--var SUPABASE_ANON_KEY:${process.env.E2E_SUPABASE_ANON_KEY}`,
             `--var CORS_ALLOWED_ORIGINS:${localBaseUrl}`,

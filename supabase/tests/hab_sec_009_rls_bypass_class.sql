@@ -327,6 +327,21 @@ insert into hab571_sd_registry (proname, overloads, anon_allowed, category, reas
   ('update_service_request', 1, true, 'gate', 'raises or denies before acting unless the caller is authorized (IF ... THEN RAISE)'),
   ('update_treasury_account', 1, false, 'gate', 'raises or denies before acting unless the caller is authorized (IF ... THEN RAISE)'),
   ('user_can_access_service_request_unit', 1, true, 'caller_scoped', 'rows and answers restricted to auth.uid() or caller permission predicates in WHERE'),
+  -- Epic #515 Release C2 (credit application, receivables workspace, treasury book).
+  ('approve_credit_application', 1, false, 'gate', 'denies without can_review_payments, then the HAB-629 independence rule and the self-benefit prohibition'),
+  ('can_request_unit_credit_application', 1, false, 'predicate', 'boolean about the caller''s own active ownership of the supplied unit'),
+  ('configure_currency_rate_rule', 1, false, 'gate', 'raises unless auth.uid() and can_manage_receivables for the condominium'),
+  ('decline_credit_application', 1, false, 'gate', 'raises unless can_review_payments; posts nothing'),
+  ('dismiss_credit_application_request', 1, false, 'gate', 'raises unless can_manage_receivables for the condominium'),
+  ('get_receivables_overview', 1, false, 'gate', 'raises unless can_read_board_aggregates; returns aggregates only'),
+  ('get_receivables_portfolio', 1, false, 'caller_scoped', 'rows only when can_read_receivables for the condominium (WHERE)'),
+  ('get_receivables_portfolio_people', 1, false, 'caller_scoped', 'rows only when can_read_receivables for the condominium (WHERE)'),
+  ('get_treasury_account_ledger', 1, false, 'gate', 'raises unless auth.uid() and can_read_treasury; account must belong to the condominium'),
+  ('propose_credit_application', 1, false, 'gate', 'raises unless can_manage_receivables; unit, charges and rates must belong to the condominium'),
+  ('request_credit_application', 1, false, 'gate', 'raises unless the caller owns the unit or manages receivables'),
+  ('reverse_credit_application', 1, false, 'gate', 'raises unless can_review_payments; compensating reversal only'),
+  ('send_receivable_reminders', 1, false, 'gate', 'raises unless can_manage_receivables; unit must belong to the condominium'),
+  ('suggest_credit_application', 1, false, 'gate', 'raises unless can_read_financial_unit for a unit of the condominium'),
   ('verify_solvency_certificate', 1, true, 'token', 'public by design: verification id handed to the verifier');
 
 -- Findings for the whole public schema: unregistered, new overload, or anon reach not approved.
