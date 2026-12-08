@@ -1,0 +1,142 @@
+/* Epic #515 point 30: receivables workspace, built on the shared workspace pattern (C1). */
+.receivables-portfolio {
+  display: grid;
+  min-width: 0;
+  gap: 20px;
+}
+.receivables-portfolio__toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.receivables-portfolio__aging {
+  display: grid;
+  gap: 12px;
+  padding: 18px;
+}
+.receivables-portfolio__aging h2 {
+  margin: 0;
+  color: var(--navy);
+  font-size: 1.05rem;
+}
+.receivables-portfolio__aging dl {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0;
+}
+.receivables-portfolio__aging dl > div {
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.receivables-portfolio__aging dt,
+.receivables-portfolio__detail dt {
+  color: var(--muted);
+  font-size: 0.76rem;
+  font-weight: 700;
+}
+.receivables-portfolio__aging dd,
+.receivables-portfolio__detail dd {
+  margin: 4px 0 0;
+  color: var(--navy);
+  font-weight: 700;
+}
+.receivables-portfolio__aging dl > div[data-bucket='over_90'] {
+  border-color: var(--red);
+}
+.receivables-portfolio__note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.84rem;
+  line-height: 1.5;
+}
+.receivables-portfolio__section-title {
+  padding: 16px 16px 0;
+}
+.receivables-portfolio__section-title h3 {
+  margin: 0;
+  color: var(--navy);
+  font-size: var(--ux-heading-sub);
+}
+.receivables-portfolio__detail {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin: 0 0 16px;
+}
+.receivables-portfolio__amount {
+  max-width: 9rem;
+  text-align: right;
+}
+.receivables-portfolio__error {
+  display: block;
+  margin: 4px 0 0;
+  color: var(--red);
+  font-size: 0.8rem;
+}
+
+@media (max-width: 900px) {
+  .receivables-portfolio__aging dl,
+  .receivables-portfolio__detail {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 470px) {
+  .receivables-portfolio__aging dl,
+  .receivables-portfolio__detail {
+    grid-template-columns: 1fr;
+  }
+}
+
+.resident-credit-card {
+  display: grid;
+  gap: 10px;
+  padding: 16px;
+}
+.resident-credit-card p {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 0.86rem;
+}
+.resident-credit-card ul {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.resident-credit-card li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.treasury-ledger {
+  display: grid;
+  gap: 18px;
+}
+.treasury-ledger .ux-data-toolbar .field {
+  min-width: min(180px, 100%);
+}
+.treasury-ledger__title {
+  padding: 16px 16px 0;
+}
+.treasury-ledger__title h3 {
+  margin: 0;
+  color: var(--navy);
+}
+.treasury-ledger__title p {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 0.86rem;
+}
+.treasury-ledger .ux-kpi-grid {
+  padding: 16px;
+}

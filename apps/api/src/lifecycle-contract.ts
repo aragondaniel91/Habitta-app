@@ -248,6 +248,32 @@ export const LIFECYCLE_CONTRACT: readonly LifecycleEntity[] = [
     note: 'Not a gap: the authorization is a token matched at movement time by request key, amount and author. Unused it authorizes nothing; once used, the correction is reversing the movement it allowed.',
   },
 
+  // ---------------------------------------------------------------- receivables (Epic #515 C2)
+  {
+    module: 'receivables',
+    entity: 'credit application',
+    create: '/:id/receivables/credit-applications',
+    classification: 'history',
+    correction: '/:id/receivables/credit-applications/:proposalId/reverse',
+    note: 'Pending proposals are declined without posting; applied ones are corrected with a compensating reversal of both ledger legs.',
+  },
+  {
+    module: 'receivables',
+    entity: 'resident credit application request',
+    create: '/:id/receivables/credit-requests',
+    classification: 'lifecycle',
+    correction: '/:id/receivables/credit-requests/:requestId/dismiss',
+    note: 'Resolved by applying the credit or dismissed with a documented reason; it moves no money.',
+  },
+  {
+    module: 'receivables',
+    entity: 'manual receivable reminder',
+    create: '/:id/receivables/units/:unitId/reminders',
+    classification: 'derived',
+    correction: null,
+    note: 'Not a gap: a reminder is a notification event about an existing charge, deduplicated per charge and day; there is nothing to correct.',
+  },
+
   // ---------------------------------------------------------------- financial policy
   {
     module: 'settings',

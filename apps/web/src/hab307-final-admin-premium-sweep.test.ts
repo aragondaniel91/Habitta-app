@@ -24,6 +24,8 @@ const matrixLabels = {
   maintenance: 'Mantenimiento',
   fees: 'Cuentas por cobrar',
   payments: 'Pagos',
+  // Epic #515 point 30 (Release C2): the receivables workspace.
+  receivables: 'Cartera de cuentas por cobrar',
   treasury: 'Tesorería',
   expenses: 'Gastos',
   budgets: 'Presupuestos',
@@ -57,9 +59,9 @@ const dangerZoneDeletedData = [
 ] as const;
 
 describe('HAB-307 final administrator premium sweep', () => {
-  it('certifies the 18 established routes; the isolated demo is disabled by default', () => {
-    expect(APP_ROUTES).toHaveLength(18);
-    expect(Object.keys(matrixLabels)).toHaveLength(18);
+  it('certifies the 19 established routes; the isolated demo is disabled by default', () => {
+    expect(APP_ROUTES).toHaveLength(19);
+    expect(Object.keys(matrixLabels)).toHaveLength(19);
 
     for (const route of APP_ROUTES) {
       expect(matrixLabels[route.key as keyof typeof matrixLabels], route.key).toBeDefined();

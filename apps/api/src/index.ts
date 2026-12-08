@@ -48,6 +48,7 @@ import { treasuryRoutes } from './treasury-routes';
 import { financialExportRoutes } from './financial-export-routes';
 import { peopleRelationshipRoutes } from './people-relationships-routes';
 import { recurringDuesRoutes } from './recurring-dues-routes';
+import { receivablesC2Routes } from './receivables-c2-routes';
 import { unitsDirectoryRoutes } from './units-directory-routes';
 import { tenancyRoutes } from './tenancy-routes';
 import { withinRateLimit } from './http-security';
@@ -98,6 +99,8 @@ app.route('/v1/condominiums', treasuryRoutes);
 app.route('/v1/condominiums', financialExportRoutes);
 app.route('/v1/condominiums', peopleRelationshipRoutes);
 app.route('/v1/condominiums', recurringDuesRoutes);
+// Before the generic /receivables/:receivableId route below, so its static paths win.
+app.route('/v1/condominiums', receivablesC2Routes);
 app.route('/v1/condominiums', unitsDirectoryRoutes);
 registerPaymentAgreementRoutes(app.basePath('/v1/condominiums'));
 const rest = (
@@ -638,6 +641,22 @@ app.post('/v1/condominiums/:id/receivables/:receivableId/reverse', async (c) => 
         error: 'receivable_payment_conflict',
         publicMessage:
           'Este cargo tiene un pago aprobado aplicado. Reversa primero el pago y luego intenta nuevamente.',
+      },
+      409,
+    );
+  }
+  if (
+    !r.ok &&
+    typeof result === 'object' &&
+    result !== null &&
+    'message' in result &&
+    result.message === 'receivable_has_active_credit_application'
+  ) {
+    return c.json(
+      {
+        error: 'receivable_credit_application_conflict',
+        publicMessage:
+          'Este cargo recibió un saldo a favor. Reversa o descarta primero esa aplicación en Cuentas por cobrar.',
       },
       409,
     );
@@ -1492,6 +1511,23 @@ app.post('/v1/condominiums/:id/payments/:paymentId/reverse', async (c) => {
     target_payment: uuidSchema.parse(c.req.param('paymentId')),
     reason: p.reason,
   });
+  // Epic #515 point 13: the payment's unapplied credit was applied to charges afterwards.
+  const failure = r.ok
+    ? null
+    : await r
+        .clone()
+        .json()
+        .catch(() => null);
+  if (failure && (failure as { message?: unknown }).message === 'payment_credit_already_applied') {
+    return c.json(
+      {
+        error: 'payment_credit_already_applied',
+        publicMessage:
+          'El saldo a favor de este pago ya se aplicó a otros cargos. Reversa primero esa aplicación en Cuentas por cobrar.',
+      },
+      409,
+    );
+  }
   return responseJson(c, r, 200, 409);
 });
 app.post('/v1/condominiums/:id/payments/:paymentId/allocation-preview', async (c) => {

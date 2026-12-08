@@ -186,7 +186,7 @@ export function KpiCard({
   detail?: ReactNode;
   tone?: KpiTone;
   /** When set, the card filters the list below it and reports its pressed state. */
-  onClick?: () => void;
+  onClick?: (() => void) | undefined;
   selected?: boolean;
   className?: string;
 }) {
