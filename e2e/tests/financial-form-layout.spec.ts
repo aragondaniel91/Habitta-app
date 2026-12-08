@@ -163,7 +163,12 @@ test.describe('Formularios administrativos autenticados', () => {
 
   test('Receivables usa Drawer y formulario premium sin overflow móvil', async ({ page }) => {
     await signInAsAdministrator(page);
-    const { button: opener, dialog } = await openAtMobileSize(page, '/app/fees', 'Nuevo concepto');
+    // Release C1: concept tools live in the Cargos tab of Cuotas.
+    const { button: opener, dialog } = await openAtMobileSize(
+      page,
+      '/app/fees?tab=cargos',
+      'Nuevo concepto',
+    );
 
     await expect(dialog).toHaveAccessibleName('Crear concepto de cobro');
     for (const label of [
@@ -198,17 +203,21 @@ test.describe('Formularios administrativos autenticados', () => {
   }) => {
     await signInAsAdministrator(page);
     await page.setViewportSize({ width: 390, height: 844 });
+    // Release C1: KPIs are on the Resumen tab and the charge tools on the Cargos tab.
     await page.goto('/app/fees');
 
-    const metrics = page.locator('.receivables-metrics-grid');
-    const tools = page.locator('.receivables-tools-menu');
+    const metrics = page.locator('section[aria-label="Indicadores de cartera"]');
     await expect(metrics).toBeVisible();
-    await expect(tools).toBeVisible();
     expect(
       await metrics.evaluate(
         (element) => getComputedStyle(element).gridTemplateColumns.split(' ').length,
       ),
     ).toBe(1);
+    await assertNoHorizontalOverflow(page);
+
+    await page.goto('/app/fees?tab=cargos');
+    const tools = page.locator('.receivables-tools-menu');
+    await expect(tools).toBeVisible();
     expect(
       await tools.evaluate(
         (element) => getComputedStyle(element).gridTemplateColumns.split(' ').length,
@@ -220,7 +229,12 @@ test.describe('Formularios administrativos autenticados', () => {
     page,
   }) => {
     await signInAsAdministrator(page);
-    const { dialog } = await openAtMobileSize(page, '/app/fees', 'Ámbitos financieros');
+    // Release C1: recurring dues and their scopes live in the Cuotas mensuales tab.
+    const { dialog } = await openAtMobileSize(
+      page,
+      '/app/fees?tab=mensuales',
+      'Ámbitos financieros',
+    );
 
     await expect(dialog).toHaveAccessibleName('Ámbitos financieros');
     await expect(dialog.getByRole('button', { name: 'Nuevo ámbito' }).first()).toBeInViewport();

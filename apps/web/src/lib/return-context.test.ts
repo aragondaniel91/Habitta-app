@@ -10,6 +10,9 @@ import {
   createReturnContext,
   historyStateWithReturn,
   returnContextFromState,
+  ensureHistoryIndex,
+  pushedEntryState,
+  stepsBackToOrigin,
 } from './return-context';
 
 describe('Return context (Epic #515 points 1 and 29)', () => {
@@ -100,5 +103,35 @@ describe('Per-entry navigation context (PR #649 review)', () => {
     expect(
       createReturnContext('/app/dashboard', 'Dashboard', 'bad')?.condominiumId,
     ).toBeUndefined();
+  });
+});
+
+describe('return to the origin past intermediate entries (PR #650)', () => {
+  const CONDOMINIUM = '22222222-2222-4222-8222-222222222222';
+
+  it('records the origin position and counts the steps back to it', () => {
+    window.history.replaceState({}, '', '/app/dashboard');
+    const originIndex = ensureHistoryIndex();
+    expect(originIndex).toBe(0);
+    const origin = createReturnContext('/app/dashboard', 'Dashboard', CONDOMINIUM, originIndex);
+    expect(origin?.originIndex).toBe(0);
+    window.history.pushState(pushedEntryState(historyStateWithReturn(origin)), '', '/app/fees');
+    // A full-page editor pushed by the destination keeps the context one entry deeper.
+    window.history.pushState(
+      pushedEntryState({ ...window.history.state }),
+      '',
+      '/app/fees?plan=new',
+    );
+    expect(stepsBackToOrigin(origin)).toBe(2);
+  });
+
+  it('ignores invalid or missing positions and falls back', () => {
+    const parsed = returnContextFromState({
+      habittaReturnTo: { path: '/app/dashboard', label: 'Dashboard', originIndex: -3 },
+    });
+    expect(parsed).toEqual({ path: '/app/dashboard', label: 'Dashboard' });
+    window.history.replaceState({}, '', '/app/fees');
+    expect(stepsBackToOrigin(parsed)).toBeNull();
+    expect(stepsBackToOrigin(null)).toBeNull();
   });
 });

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { pushedEntryState } from './return-context';
 
 /**
  * Epic #515 points 10/27: the visible tab or full-page view of a module lives in the URL query,
@@ -55,7 +56,7 @@ export function writeViewParam(
   if (next === current) return;
   const state: unknown = window.history.state;
   const preserved = state && typeof state === 'object' ? { ...(state as object) } : {};
-  if (mode === 'push') window.history.pushState(preserved, '', next);
+  if (mode === 'push') window.history.pushState(pushedEntryState(preserved), '', next);
   else window.history.replaceState(preserved, '', next);
 }
 

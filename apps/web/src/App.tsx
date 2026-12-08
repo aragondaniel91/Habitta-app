@@ -26,9 +26,12 @@ import { paymentsDeepLinkSearch, receivablesDeepLinkSearch } from './lib/dashboa
 import {
   createReturnContext,
   currentEntryHref,
+  ensureHistoryIndex,
   historyStateWithReturn,
+  pushedEntryState,
   setHistoryRestore,
   returnContextFromState,
+  stepsBackToOrigin,
   type ReturnContext,
 } from './lib/return-context';
 import { ReturnContextBar } from './components/ReturnContextBar';
@@ -304,7 +307,7 @@ function HabittaApp() {
   const navigate = (route: AppRoute) => {
     setAddingCondominium(false);
     setHistoryRestore(false);
-    window.history.pushState({}, '', route.path);
+    window.history.pushState(pushedEntryState({}), '', route.path);
     setCurrentRoute(route);
     setUnitStructureView(false);
     // Menu navigation starts a new context: there is nothing to return to.
@@ -445,10 +448,11 @@ function HabittaApp() {
       currentEntryHref(selectedCondominiumId),
       activeRoute.label,
       selectedCondominiumId,
+      ensureHistoryIndex(),
     );
     setAddingCondominium(false);
     setHistoryRestore(false);
-    window.history.pushState(historyStateWithReturn(origin), '', href);
+    window.history.pushState(pushedEntryState(historyStateWithReturn(origin)), '', href);
     setCurrentRoute(route);
     setUnitStructureView(false);
     setReturnContext(origin);
@@ -478,14 +482,22 @@ function HabittaApp() {
   const canOpenPayments = visibleRoutes.some((item) => item.key === 'payments');
   const returnToOrigin = () => {
     if (!returnContext) return;
-    // The origin entry is the one right behind us when history.state still carries it.
+    // Go straight to the origin entry, past any entries the destination pushed itself (e.g. a
+    // full-page editor), so its filters, tab and detail are restored exactly as with Back.
+    const steps = stepsBackToOrigin(returnContextFromState(window.history.state));
+    if (steps !== null) {
+      window.history.go(-steps);
+      return;
+    }
+    // Without a recorded position, the origin entry is the one right behind us when
+    // history.state still carries it.
     if (returnContextFromState(window.history.state)) {
       window.history.back();
       return;
     }
     const origin = getRouteFromPath(returnContext.path.split('?')[0] ?? '');
     setHistoryRestore(false);
-    window.history.pushState({}, '', returnContext.path);
+    window.history.pushState(pushedEntryState({}), '', returnContext.path);
     setCurrentRoute(origin);
     setUnitStructureView(false);
     setReturnContext(null);
@@ -533,7 +545,7 @@ function HabittaApp() {
         session={session}
         showUnitManagement={false}
         onBackToUnits={() => {
-          window.history.pushState({}, '', '/app/units');
+          window.history.pushState(pushedEntryState({}), '', '/app/units');
           setUnitStructureView(false);
         }}
       />
@@ -546,7 +558,7 @@ function HabittaApp() {
         onOpenReceivables={navigateToReceivablesForUnit}
         onOpenPayments={canOpenPayments ? navigateToPaymentsForUnit : undefined}
         onConfigureStructure={() => {
-          window.history.pushState({}, '', '/app/units/structure');
+          window.history.pushState(pushedEntryState({}), '', '/app/units/structure');
           setUnitStructureView(true);
         }}
       />

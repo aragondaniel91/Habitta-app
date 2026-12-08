@@ -125,6 +125,17 @@ function installFetch() {
           organizations: [],
         });
       if (path.endsWith('/units-directory')) return respond({ units: [directoryUnit] });
+      if (path.endsWith('/financial-scopes'))
+        return respond([
+          {
+            id: '88888888-8888-4888-8888-888888888888',
+            kind: 'condominium',
+            building_id: null,
+            code: 'general',
+            name: 'Condominio general',
+            is_active: true,
+          },
+        ]);
       if (path.endsWith(`/people/${PERSON}/relationships`))
         return respond({ person, ownerships: [], occupancies: [], condominiumRelationships: [] });
       if (path.endsWith('/communication-responsibilities')) return respond({ assignments: [] });
@@ -293,6 +304,56 @@ describe('Epic #515 navigation journeys through the App', { timeout: 30_000 }, (
     await waitFor(() => personDetailOpen(), 'the same person reopened after forward');
   });
 
+  async function openPlanEditorFromDashboard() {
+    await renderAppAt('/app/dashboard');
+    await waitFor(() => Boolean(buttonByTextContaining('Saldo total pendiente')), 'dashboard KPI');
+    await act(async () => buttonByTextContaining('Saldo total pendiente')!.click());
+    await waitFor(() => Boolean(tabByText('Cuotas mensuales')), 'Cuotas tabs');
+    expect(window.location.pathname).toBe('/app/fees');
+    await act(async () => tabByText('Cuotas mensuales')!.click());
+    await waitFor(() => Boolean(enabledButton('Nueva cuota ordinaria')), 'recurring dues');
+    await act(async () => enabledButton('Nueva cuota ordinaria')!.click());
+    await waitFor(() => Boolean(document.querySelector('#recurring-plan-title')), 'plan editor');
+    expect(window.location.search).toBe('?tab=mensuales&plan=new');
+    expect(buttonByText('Volver a Dashboard')).toBeTruthy();
+  }
+
+  it('C1: Dashboard → Cuotas → editor; browser Back closes the editor and stays in Cuotas', async () => {
+    await openPlanEditorFromDashboard();
+
+    await historyGo('back');
+    expect(window.location.pathname).toBe('/app/fees');
+    expect(window.location.search).toBe('?tab=mensuales');
+    expect(document.querySelector('#recurring-plan-title')).toBeNull();
+    expect(tabByText('Cuotas mensuales')?.getAttribute('aria-selected')).toBe('true');
+    // The return to the origin is still offered from the list.
+    expect(buttonByText('Volver a Dashboard')).toBeTruthy();
+
+    // And from the list it still goes to the dashboard.
+    await act(async () => buttonByText('Volver a Dashboard')!.click());
+    await historySettled('/app/dashboard');
+    expect(buttonByText('Volver a Dashboard')).toBeFalsy();
+  });
+
+  it('C1: "Volver a Dashboard" from the editor goes straight to the origin, past the editor entry', async () => {
+    await openPlanEditorFromDashboard();
+
+    await act(async () => buttonByText('Volver a Dashboard')!.click());
+    await historySettled('/app/dashboard');
+    expect(window.location.search).toBe('');
+    expect(document.querySelector('#recurring-plan-title')).toBeNull();
+    expect(buttonByText('Volver a Dashboard')).toBeFalsy();
+    await waitFor(
+      () => Boolean(buttonByTextContaining('Saldo total pendiente')),
+      'dashboard again',
+    );
+
+    // Forward re-enters Cuotas (its entry still knows where it came from), not a stale dashboard.
+    await historyGo('forward');
+    expect(window.location.pathname).toBe('/app/fees');
+    expect(buttonByText('Volver a Dashboard')).toBeTruthy();
+  });
+
   it('a refresh does not resurrect a consumed filter (only back/forward restores it)', async () => {
     window.history.replaceState(
       {
@@ -316,6 +377,17 @@ describe('Epic #515 navigation journeys through the App', { timeout: 30_000 }, (
     expect(historyRequest('statusGroup=approved')).toHaveLength(0);
   });
 });
+
+function tabByText(text: string) {
+  return [...document.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((item) =>
+    item.textContent?.startsWith(text),
+  );
+}
+
+function enabledButton(text: string) {
+  const button = buttonByText(text);
+  return button && !button.disabled ? button : undefined;
+}
 
 function buttonByTextContaining(text: string) {
   return [...document.querySelectorAll('button')].find((item) => item.textContent?.includes(text));
