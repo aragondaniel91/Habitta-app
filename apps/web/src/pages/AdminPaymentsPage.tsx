@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Dialog, DialogBody } from '../components/Dialog';
-import type { ReactNode } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { CheckCircleIcon, FeesIcon, PaymentsIcon, ReportsIcon } from '../components/icons';
 import { useServerPaymentHistory } from './useServerPaymentHistory';
@@ -17,7 +16,9 @@ import {
   type PaymentReceipt,
   type Receivable,
 } from '../features/payments/types';
-import { ApiRequestError, apiRequest } from '../lib/api';
+import { ApiRequestError, apiCachedRequest, apiRequest } from '../lib/api';
+import { useUrlTab } from '../lib/url-view-state';
+import { KpiCard } from '../components/WorkspaceUi';
 import { unitReferenceLabel } from '../lib/unit-domain';
 import { formatDashboardAmount, formatDashboardDate } from '../lib/dashboard';
 import { collectAllPages, financialPagePath, pageInfo } from '../lib/pagination';
@@ -75,6 +76,7 @@ type Props = {
 };
 
 const PAYMENTS_PAGE_SIZE = 50;
+const PAYMENTS_TABS = ['review', 'movements', 'methods'] as const;
 const REFERENCE_PAGE_SIZE = 100;
 const REVIEW_PAGE_SIZE = 10;
 const MOVEMENTS_VIEW_PAGE_SIZE = 10;
@@ -118,53 +120,6 @@ function PaymentPayerLink({
     <button className="payments-unit-link" onClick={() => onOpenPerson(personId)} type="button">
       {payment.payer_name}
     </button>
-  );
-}
-
-function MetricCard({
-  icon,
-  label,
-  value,
-  detail,
-  tone,
-  onClick,
-  selected = false,
-}: {
-  icon: ReactNode;
-  label: string;
-  value: string;
-  detail: string;
-  tone: 'blue' | 'green' | 'navy' | 'red';
-  onClick?: () => void;
-  selected?: boolean;
-}) {
-  const content = (
-    <>
-      <div className="payments-metric__heading">
-        <span>{icon}</span>
-        <small>{label}</small>
-      </div>
-      <strong>{value}</strong>
-      <p>{detail}</p>
-    </>
-  );
-  if (onClick) {
-    return (
-      <button
-        aria-pressed={selected}
-        className="payments-metric payments-metric--interactive surface"
-        data-tone={tone}
-        onClick={onClick}
-        type="button"
-      >
-        {content}
-      </button>
-    );
-  }
-  return (
-    <Surface className="payments-metric" data-tone={tone}>
-      {content}
-    </Surface>
   );
 }
 
@@ -294,8 +249,13 @@ export function PaymentsPage({
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [selectedCurrency, setSelectedCurrency] = useState(deepLinkRef.current.currencyCode ?? '');
-  const [activeTab, setActiveTab] = useState<'review' | 'movements' | 'methods'>(
-    deepLinkStatus === 'approved' || (deepLinkUnitId && !deepLinkStatus) ? 'movements' : 'review',
+  // Epic #515 points 10/27: the section lives in the URL (`?tab=`); a consumed deep link only
+  // chooses the first one.
+  const [activeTab, setActiveTab] = useUrlTab<'review' | 'movements' | 'methods'>(
+    'tab',
+    PAYMENTS_TABS,
+    'review',
+    deepLinkStatus === 'approved' || (deepLinkUnitId && !deepLinkStatus) ? 'movements' : undefined,
   );
   const [filters, setFilters] = useState<PaymentFilters>(initialFilters);
   const [quickStatus, setQuickStatus] = useState<
@@ -354,7 +314,7 @@ export function PaymentsPage({
             throw requestError;
           });
         const methodsPromise = collectAllPages((page) =>
-          apiRequest<PaginatedResponse<PaymentMethod>>(
+          apiCachedRequest<PaginatedResponse<PaymentMethod>>(
             financialPagePath(
               `/v1/condominiums/${condominiumId}/payment-methods`,
               page,
@@ -364,7 +324,7 @@ export function PaymentsPage({
           ),
         );
         const conceptsPromise = collectAllPages((page) =>
-          apiRequest<PaginatedResponse<ChargeConcept>>(
+          apiCachedRequest<PaginatedResponse<ChargeConcept>>(
             financialPagePath(
               `/v1/condominiums/${condominiumId}/charge-concepts`,
               page,
@@ -386,8 +346,8 @@ export function PaymentsPage({
           reviewQueueResult,
           paymentMetrics,
         ] = await Promise.all([
-          apiRequest<Unit[]>(`/v1/condominiums/${condominiumId}/units`, session),
-          apiRequest<Building[]>(`/v1/condominiums/${condominiumId}/buildings`, session),
+          apiCachedRequest<Unit[]>(`/v1/condominiums/${condominiumId}/units`, session),
+          apiCachedRequest<Building[]>(`/v1/condominiums/${condominiumId}/buildings`, session),
           methodsPromise,
           conceptsPromise,
           apiRequest<PaginatedResponse<Payment>>(
@@ -780,7 +740,7 @@ export function PaymentsPage({
       </div>
 
       <section aria-label="Indicadores de pagos" className="payments-metrics-grid">
-        <MetricCard
+        <KpiCard
           detail="Movimientos aplicados. Haz clic para consultar."
           icon={<CheckCircleIcon size={20} />}
           label="Pagos aprobados"
@@ -793,7 +753,7 @@ export function PaymentsPage({
               : '—'
           }
         />
-        <MetricCard
+        <KpiCard
           detail={
             data.reviewQueueAvailable
               ? 'Pagos enviados que esperan una decisión.'
@@ -812,7 +772,7 @@ export function PaymentsPage({
                 : String(pendingReviewCount)
           }
         />
-        <MetricCard
+        <KpiCard
           detail="Solo tus capturas sin enviar o devueltas para corregir."
           icon={<ReportsIcon size={20} />}
           label="Mis registros por completar"
@@ -821,7 +781,7 @@ export function PaymentsPage({
           tone="navy"
           value={metricsAvailable ? String(summary?.own_attention_count ?? 0) : '—'}
         />
-        <MetricCard
+        <KpiCard
           detail="Consulta movimientos reversados con trazabilidad."
           icon={<FeesIcon size={20} />}
           label="Pagos reversados"

@@ -97,8 +97,9 @@ describe('HAB-226 topology-safe financial unit labels', () => {
     expect(recurringDuesSource).toContain('checked={scopeForm.unitIds.includes(unit.id)}');
     expect(recurringDuesSource).toContain('? [...current.unitIds, unit.id]');
     expect(recurringDuesSource).toContain('unitIds: scopeForm.unitIds');
-    expect(recurringDuesSource).toContain('(run.distribution_snapshot ?? []).map((row) => {');
-    expect(recurringDuesSource).toContain('const currentUnit = unitById.get(row.unit_id);');
+    // Epic #515 point 11: the frozen snapshot is shown in the period detail dialog.
+    expect(recurringDuesSource).toContain('detailRun.distribution_snapshot.map((row) => (');
+    expect(recurringDuesSource).toContain('unitById.has(row.unit_id)');
     expect(recurringDuesSource).toContain('row.unit_code || row.unit_id');
     expect(recurringDuesSource).not.toContain('run.distribution_snapshot =');
     expect(recurringDuesSource).not.toContain('row.unit_code =');

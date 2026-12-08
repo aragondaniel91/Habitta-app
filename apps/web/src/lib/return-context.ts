@@ -14,6 +14,12 @@ export type ReturnContext = {
   label: string;
   /** Condominium the origin belongs to; another condominium never offers this return. */
   condominiumId?: string;
+  /**
+   * Position of the origin entry in this tab's history (see `historyIndex`). Lets "Volver a …"
+   * go straight back to it even when the destination pushed entries of its own (a full-page
+   * editor), instead of stopping at the nearest one.
+   */
+  originIndex?: number;
 };
 
 const STATE_KEY = 'habittaReturnTo';
@@ -33,13 +39,16 @@ export function returnContextFromState(state: unknown): ReturnContext | null {
   if (!state || typeof state !== 'object') return null;
   const candidate = (state as Record<string, unknown>)[STATE_KEY];
   if (!candidate || typeof candidate !== 'object') return null;
-  const { path, label, condominiumId } = candidate as Record<string, unknown>;
+  const { path, label, condominiumId, originIndex } = candidate as Record<string, unknown>;
   if (!isAppPath(path) || typeof label !== 'string') return null;
   const trimmed = label.trim();
   if (!trimmed || trimmed.length > MAX_LABEL) return null;
-  return typeof condominiumId === 'string' && UUID_RE.test(condominiumId)
-    ? { path, label: trimmed, condominiumId }
-    : { path, label: trimmed };
+  return {
+    path,
+    label: trimmed,
+    ...(typeof condominiumId === 'string' && UUID_RE.test(condominiumId) ? { condominiumId } : {}),
+    ...(isHistoryIndex(originIndex) ? { originIndex } : {}),
+  };
 }
 
 export function historyStateWithReturn(context: ReturnContext | null): Record<string, unknown> {
@@ -50,8 +59,53 @@ export function createReturnContext(
   path: string,
   label: string,
   condominiumId?: string,
+  originIndex?: number,
 ): ReturnContext | null {
-  return returnContextFromState({ [STATE_KEY]: { path, label, condominiumId } });
+  return returnContextFromState({ [STATE_KEY]: { path, label, condominiumId, originIndex } });
+}
+
+/*
+ * Every entry the app pushes records its depth in this tab's history, so the distance back to a
+ * remembered origin is known. Entries without one (first load, older sessions) fall back to the
+ * previous behavior.
+ */
+const INDEX_KEY = 'habittaHistoryIndex';
+const MAX_HISTORY_INDEX = 100_000;
+
+function isHistoryIndex(value: unknown): value is number {
+  return (
+    Number.isInteger(value) && (value as number) >= 0 && (value as number) <= MAX_HISTORY_INDEX
+  );
+}
+
+export function historyIndex(state: unknown = currentState()): number | null {
+  const value =
+    state && typeof state === 'object' ? (state as Record<string, unknown>)[INDEX_KEY] : null;
+  return isHistoryIndex(value) ? value : null;
+}
+
+/** The current entry's index, recording 0 on an entry that has none yet. */
+export function ensureHistoryIndex(): number {
+  const existing = historyIndex();
+  if (existing !== null) return existing;
+  mergeEntryState({ [INDEX_KEY]: 0 });
+  return 0;
+}
+
+/** State for an entry pushed on top of the current one. */
+export function pushedEntryState(state: Record<string, unknown>): Record<string, unknown> {
+  return { ...state, [INDEX_KEY]: Math.min(ensureHistoryIndex() + 1, MAX_HISTORY_INDEX) };
+}
+
+/**
+ * How many entries to go back to reach the origin, when the origin is behind the current entry
+ * in this tab's history; null when that cannot be known.
+ */
+export function stepsBackToOrigin(context: ReturnContext | null): number | null {
+  const current = historyIndex();
+  if (!context || context.originIndex === undefined || current === null) return null;
+  const steps = current - context.originIndex;
+  return steps > 0 ? steps : null;
 }
 
 /*
@@ -110,10 +164,18 @@ export function rememberEntryFilters(search: string, condominiumId: string): voi
  */
 export function entryFilterSearch(condominiumId: string): string {
   if (typeof window === 'undefined') return '';
-  if (window.location.search.length > 1) return window.location.search;
-  if (!restoringFromHistory) return '';
-  const entry = readEntry(FILTERS_KEY, condominiumId);
-  return typeof entry?.search === 'string' ? `?${entry.search}` : '';
+  // The URL may also carry view selections (`?tab=`), which must not hide remembered filters.
+  const params = new URLSearchParams(window.location.search);
+  if (restoringFromHistory) {
+    const entry = readEntry(FILTERS_KEY, condominiumId);
+    if (typeof entry?.search === 'string') {
+      for (const [key, value] of new URLSearchParams(entry.search)) {
+        if (!params.has(key)) params.append(key, value);
+      }
+    }
+  }
+  const query = params.toString();
+  return query ? `?${query}` : '';
 }
 
 /** Record (or clear) the unit/person detail open in this history entry. */

@@ -655,3 +655,26 @@
   color: var(--muted);
   font-size: 0.8rem;
 }
+
+/* Epic #515 point 17: one section at a time, role-aware. */
+.settings-layout--single {
+  grid-template-columns: minmax(0, 1fr);
+}
+.settings-role-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.settings-muted {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.86rem;
+  line-height: 1.5;
+}
+.settings-access-card {
+  display: grid;
+  gap: 12px;
+}

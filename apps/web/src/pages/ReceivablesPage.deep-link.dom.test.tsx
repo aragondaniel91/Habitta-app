@@ -111,6 +111,8 @@ describe('Receivables honors a dashboard deep link, then cleans up the URL (pilo
     expect(dueSelect).toBeDefined();
     expect(element.textContent).toContain('USD');
     expect(window.location.search).toBe('');
+    // The KPI opens the filtered list on the Cargos tab.
+    expect(element.querySelector('#fees-tab-cargos')?.getAttribute('aria-selected')).toBe('true');
     expect(window.location.pathname).toBe('/app/fees');
   });
 });

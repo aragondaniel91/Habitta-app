@@ -1,0 +1,277 @@
+/*
+ * Epic #515 point 24: the Gastos workspace pattern as one shared visual language.
+ * KPI cards that double as filters, a data workspace with toolbar and table, module tabs.
+ */
+
+.ux-kpi-grid {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr));
+  gap: 14px;
+}
+
+.ux-kpi {
+  display: grid;
+  min-width: 0;
+  align-content: start;
+  gap: 0;
+  min-height: 132px;
+  padding: 18px;
+  border-top: 3px solid var(--blue);
+  color: inherit;
+  text-align: left;
+}
+.ux-kpi[data-tone='green'] {
+  border-top-color: var(--green);
+}
+.ux-kpi[data-tone='navy'] {
+  border-top-color: var(--navy);
+}
+.ux-kpi[data-tone='red'] {
+  border-top-color: var(--red);
+}
+.ux-kpi[data-tone='amber'] {
+  border-top-color: var(--amber);
+}
+.ux-kpi--interactive {
+  width: 100%;
+  cursor: pointer;
+  font: inherit;
+}
+.ux-kpi--interactive:hover,
+.ux-kpi--interactive[aria-pressed='true'] {
+  border-color: var(--blue);
+  box-shadow: 0 0 0 2px var(--blue-soft);
+}
+.ux-kpi--interactive:focus-visible {
+  outline: 3px solid var(--blue);
+  outline-offset: 2px;
+}
+.ux-kpi__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.ux-kpi__icon {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  flex: 0 0 auto;
+  place-items: center;
+  border-radius: 10px;
+  background: var(--blue-soft);
+  color: var(--blue);
+}
+.ux-kpi__label {
+  color: var(--muted);
+  font-weight: 700;
+}
+.ux-kpi__value {
+  display: block;
+  margin-top: 16px;
+  color: var(--navy);
+  font-size: 1.55rem;
+  overflow-wrap: anywhere;
+}
+.ux-kpi__detail {
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 0.82rem;
+  line-height: 1.45;
+}
+
+.ux-data-workspace {
+  min-width: 0;
+  overflow: hidden;
+}
+.ux-data-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 16px;
+  border-bottom: 1px solid var(--border);
+}
+.ux-data-toolbar .input[type='search'],
+.ux-data-toolbar .ux-data-search {
+  min-width: min(260px, 100%);
+  flex: 1 1 300px;
+}
+.ux-data-toolbar .select {
+  min-width: min(180px, 100%);
+  flex: 1 1 180px;
+}
+.ux-data-table-wrap {
+  overflow-x: auto;
+}
+.ux-data-table {
+  width: 100%;
+  min-width: 720px;
+  border-collapse: collapse;
+}
+.ux-data-table th {
+  padding: 12px 16px;
+  color: var(--muted);
+  font-size: 0.74rem;
+  letter-spacing: 0.05em;
+  text-align: left;
+  text-transform: uppercase;
+}
+.ux-data-table td {
+  padding: 14px 16px;
+  border-top: 1px solid var(--border);
+  color: var(--text);
+  vertical-align: middle;
+}
+.ux-data-table tbody tr {
+  transition: background 150ms ease;
+}
+.ux-data-table tbody tr:hover {
+  background: var(--surface-subtle);
+}
+.ux-data-table td:first-child strong,
+.ux-data-table td:first-child span {
+  display: block;
+}
+.ux-data-table td:first-child span {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+.ux-data-table .ux-data-table__amount,
+.ux-data-table td:last-child,
+.ux-data-table th:last-child {
+  text-align: right;
+}
+.ux-data-table__actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.ux-data-empty {
+  padding: 28px 16px;
+  color: var(--muted);
+  text-align: center;
+}
+
+.ux-module-tabs {
+  margin-bottom: 4px;
+}
+.ux-module-tabs .ux-tab {
+  min-height: 44px;
+}
+.ux-module-tabs .ux-tab:focus-visible {
+  outline: 3px solid var(--blue);
+  outline-offset: -3px;
+  border-radius: 8px;
+}
+.ux-tab__badge {
+  display: inline-grid;
+  min-width: 1.35rem;
+  height: 1.35rem;
+  margin-left: 0.4rem;
+  padding: 0 0.35rem;
+  place-items: center;
+  border-radius: 999px;
+  background: var(--blue-soft);
+  color: var(--blue);
+  font-size: 0.72rem;
+}
+.ux-module-panel {
+  display: grid;
+  min-width: 0;
+  gap: 20px;
+}
+.ux-module-panel:focus-visible {
+  outline: 2px solid var(--blue-soft);
+  outline-offset: 4px;
+}
+
+/* A complex task opens as a full page inside the module instead of a long overlay. */
+.ux-task-page {
+  display: grid;
+  min-width: 0;
+  gap: 18px;
+}
+.ux-task-page__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.ux-task-page__header h2 {
+  margin: 4px 0 0;
+  color: var(--navy);
+}
+.ux-task-page__header p {
+  margin: 6px 0 0;
+  color: var(--muted);
+}
+.ux-task-page__kicker {
+  color: var(--blue);
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.ux-task-page__layout {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1.6fr) minmax(280px, 1fr);
+  align-items: start;
+  gap: 18px;
+}
+.ux-task-page__aside {
+  position: sticky;
+  top: 12px;
+  display: grid;
+  gap: 14px;
+}
+
+@media (max-width: 980px) {
+  .ux-task-page__layout {
+    grid-template-columns: 1fr;
+  }
+  .ux-task-page__aside {
+    position: static;
+  }
+}
+
+@media (max-width: 720px) {
+  .ux-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .ux-data-toolbar {
+    align-items: stretch;
+    flex-direction: column;
+  }
+  .ux-data-toolbar .select,
+  .ux-data-toolbar .input {
+    width: 100%;
+  }
+}
+
+@media (max-width: 470px) {
+  .ux-kpi-grid {
+    grid-template-columns: 1fr;
+  }
+  .ux-kpi {
+    min-height: 0;
+  }
+}
+
+/* Text for assistive technology only (table captions, icon-only labels). */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}

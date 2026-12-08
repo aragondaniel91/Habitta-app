@@ -10,6 +10,7 @@ import {
 } from './http-security';
 import {
   clientErrorLog,
+  apiLatencyLog,
   financial5xxLog,
   parseClientErrorEvent,
   workerErrorLog,
@@ -107,11 +108,17 @@ app.onError((error, c) => {
 
 app.use('*', async (c, next) => {
   const requestId = crypto.randomUUID();
+  const startedAt = Date.now();
   c.set('requestId', requestId);
   requestIds.set(c.req.raw, requestId);
   c.header('X-Request-Id', requestId);
   await next();
   c.header('X-Request-Id', requestId);
+  // Epic #515 point 6: per-endpoint latency for p75/p95 comparisons in Workers Observability.
+  const durationMs = Date.now() - startedAt;
+  c.header('Server-Timing', `app;dur=${durationMs}`);
+  const latency = apiLatencyLog(c.req.raw, requestId, c.env ?? {}, c.res.status, durationMs);
+  if (latency) console.log(latency);
 });
 
 app.use('*', async (c, next) => {
