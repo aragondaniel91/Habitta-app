@@ -120,6 +120,12 @@ insert into auth.users(id, email) values
 insert into public.organizations(id, name, created_by) values ('${ORG}', 'C2 Concurrency Org', '${ADMIN}');
 insert into public.condominiums(id, organization_id, name, created_by)
   values ('${CONDO}', '${ORG}', 'C2 Concurrency Condo', '${ADMIN}');
+-- A valid tenant: its organization has an owner, like every real one (and like HAB-322's fixture).
+-- The data is left in place on purpose: the C2 rollback refusal step needs the posted
+-- applications, and the pre-launch reset rehearsal then deletes this tenant through the product's
+-- own deletion path (request_condominium_deletion as this owner), which proves the purge covers C2.
+insert into public.organization_memberships(organization_id, user_id, role)
+  values ('${ORG}', '${ADMIN}', 'organization_owner');
 insert into public.condominium_memberships(condominium_id, user_id, role) values
   ('${CONDO}', '${ADMIN}', 'condominium_admin'),
   ('${CONDO}', '${ACCOUNTANT}', 'accountant'),
@@ -158,6 +164,9 @@ as_user "${ACCOUNTANT}" "
 select public.approve_payment('${CONDO}',(select id from public.payments where idempotency_key='c2c-pay-30'),'[]'::jsonb);
 select public.approve_payment('${CONDO}',(select id from public.payments where idempotency_key='c2c-pay-u2-10'),'[]'::jsonb);
 select public.approve_payment('${CONDO}',(select id from public.payments where idempotency_key='c2c-pay-u3-10'),'[]'::jsonb);" >/dev/null
+
+[[ "$(psql_exec -c "select count(*) from public.condominiums c join public.organization_memberships om on om.organization_id = c.organization_id where c.id = '${CONDO}' and om.role = 'organization_owner';")" == "1" ]] \
+  || fail 'the synthetic tenant must have exactly one organization owner'
 
 ITEM1="$(psql_exec -c "select id from public.receivable_items where description='C2C charge 1';")"
 ITEM2="$(psql_exec -c "select id from public.receivable_items where description='C2C charge 2';")"
