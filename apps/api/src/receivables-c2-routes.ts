@@ -122,6 +122,12 @@ const failures: Record<string, DomainFailure> = {
     publicMessage:
       'El importe supera el saldo a favor disponible (incluidas las aplicaciones pendientes).',
   },
+  'idempotency key reused with different request': {
+    status: 409,
+    error: 'idempotency_key_conflict',
+    publicMessage:
+      'Esa solicitud ya se registró con otros datos. Actualiza la página antes de proponer de nuevo.',
+  },
   'credit exceeds receivable balance': {
     status: 409,
     error: 'credit_exceeds_receivable',

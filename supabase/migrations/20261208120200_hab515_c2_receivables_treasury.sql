@@ -445,20 +445,103 @@ create trigger treasury_reconciliation_items_closed_guard
 -- A manual movement or adjustment cannot be dated inside a closed period of its account: the
 -- correction is recorded in a later period. Payments, expenses, transfers and reversals keep
 -- their existing dating rules; if one lands in a closed period it is reported as a late entry.
+--
+-- Concurrency: closing a reconciliation and recording a manual movement both take the account
+-- row lock (the same lock the HAB-126 overdraft guard takes) before reading the other side, and
+-- always in the order account -> reconciliation. Whichever commits first wins deterministically:
+-- a movement committed before the close is part of its book balance; a movement attempted after
+-- the close, dated inside the closed period, is refused.
 create or replace function public.treasury_closed_period_guard()
 returns trigger
 language plpgsql
 as $$
 begin
-  if new.source_type in ('manual', 'opening_balance') and exists (
-    select 1 from public.treasury_reconciliations r
-    where r.account_id = new.account_id
-      and r.status = 'closed'
-      and new.occurred_on <= r.period_end
-  ) then
-    raise exception 'treasury period is closed';
+  if new.source_type in ('manual', 'opening_balance') then
+    perform 1 from public.treasury_accounts a where a.id = new.account_id for update;
+    -- A new statement: it sees a close committed while this transaction waited for the lock.
+    if exists (
+      select 1 from public.treasury_reconciliations r
+      where r.account_id = new.account_id
+        and r.status = 'closed'
+        and new.occurred_on <= r.period_end
+    ) then
+      raise exception 'treasury period is closed';
+    end if;
   end if;
   return new;
+end;
+$$;
+
+-- HAB treasury foundation body, with the account lock taken first (see above).
+create or replace function public.close_treasury_reconciliation(
+  target_condominium uuid,
+  target_reconciliation uuid
+)
+returns public.treasury_reconciliations
+language plpgsql
+security definer
+set search_path = public
+set row_security = off
+as $$
+declare
+  current_record public.treasury_reconciliations;
+  resolved_book_balance numeric(18, 2);
+  closed_record public.treasury_reconciliations;
+  target_account uuid;
+begin
+  if auth.uid() is null or not public.can_manage_treasury(target_condominium) then
+    raise exception 'treasury management denied';
+  end if;
+
+  select r.account_id into target_account
+  from public.treasury_reconciliations r
+  where r.id = target_reconciliation
+    and r.condominium_id = target_condominium;
+  if target_account is null then raise exception 'reconciliation not found'; end if;
+
+  perform 1 from public.treasury_accounts a where a.id = target_account for update;
+
+  select * into current_record
+  from public.treasury_reconciliations r
+  where r.id = target_reconciliation
+    and r.condominium_id = target_condominium
+  for update;
+  if current_record.id is null then raise exception 'reconciliation not found'; end if;
+  if current_record.status = 'closed' then return current_record; end if;
+
+  select coalesce(sum(
+    case m.direction when 'credit' then m.amount else -m.amount end
+  ), 0)::numeric(18, 2)
+  into resolved_book_balance
+  from public.treasury_movements m
+  where m.account_id = current_record.account_id
+    and m.occurred_on <= current_record.period_end;
+
+  update public.treasury_reconciliations
+  set status = 'closed',
+      book_closing_balance = resolved_book_balance,
+      difference = round(statement_closing_balance - resolved_book_balance, 2),
+      closed_by = auth.uid(),
+      closed_at = now()
+  where id = current_record.id
+  returning * into closed_record;
+
+  insert into public.treasury_events (
+    condominium_id, entity_type, entity_id, event_type, actor_user_id, metadata
+  ) values (
+    closed_record.condominium_id,
+    'reconciliation',
+    closed_record.id,
+    'reconciliation_closed',
+    auth.uid(),
+    jsonb_build_object(
+      'book_closing_balance', closed_record.book_closing_balance,
+      'statement_closing_balance', closed_record.statement_closing_balance,
+      'difference', closed_record.difference
+    )
+  );
+
+  return closed_record;
 end;
 $$;
 

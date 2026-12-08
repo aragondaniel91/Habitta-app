@@ -3,7 +3,7 @@
 -- an applied credit is financial history and is corrected with reverse_credit_application, never
 -- by dropping its records. The script refuses to run otherwise.
 --
--- What it does: restores the four functions C2 replaced to their exact previous bodies, removes
+-- What it does: restores the five functions C2 replaced to their exact previous bodies, removes
 -- the C2 triggers, RPCs, read models, tables and the ledger column. What it cannot undo: the
 -- enum value 'credit_application' (PostgreSQL cannot drop enum values; unused it is inert).
 begin;
@@ -205,6 +205,70 @@ begin
 end;
 $$;
 
+-- Treasury close without the C2 account lock.
+create or replace function public.close_treasury_reconciliation(
+  target_condominium uuid,
+  target_reconciliation uuid
+)
+returns public.treasury_reconciliations
+language plpgsql
+security definer
+set search_path = public
+set row_security = off
+as $$
+declare
+  current_record public.treasury_reconciliations;
+  resolved_book_balance numeric(18, 2);
+  closed_record public.treasury_reconciliations;
+begin
+  if auth.uid() is null or not public.can_manage_treasury(target_condominium) then
+    raise exception 'treasury management denied';
+  end if;
+
+  select * into current_record
+  from public.treasury_reconciliations r
+  where r.id = target_reconciliation
+    and r.condominium_id = target_condominium
+  for update;
+  if current_record.id is null then raise exception 'reconciliation not found'; end if;
+  if current_record.status = 'closed' then return current_record; end if;
+
+  select coalesce(sum(
+    case m.direction when 'credit' then m.amount else -m.amount end
+  ), 0)::numeric(18, 2)
+  into resolved_book_balance
+  from public.treasury_movements m
+  where m.account_id = current_record.account_id
+    and m.occurred_on <= current_record.period_end;
+
+  update public.treasury_reconciliations
+  set status = 'closed',
+      book_closing_balance = resolved_book_balance,
+      difference = round(statement_closing_balance - resolved_book_balance, 2),
+      closed_by = auth.uid(),
+      closed_at = now()
+  where id = current_record.id
+  returning * into closed_record;
+
+  insert into public.treasury_events (
+    condominium_id, entity_type, entity_id, event_type, actor_user_id, metadata
+  ) values (
+    closed_record.condominium_id,
+    'reconciliation',
+    closed_record.id,
+    'reconciliation_closed',
+    auth.uid(),
+    jsonb_build_object(
+      'book_closing_balance', closed_record.book_closing_balance,
+      'statement_closing_balance', closed_record.statement_closing_balance,
+      'difference', closed_record.difference
+    )
+  );
+
+  return closed_record;
+end;
+$$;
+
 -- 2. Treasury guards (point 25).
 drop trigger if exists treasury_movements_closed_period_guard on public.treasury_movements;
 drop trigger if exists treasury_reconciliation_items_closed_guard on public.treasury_reconciliation_items;
@@ -237,6 +301,7 @@ drop index if exists public.receivable_ledger_entries_credit_application;
 alter table public.receivable_ledger_entries drop column if exists credit_application_id;
 drop table if exists public.credit_application_events;
 drop table if exists public.credit_applications;
+drop table if exists public.credit_application_proposals;
 drop table if exists public.credit_application_requests;
 drop function if exists public.credit_application_events_append_only();
 drop function if exists public.credit_application_guard();

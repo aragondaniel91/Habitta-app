@@ -206,6 +206,23 @@ create table public.credit_application_requests (
 create unique index credit_application_requests_one_open
   on public.credit_application_requests (unit_id, currency_code) where status = 'open';
 
+-- One row per proposal. (condominium_id, idempotency_key) is unique, so the same key can never
+-- create two proposals, even from concurrent sessions; the fingerprint of the request decides
+-- whether a repeated key is the same request (return it) or a different one (refuse it).
+create table public.credit_application_proposals (
+  id uuid primary key,
+  condominium_id uuid not null references public.condominiums(id) on delete cascade,
+  unit_id uuid not null,
+  credit_currency_code text not null check (credit_currency_code ~ '^[A-Z]{3}$'),
+  idempotency_key text not null check (char_length(idempotency_key) between 8 and 180),
+  request_fingerprint text not null check (request_fingerprint ~ '^[0-9a-f]{32}$'),
+  proposed_by uuid not null references auth.users(id),
+  created_at timestamptz not null default now(),
+  unique (condominium_id, idempotency_key),
+  unique (id, condominium_id),
+  foreign key (unit_id, condominium_id) references public.units(id, condominium_id)
+);
+
 create table public.credit_applications (
   id uuid primary key default gen_random_uuid(),
   condominium_id uuid not null references public.condominiums(id) on delete cascade,
@@ -232,8 +249,9 @@ create table public.credit_applications (
   reversal_reason text check (reversal_reason is null or char_length(reversal_reason) <= 1000),
   idempotency_key text not null check (char_length(idempotency_key) between 8 and 180),
   unique (id, condominium_id),
-  unique (condominium_id, idempotency_key, receivable_item_id),
   unique (proposal_id, receivable_item_id),
+  foreign key (proposal_id, condominium_id)
+    references public.credit_application_proposals(id, condominium_id),
   foreign key (unit_id, condominium_id) references public.units(id, condominium_id),
   foreign key (receivable_item_id, condominium_id, unit_id, receivable_currency_code)
     references public.receivable_items(id, condominium_id, unit_id, currency_code),
@@ -324,7 +342,7 @@ begin
   if tg_op = 'DELETE' and public.is_condominium_purge_authorized(old.condominium_id) then
     return old;
   end if;
-  raise exception 'credit application events are append-only';
+  raise exception '% records are append-only', tg_table_name;
 end;
 $$;
 
@@ -332,9 +350,16 @@ create trigger credit_application_events_append_only
   before update or delete on public.credit_application_events
   for each row execute function public.credit_application_events_append_only();
 
+create trigger credit_application_proposals_append_only
+  before update or delete on public.credit_application_proposals
+  for each row execute function public.credit_application_events_append_only();
+
 alter table public.credit_application_requests enable row level security;
 alter table public.credit_applications enable row level security;
 alter table public.credit_application_events enable row level security;
+alter table public.credit_application_proposals enable row level security;
+create policy credit_application_proposals_read on public.credit_application_proposals
+  for select using (public.can_read_financial_unit(unit_id));
 
 create policy credit_application_requests_read on public.credit_application_requests
   for select using (public.can_read_financial_unit(unit_id));
@@ -344,9 +369,9 @@ create policy credit_application_events_read on public.credit_application_events
   for select using (public.can_read_receivables(condominium_id));
 
 revoke insert, update, delete on public.credit_application_requests, public.credit_applications,
-  public.credit_application_events from authenticated, anon;
+  public.credit_application_events, public.credit_application_proposals from authenticated, anon;
 grant select on public.credit_application_requests, public.credit_applications,
-  public.credit_application_events to authenticated;
+  public.credit_application_events, public.credit_application_proposals to authenticated;
 
 -- ---------------------------------------------------------------------------------------------
 -- Helpers
@@ -643,7 +668,8 @@ as $$
 declare
   code text := upper(coalesce(target_currency, ''));
   proposal uuid := gen_random_uuid();
-  existing uuid;
+  existing_proposal public.credit_application_proposals;
+  fingerprint text;
   allocation jsonb;
   item public.receivable_items;
   outstanding numeric(18, 2);
@@ -667,10 +693,56 @@ begin
     raise exception using errcode = 'P0001', message = 'invalid credit application';
   end if;
 
-  select a.proposal_id into existing from public.credit_applications a
-  where a.condominium_id = target and a.idempotency_key = request_key limit 1;
-  if existing is not null then
-    return jsonb_build_object('proposal_id', existing, 'idempotent', true);
+  for allocation in select value from jsonb_array_elements(allocations) loop
+    if jsonb_typeof(allocation) <> 'object'
+      or coalesce(allocation->>'receivable_item_id', '') !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+      or coalesce(allocation->>'receivable_amount', '') !~ '^[0-9]+([.][0-9]{1,2})?$'
+      or (allocation ? 'exchange_rate_id' and allocation->>'exchange_rate_id' is not null
+        and allocation->>'exchange_rate_id' !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
+    then
+      raise exception using errcode = 'P0001', message = 'invalid credit application';
+    end if;
+  end loop;
+  if exists (
+    select 1 from jsonb_array_elements(allocations) x
+    group by lower(x->>'receivable_item_id') having count(*) > 1
+  ) then
+    raise exception using errcode = 'P0001', message = 'invalid credit application';
+  end if;
+
+  -- Serialize every decision about this unit's credit BEFORE reading anything that depends on
+  -- it: the idempotency key, pending proposals and the available credit.
+  perform 1 from public.units u where u.id = target_unit for update;
+
+  fingerprint := md5(jsonb_build_object(
+    'unit', target_unit,
+    'currency', code,
+    'request', target_request,
+    'allocations', (
+      select jsonb_agg(jsonb_build_object(
+          'item', lower(x->>'receivable_item_id'),
+          'amount', to_char((x->>'receivable_amount')::numeric(18, 2), 'FM999999999999990.00'),
+          'rate', lower(x->>'exchange_rate_id')
+        ) order by lower(x->>'receivable_item_id'))
+      from jsonb_array_elements(allocations) x
+    )
+  )::text);
+
+  insert into public.credit_application_proposals (
+    id, condominium_id, unit_id, credit_currency_code, idempotency_key, request_fingerprint, proposed_by
+  ) values (proposal, target, target_unit, code, request_key, fingerprint, auth.uid())
+  on conflict (condominium_id, idempotency_key) do nothing;
+  if not found then
+    select * into existing_proposal from public.credit_application_proposals p
+    where p.condominium_id = target and p.idempotency_key = request_key;
+    if existing_proposal.request_fingerprint <> fingerprint then
+      raise exception using errcode = 'P0001', message = 'idempotency key reused with different request';
+    end if;
+    return jsonb_build_object(
+      'proposal_id', existing_proposal.id,
+      'idempotent', true,
+      'status', (select a.status from public.credit_applications a where a.proposal_id = existing_proposal.id order by a.id limit 1)
+    );
   end if;
 
   if target_request is not null then
@@ -682,26 +754,7 @@ begin
     end if;
   end if;
 
-  if exists (
-    select 1 from jsonb_array_elements(allocations) x
-    group by x->>'receivable_item_id' having count(*) > 1
-  ) then
-    raise exception using errcode = 'P0001', message = 'invalid credit application';
-  end if;
-
-  -- Serialize every decision about this unit's credit.
-  perform 1 from public.units u where u.id = target_unit for update;
-
   for allocation in select value from jsonb_array_elements(allocations) loop
-    if jsonb_typeof(allocation) <> 'object'
-      or coalesce(allocation->>'receivable_item_id', '') !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
-      or coalesce(allocation->>'receivable_amount', '') !~ '^[0-9]+([.][0-9]{1,2})?$'
-      or (allocation ? 'exchange_rate_id' and allocation->>'exchange_rate_id' is not null
-        and allocation->>'exchange_rate_id' !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
-    then
-      raise exception using errcode = 'P0001', message = 'invalid credit application';
-    end if;
-
     select * into item from public.receivable_items i
     where i.id = (allocation->>'receivable_item_id')::uuid
       and i.condominium_id = target and i.unit_id = target_unit and i.lifecycle_status = 'active';
@@ -802,6 +855,7 @@ declare
   reason text;
   outstanding numeric(18, 2);
   rate_row public.condominium_exchange_rates;
+  policy public.condominium_currency_policies;
   applied_total numeric(18, 2) := 0;
   currency_row record;
 begin
@@ -858,16 +912,40 @@ begin
     if application.receivable_amount > outstanding then
       raise exception using errcode = 'P0001', message = 'credit exceeds receivable balance';
     end if;
-    if application.exchange_rate_id is not null then
+    -- Precision: both legs are whole cents.
+    if application.credit_amount <> round(application.credit_amount, 2)
+      or application.receivable_amount <> round(application.receivable_amount, 2)
+    then
+      raise exception using errcode = 'P0001', message = 'invalid credit application';
+    end if;
+    if application.credit_currency_code <> application.receivable_currency_code then
+      -- A proposal that was valid when made is approved only if today's policy still allows it.
+      select * into policy from public.condominium_currency_policies p where p.condominium_id = target;
+      if policy.condominium_id is null or policy.conversion_mode <> 'approved_rates_only'
+        or not application.credit_currency_code = any(policy.accepted_currency_codes)
+        or not application.receivable_currency_code = any(policy.accepted_currency_codes)
+      then
+        raise exception using errcode = 'P0001', message = 'currency conversion disabled';
+      end if;
       select * into rate_row from public.condominium_exchange_rates r
       where r.id = application.exchange_rate_id
+        and r.condominium_id = target
         and r.status = 'approved'
+        and r.from_currency_code = application.credit_currency_code
+        and r.to_currency_code = application.receivable_currency_code
+        and r.rate = application.receivable_per_credit_rate
+        and r.effective_on <= current_date
         and current_date - r.effective_on <= public.exchange_rate_max_age_days(
           target, application.credit_currency_code, application.receivable_currency_code
         );
       if rate_row.id is null then
         raise exception using errcode = 'P0001', message = 'approved exchange rate expired';
       end if;
+      if round(application.receivable_amount / rate_row.rate, 2) <> application.credit_amount then
+        raise exception using errcode = 'P0001', message = 'invalid credit application';
+      end if;
+    elsif application.exchange_rate_id is not null or application.credit_amount <> application.receivable_amount then
+      raise exception using errcode = 'P0001', message = 'invalid credit application';
     end if;
 
     insert into public.receivable_ledger_entries (

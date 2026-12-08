@@ -119,6 +119,7 @@ describe('Release C2 receivables API (Epic #515 points 13, 25, 30)', () => {
       'independent payment approval required',
       'approved exchange rate required',
       'invalid ledger period',
+      'idempotency key reused with different request',
     ]) {
       expect(c2FailureFromPostgrest({ message })?.publicMessage).toBeTruthy();
     }

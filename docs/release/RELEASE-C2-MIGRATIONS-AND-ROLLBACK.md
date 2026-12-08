@@ -28,7 +28,7 @@
    - El esquema C2 es compatible hacia atrás con el código de C1: las tablas y funciones nuevas quedan sin usar.
    - Las funciones sustituidas mantienen su firma y su comportamiento previo, más las guardas.
 3. **Esquema (solo emergencia y con autorización del fundador):** `scripts/release/release-c2-rollback.sql`.
-   - Restaura los cuerpos exactos anteriores de las 4 funciones sustituidas.
+   - Restaura los cuerpos exactos anteriores de las 5 funciones sustituidas (incluido el cierre de conciliación).
    - Elimina triggers, funciones, tablas y la columna de C2.
    - Marca las 3 versiones como no aplicadas.
    - Se niega a ejecutarse si existe algún asiento de aplicación de saldo, porque eso ya es historia financiera.

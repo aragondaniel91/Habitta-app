@@ -1,7 +1,7 @@
 -- Epic #515 Release C2: credit application (point 13), receivables workspace (point 30) and
 -- treasury closed periods / auxiliary book (point 25).
 begin;
-select plan(45);
+select plan(66);
 
 -- Users: admin (also co-owner of unit X), accountant, payment reviewer, owner X, owner Y, board,
 -- and the admin of another condominium.
@@ -43,7 +43,8 @@ insert into public.unit_owners(unit_id,person_id,starts_at,ends_at,created_by) v
 insert into public.condominium_payment_methods(
   id,condominium_id,method_type,display_name,currency_code,requires_reference,requires_proof,is_active,created_by
 ) values
-('95500000-0000-0000-0000-000000000001','95200000-0000-0000-0000-000000000001','cash','Cash USD','USD',false,false,true,'95000000-0000-0000-0000-000000000001');
+('95500000-0000-0000-0000-000000000001','95200000-0000-0000-0000-000000000001','cash','Cash USD','USD',false,false,true,'95000000-0000-0000-0000-000000000001'),
+('95500000-0000-0000-0000-000000000002','95200000-0000-0000-0000-000000000001','cash','Cash VES','VES',false,false,true,'95000000-0000-0000-0000-000000000001');
 insert into public.charge_concepts(id,condominium_id,code,name,category,created_by) values
 ('95600000-0000-0000-0000-000000000001','95200000-0000-0000-0000-000000000001','C2','C2 charge','regular_dues','95000000-0000-0000-0000-000000000001');
 
@@ -73,11 +74,6 @@ select is(
 
 create temporary table c2_baseline on commit drop as
 select (select total_debits from public.get_receivables_summary('95200000-0000-0000-0000-000000000001') where currency_code='USD') as debits;
-reset role;
-create temporary table c2_counts on commit drop as
-select (select count(*) from public.payments where condominium_id='95200000-0000-0000-0000-000000000001') as payments,
-  (select count(*) from public.payment_receipts where condominium_id='95200000-0000-0000-0000-000000000001') as receipts;
-set local role authenticated;
 
 -- Suggestion: oldest debt first, capped by the available credit.
 select set_config('request.jwt.claim.sub','95000000-0000-0000-0000-000000000004',true);
@@ -105,7 +101,17 @@ select is(
 select throws_ok(format($$select public.propose_credit_application('95200000-0000-0000-0000-000000000001','95300000-0000-0000-0000-000000000001','USD',jsonb_build_array(jsonb_build_object('receivable_item_id',%L,'receivable_amount','30.00')),'c2-proposal-too-much')$$,
   (select id from public.receivable_items where description='C2 new 30')),
   'P0001','credit exceeds available balance','proposals can never commit more than the available credit (17 - 12 pending < 30)');
-select lives_ok($$select public.propose_credit_application('95200000-0000-0000-0000-000000000001','95300000-0000-0000-0000-000000000001','USD','[{"receivable_item_id":"00000000-0000-0000-0000-000000000000","receivable_amount":"1.00"}]'::jsonb,'c2-proposal-1')$$,'repeating an idempotency key returns the existing proposal');
+select is(
+  (public.propose_credit_application('95200000-0000-0000-0000-000000000001','95300000-0000-0000-0000-000000000001','USD',
+    jsonb_build_array(jsonb_build_object('receivable_item_id',(select id from public.receivable_items where description='C2 old 12'),'receivable_amount','12.0')),
+    'c2-proposal-1',(select id from public.credit_application_requests where unit_id='95300000-0000-0000-0000-000000000001' and status='open'))->>'proposal_id')::uuid,
+  (select id from public.credit_application_proposals where idempotency_key='c2-proposal-1'),
+  'the same request under the same key returns the existing proposal (amount format is normalized)');
+select throws_ok(format($$select public.propose_credit_application('95200000-0000-0000-0000-000000000001','95300000-0000-0000-0000-000000000001','USD',jsonb_build_array(jsonb_build_object('receivable_item_id',%L,'receivable_amount','11.00')),'c2-proposal-1',%L)$$,
+  (select id from public.receivable_items where description='C2 old 12'),
+  (select id from public.credit_application_requests where unit_id='95300000-0000-0000-0000-000000000001' and status='open')),
+  'P0001','idempotency key reused with different request','a different request under the same key is refused');
+select is((select count(*) from public.credit_application_proposals where condominium_id='95200000-0000-0000-0000-000000000001'),1::bigint,'only one proposal exists for that key');
 
 -- Independent approval (C4): the proposer cannot approve; a beneficiary cannot approve.
 select throws_ok($$select public.approve_credit_application('95200000-0000-0000-0000-000000000001',(select proposal_id from public.credit_applications where idempotency_key='c2-proposal-1' limit 1))$$,
@@ -119,6 +125,25 @@ select set_config('request.jwt.claim.sub','95000000-0000-0000-0000-000000000001'
 select throws_ok($$select public.approve_credit_application('95200000-0000-0000-0000-000000000001',(select proposal_id from public.credit_applications where idempotency_key='c2-proposal-1' limit 1))$$,
   '42501','self-benefit approval forbidden','an administrator who co-owns the unit cannot approve its credit application');
 
+-- Invariant snapshot taken immediately before the credit is applied (Codex C2 finding 4).
+reset role;
+create temporary table c2_before on commit drop as
+select
+  (select count(*) from public.payments where condominium_id='95200000-0000-0000-0000-000000000001') as payments,
+  (select count(*) from public.payment_receipts where condominium_id='95200000-0000-0000-0000-000000000001') as receipts,
+  (select count(*) from public.treasury_movements where condominium_id='95200000-0000-0000-0000-000000000001') as bank_movements,
+  (select coalesce(sum(case direction when 'credit' then amount else -amount end),0) from public.treasury_movements where condominium_id='95200000-0000-0000-0000-000000000001') as bank_balance,
+  (select count(*) from public.receivable_ledger_entries where condominium_id='95200000-0000-0000-0000-000000000001') as ledger_entries,
+  public.unit_available_credit('95300000-0000-0000-0000-000000000001','USD') as pool,
+  public.receivable_item_outstanding((select id from public.receivable_items where description='C2 old 12')) as owed;
+create function pg_temp.c2_bank_unchanged() returns boolean language sql as $f$
+  select (select count(*) from public.treasury_movements where condominium_id='95200000-0000-0000-0000-000000000001') = b.bank_movements
+     and (select coalesce(sum(case direction when 'credit' then amount else -amount end),0) from public.treasury_movements where condominium_id='95200000-0000-0000-0000-000000000001') = b.bank_balance
+     and (select count(*) from public.payments where condominium_id='95200000-0000-0000-0000-000000000001') = b.payments
+     and (select count(*) from public.payment_receipts where condominium_id='95200000-0000-0000-0000-000000000001') = b.receipts
+  from c2_before b
+$f$;
+set local role authenticated;
 select set_config('request.jwt.claim.sub','95000000-0000-0000-0000-000000000003',true);
 select lives_ok($$select public.approve_credit_application('95200000-0000-0000-0000-000000000001',(select proposal_id from public.credit_applications where idempotency_key='c2-proposal-1' limit 1))$$,'the payment reviewer approves the application');
 select is(
@@ -127,15 +152,13 @@ select is(
 select is((select status from public.receivable_balances where description='C2 old 12'),'settled','the overdue charge is settled by the credit');
 select is((select status from public.credit_application_requests where unit_id='95300000-0000-0000-0000-000000000001' order by requested_at desc limit 1),'resolved','the resident request is resolved');
 reset role;
+select ok(pg_temp.c2_bank_unchanged(), 'applying credit leaves bank movements, bank balance, payments and receipts exactly as before');
+select is(public.unit_available_credit('95300000-0000-0000-0000-000000000001','USD'), (select pool - 12 from c2_before), 'available credit falls by exactly 12.00');
+select is(public.receivable_item_outstanding((select id from public.receivable_items where description='C2 old 12')), (select owed - 12 from c2_before), 'the charge debt falls by exactly 12.00');
+select is((select count(*) from public.receivable_ledger_entries where condominium_id='95200000-0000-0000-0000-000000000001'), (select ledger_entries + 2 from c2_before), 'exactly two subledger entries were added');
 select is(
-  (select count(*) from public.payments where condominium_id='95200000-0000-0000-0000-000000000001'),
-  (select payments from c2_counts), 'applying credit creates no payment');
-select is(
-  (select count(*) from public.payment_receipts where condominium_id='95200000-0000-0000-0000-000000000001'),
-  (select receipts from c2_counts), 'applying credit issues no receipt');
-select is(
-  (select count(*) from public.treasury_movements where condominium_id='95200000-0000-0000-0000-000000000001'),
-  0::bigint, 'applying credit records no bank movement (no new income)');
+  (select string_agg(direction::text || ':' || amount::text || ':' || (receivable_item_id is null)::text, ',' order by direction::text) from public.receivable_ledger_entries where entry_type='credit_application' and condominium_id='95200000-0000-0000-0000-000000000001'),
+  'credit:12.00:false,debit:12.00:true', 'pool debit and charge credit of the same amount');
 set local role authenticated;
 select is(
   (select total_debits from public.get_receivables_summary('95200000-0000-0000-0000-000000000001') where currency_code='USD'),
@@ -158,6 +181,18 @@ select is(
   (select credit_balance from public.get_unit_credit_balances('95200000-0000-0000-0000-000000000001') where unit_id='95300000-0000-0000-0000-000000000001' and currency_code='USD'),
   '17.00', 'the credit returns to the pool');
 select is((select outstanding_amount from public.receivable_balances where description='C2 old 12'),'12.00','the charge is owed again');
+reset role;
+select ok(pg_temp.c2_bank_unchanged(), 'after the reversal bank movements, bank balance, payments and receipts are still unchanged');
+select is(public.unit_available_credit('95300000-0000-0000-0000-000000000001','USD'), (select pool from c2_before), 'credit is back to its pre-application value');
+select is(public.receivable_item_outstanding((select id from public.receivable_items where description='C2 old 12')), (select owed from c2_before), 'debt is back to its pre-application value');
+select is(
+  (select count(*) from public.receivable_ledger_entries r
+   join public.receivable_ledger_entries o on o.id = r.reversal_of_entry_id
+   where o.entry_type='credit_application' and r.entry_type='reversal'
+     and r.amount=o.amount and r.direction<>o.direction and r.currency_code=o.currency_code
+     and r.receivable_item_id is not distinct from o.receivable_item_id and r.credit_application_id=o.credit_application_id),
+  2::bigint, 'each leg has exactly one compensating entry: same amount and currency, opposite direction');
+set local role authenticated;
 select is(
   (public.reverse_credit_application('95200000-0000-0000-0000-000000000001',(select proposal_id from public.credit_applications where idempotency_key='c2-proposal-1' limit 1),'again')->>'idempotent'),
   'true', 'reversing twice is idempotent and posts nothing new');
@@ -192,6 +227,65 @@ select throws_ok($$select public.send_receivable_reminders('95200000-0000-0000-0
 select set_config('request.jwt.claim.sub','95000000-0000-0000-0000-000000000002',true);
 select is((public.send_receivable_reminders('95200000-0000-0000-0000-000000000001','95300000-0000-0000-0000-000000000001')->>'reminders')::integer,2,'one reminder per open charge');
 select is((public.send_receivable_reminders('95200000-0000-0000-0000-000000000001','95300000-0000-0000-0000-000000000001')->>'reminders')::integer,0,'repeating it the same day sends nothing new');
+
+-- Point 13 / M1-M3: cross-currency application, revalidated when approved (Codex C2 finding 2).
+-- Unit Y holds 400.00 VES of credit and owes a 10.00 USD charge; VES->USD approved at 0.0277.
+select set_config('request.jwt.claim.sub','95000000-0000-0000-0000-000000000001',true);
+select public.configure_condominium_currency_policy('95200000-0000-0000-0000-000000000001','USD',array['USD','VES'],'approved_rates_only','BCV',7::smallint);
+select public.record_approved_exchange_rate('95200000-0000-0000-0000-000000000001','VES','USD',0.0277,current_date-1,(current_date-1)::timestamptz + interval '12 hours','BCV',null);
+select public.create_receivable_item('95200000-0000-0000-0000-000000000001','95300000-0000-0000-0000-000000000002','95600000-0000-0000-0000-000000000001','C2 Y usd 10',10.00,'USD',current_date,current_date+5);
+select set_config('request.jwt.claim.sub','95000000-0000-0000-0000-000000000005',true);
+select public.create_payment_draft('95200000-0000-0000-0000-000000000001','95300000-0000-0000-0000-000000000002','95500000-0000-0000-0000-000000000002',null,current_date,400.00,'VES','Owner Y',null,null,'c2-pay-ves-400');
+select public.submit_payment('95200000-0000-0000-0000-000000000001',(select id from public.payments where idempotency_key='c2-pay-ves-400'));
+select set_config('request.jwt.claim.sub','95000000-0000-0000-0000-000000000002',true);
+select public.approve_payment('95200000-0000-0000-0000-000000000001',(select id from public.payments where idempotency_key='c2-pay-ves-400'),'[]'::jsonb);
+
+select lives_ok(format($$select public.propose_credit_application('95200000-0000-0000-0000-000000000001','95300000-0000-0000-0000-000000000002','VES',jsonb_build_array(jsonb_build_object('receivable_item_id',%L,'receivable_amount','10.00')),'c2-fx-1')$$,
+  (select id from public.receivable_items where description='C2 Y usd 10')),
+  'accounting proposes paying 10.00 USD from the VES credit');
+select is((select credit_amount::text from public.credit_applications where idempotency_key='c2-fx-1'),'361.01','10.00 / 0.0277 rounds half up to 361.01 VES (currency precision)');
+select set_config('request.jwt.claim.sub','95000000-0000-0000-0000-000000000003',true);
+select lives_ok($$select public.approve_credit_application('95200000-0000-0000-0000-000000000001',(select proposal_id from public.credit_applications where idempotency_key='c2-fx-1'))$$,'approved under the current policy and a valid rate');
+reset role;
+select is(public.unit_available_credit('95300000-0000-0000-0000-000000000002','VES'),38.99::numeric,'VES credit falls by 361.01; the remainder stays in VES');
+select is(public.receivable_item_outstanding((select id from public.receivable_items where description='C2 Y usd 10')),0.00::numeric,'the USD charge is settled');
+select is(
+  (select string_agg(currency_code || ':' || direction::text || ':' || amount::text, ',' order by currency_code) from public.receivable_ledger_entries where credit_application_id=(select id from public.credit_applications where idempotency_key='c2-fx-1')),
+  'USD:credit:10.00,VES:debit:361.01','each leg is posted in its own currency');
+set local role authenticated;
+select lives_ok($$select public.reverse_credit_application('95200000-0000-0000-0000-000000000001',(select proposal_id from public.credit_applications where idempotency_key='c2-fx-1'),'Tasa equivocada')$$,'the cross-currency application is reversed');
+reset role;
+select is(
+  (select string_agg(currency_code || ':' || direction::text || ':' || amount::text, ',' order by currency_code) from public.receivable_ledger_entries where credit_application_id=(select id from public.credit_applications where idempotency_key='c2-fx-1') and entry_type='reversal'),
+  'USD:debit:10.00,VES:credit:361.01','the reversal compensates each currency with its own amount');
+select is(public.unit_available_credit('95300000-0000-0000-0000-000000000002','VES'),400.00::numeric,'VES credit is fully restored');
+set local role authenticated;
+
+-- A proposal valid when made cannot be approved once the policy no longer allows conversion.
+select set_config('request.jwt.claim.sub','95000000-0000-0000-0000-000000000002',true);
+select public.propose_credit_application('95200000-0000-0000-0000-000000000001','95300000-0000-0000-0000-000000000002','VES',
+  jsonb_build_array(jsonb_build_object('receivable_item_id',(select id from public.receivable_items where description='C2 Y usd 10'),'receivable_amount','10.00')),'c2-fx-2');
+select set_config('request.jwt.claim.sub','95000000-0000-0000-0000-000000000001',true);
+select public.configure_condominium_currency_policy('95200000-0000-0000-0000-000000000001','USD',array['USD','VES'],'disabled','BCV',7::smallint);
+select set_config('request.jwt.claim.sub','95000000-0000-0000-0000-000000000003',true);
+select throws_ok($$select public.approve_credit_application('95200000-0000-0000-0000-000000000001',(select proposal_id from public.credit_applications where idempotency_key='c2-fx-2'))$$,
+  'P0001','currency conversion disabled','approval revalidates the current conversion policy');
+select set_config('request.jwt.claim.sub','95000000-0000-0000-0000-000000000001',true);
+select public.configure_condominium_currency_policy('95200000-0000-0000-0000-000000000001','USD',array['USD'],'approved_rates_only','BCV',7::smallint);
+select set_config('request.jwt.claim.sub','95000000-0000-0000-0000-000000000003',true);
+select throws_ok($$select public.approve_credit_application('95200000-0000-0000-0000-000000000001',(select proposal_id from public.credit_applications where idempotency_key='c2-fx-2'))$$,
+  'P0001','currency conversion disabled','approval revalidates the accepted currencies');
+
+-- A rate that expires between proposal and approval is refused.
+select set_config('request.jwt.claim.sub','95000000-0000-0000-0000-000000000001',true);
+select public.configure_condominium_currency_policy('95200000-0000-0000-0000-000000000001','USD',array['USD','VES'],'approved_rates_only','BCV',7::smallint);
+select public.configure_currency_rate_rule('95200000-0000-0000-0000-000000000001','VES','BCV',0::smallint);
+select set_config('request.jwt.claim.sub','95000000-0000-0000-0000-000000000003',true);
+select throws_ok($$select public.approve_credit_application('95200000-0000-0000-0000-000000000001',(select proposal_id from public.credit_applications where idempotency_key='c2-fx-2'))$$,
+  'P0001','approved exchange rate expired','a rate older than the configured validity is refused at approval');
+reset role;
+select is(public.unit_available_credit('95300000-0000-0000-0000-000000000002','VES'),400.00::numeric,'refused approvals move nothing');
+set local role authenticated;
 
 -- Point 25: a closed period is immutable and the auxiliary book carries the running balance.
 select set_config('request.jwt.claim.sub','95000000-0000-0000-0000-000000000001',true);
