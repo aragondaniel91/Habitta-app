@@ -93,16 +93,16 @@ set search_path = public
 set row_security = off
 as $$
 declare
-  code text := upper(trim(coalesce(target_currency, '')));
-  source text := nullif(upper(trim(coalesce(target_source, ''))), '');
+  v_currency_code text := upper(trim(coalesce(target_currency, '')));
+  v_source_code text := nullif(upper(trim(coalesce(target_source, ''))), '');
   saved public.condominium_currency_rate_rules;
 begin
   if auth.uid() is null or not public.can_manage_receivables(target) then
     raise exception using errcode = '42501', message = 'permission denied';
   end if;
-  if code !~ '^[A-Z]{3}$' or target_max_age_days is null or target_max_age_days not between 0 and 31
-    or (source is not null and not exists (
-      select 1 from public.exchange_rate_sources s where s.code = source and s.currency_code = code
+  if v_currency_code !~ '^[A-Z]{3}$' or target_max_age_days is null or target_max_age_days not between 0 and 31
+    or (v_source_code is not null and not exists (
+      select 1 from public.exchange_rate_sources s where s.code = v_source_code and s.currency_code = v_currency_code
     ))
   then
     raise exception using errcode = 'P0001', message = 'invalid currency rate rule';
@@ -110,7 +110,7 @@ begin
 
   insert into public.condominium_currency_rate_rules (
     condominium_id, currency_code, source_code, max_age_days, updated_by
-  ) values (target, code, source, target_max_age_days, auth.uid())
+  ) values (target, v_currency_code, v_source_code, target_max_age_days, auth.uid())
   on conflict (condominium_id, currency_code) do update
     set source_code = excluded.source_code,
         max_age_days = excluded.max_age_days,
@@ -508,7 +508,7 @@ set search_path = public
 set row_security = off
 as $$
 declare
-  code text := upper(coalesce(target_currency, ''));
+  v_currency_code text := upper(coalesce(target_currency, ''));
   created public.credit_application_requests;
 begin
   if auth.uid() is null
@@ -517,21 +517,21 @@ begin
   then
     raise exception using errcode = '42501', message = 'credit request denied';
   end if;
-  if code !~ '^[A-Z]{3}$' or char_length(coalesce(request_note, '')) > 500 then
+  if v_currency_code !~ '^[A-Z]{3}$' or char_length(coalesce(request_note, '')) > 500 then
     raise exception using errcode = 'P0001', message = 'invalid credit request';
   end if;
-  if public.unit_available_credit(target_unit, code) <= 0 then
+  if public.unit_available_credit(target_unit, v_currency_code) <= 0 then
     raise exception using errcode = 'P0001', message = 'no credit available';
   end if;
 
   select * into created from public.credit_application_requests r
-  where r.unit_id = target_unit and r.currency_code = code and r.status = 'open';
+  where r.unit_id = target_unit and r.currency_code = v_currency_code and r.status = 'open';
   if created.id is not null then
     return created;
   end if;
 
   insert into public.credit_application_requests (condominium_id, unit_id, currency_code, note, requested_by)
-  values (target, target_unit, code, nullif(trim(coalesce(request_note, '')), ''), auth.uid())
+  values (target, target_unit, v_currency_code, nullif(trim(coalesce(request_note, '')), ''), auth.uid())
   returning * into created;
 
   insert into public.credit_application_events (condominium_id, request_id, unit_id, event_type, actor_user_id, reason)
@@ -589,13 +589,13 @@ set search_path = public
 set row_security = off
 as $$
 declare
-  code text := upper(coalesce(target_currency, ''));
+  v_currency_code text := upper(coalesce(target_currency, ''));
   available numeric(18, 2);
   pending numeric(18, 2);
   remaining numeric(18, 2);
   row_data record;
   suggestion jsonb := '[]'::jsonb;
-  amount numeric(18, 2);
+  v_suggested_amount numeric(18, 2);
 begin
   if auth.uid() is null
     or not exists (select 1 from public.units u where u.id = target_unit and u.condominium_id = target)
@@ -604,10 +604,10 @@ begin
     raise exception using errcode = '42501', message = 'credit access denied';
   end if;
 
-  available := public.unit_available_credit(target_unit, code);
+  available := public.unit_available_credit(target_unit, v_currency_code);
   select coalesce(sum(a.credit_amount), 0) into pending
   from public.credit_applications a
-  where a.unit_id = target_unit and a.credit_currency_code = code and a.status = 'pending_approval';
+  where a.unit_id = target_unit and a.credit_currency_code = v_currency_code and a.status = 'pending_approval';
   remaining := greatest(available - pending, 0);
 
   for row_data in
@@ -618,13 +618,13 @@ begin
     join public.receivable_items i on i.id = b.id
     where b.unit_id = target_unit
       and b.condominium_id = target
-      and b.currency_code = code
+      and b.currency_code = v_currency_code
       and b.status not in ('settled', 'reversed')
       and b.outstanding_amount::numeric > 0
     order by public.receivable_aging_date(b.due_date, b.issue_date, i.item_type) asc nulls last,
       b.issue_date asc, b.created_at asc, b.id asc
   loop
-    amount := least(row_data.outstanding, remaining);
+    v_suggested_amount := least(row_data.outstanding, remaining);
     suggestion := suggestion || jsonb_build_array(jsonb_build_object(
       'receivable_item_id', row_data.id,
       'description', row_data.description,
@@ -633,14 +633,14 @@ begin
       'currency_code', row_data.currency_code,
       'outstanding_amount', to_char(row_data.outstanding, 'FM999999999999990.00'),
       'overdue', row_data.aging_date is not null and row_data.aging_date < current_date,
-      'suggested_amount', to_char(greatest(amount, 0), 'FM999999999999990.00')
+      'suggested_amount', to_char(greatest(v_suggested_amount, 0), 'FM999999999999990.00')
     ));
-    remaining := remaining - greatest(amount, 0);
+    remaining := remaining - greatest(v_suggested_amount, 0);
   end loop;
 
   return jsonb_build_object(
     'unit_id', target_unit,
-    'currency_code', code,
+    'currency_code', v_currency_code,
     'available_credit', to_char(available, 'FM999999999999990.00'),
     'pending_credit', to_char(pending, 'FM999999999999990.00'),
     'items', suggestion
@@ -666,7 +666,7 @@ set search_path = public
 set row_security = off
 as $$
 declare
-  code text := upper(coalesce(target_currency, ''));
+  v_currency_code text := upper(coalesce(target_currency, ''));
   proposal uuid := gen_random_uuid();
   existing_proposal public.credit_application_proposals;
   fingerprint text;
@@ -684,7 +684,7 @@ begin
   if auth.uid() is null or not public.can_manage_receivables(target) then
     raise exception using errcode = '42501', message = 'credit application denied';
   end if;
-  if code !~ '^[A-Z]{3}$' or coalesce(char_length(request_key), 0) not between 8 and 180
+  if v_currency_code !~ '^[A-Z]{3}$' or coalesce(char_length(request_key), 0) not between 8 and 180
     or jsonb_typeof(allocations) <> 'array' or jsonb_array_length(allocations) not between 1 and 100
   then
     raise exception using errcode = 'P0001', message = 'invalid credit application';
@@ -716,7 +716,7 @@ begin
 
   fingerprint := md5(jsonb_build_object(
     'unit', target_unit,
-    'currency', code,
+    'currency', v_currency_code,
     'request', target_request,
     'allocations', (
       select jsonb_agg(jsonb_build_object(
@@ -730,7 +730,7 @@ begin
 
   insert into public.credit_application_proposals (
     id, condominium_id, unit_id, credit_currency_code, idempotency_key, request_fingerprint, proposed_by
-  ) values (proposal, target, target_unit, code, request_key, fingerprint, auth.uid())
+  ) values (proposal, target, target_unit, v_currency_code, request_key, fingerprint, auth.uid())
   on conflict (condominium_id, idempotency_key) do nothing;
   if not found then
     select * into existing_proposal from public.credit_application_proposals p
@@ -748,7 +748,7 @@ begin
   if target_request is not null then
     select * into request_row from public.credit_application_requests r
     where r.id = target_request and r.condominium_id = target and r.unit_id = target_unit
-      and r.currency_code = code and r.status = 'open';
+      and r.currency_code = v_currency_code and r.status = 'open';
     if request_row.id is null then
       raise exception using errcode = 'P0001', message = 'credit request unavailable';
     end if;
@@ -772,23 +772,23 @@ begin
     end if;
 
     rate_row := null;
-    if item.currency_code = code then
+    if item.currency_code = v_currency_code then
       credit_value := receivable_value;
     else
       select * into policy from public.condominium_currency_policies p where p.condominium_id = target;
       if policy.condominium_id is null or policy.conversion_mode <> 'approved_rates_only'
-        or not code = any(policy.accepted_currency_codes)
+        or not v_currency_code = any(policy.accepted_currency_codes)
         or not item.currency_code = any(policy.accepted_currency_codes)
       then
         raise exception using errcode = 'P0001', message = 'currency conversion disabled';
       end if;
       select * into rate_row from public.condominium_exchange_rates r
       where r.condominium_id = target
-        and r.from_currency_code = code
+        and r.from_currency_code = v_currency_code
         and r.to_currency_code = item.currency_code
         and r.status = 'approved'
         and r.effective_on <= current_date
-        and current_date - r.effective_on <= public.exchange_rate_max_age_days(target, code, item.currency_code)
+        and current_date - r.effective_on <= public.exchange_rate_max_age_days(target, v_currency_code, item.currency_code)
         and (allocation->>'exchange_rate_id' is null or r.id = (allocation->>'exchange_rate_id')::uuid)
       order by r.effective_on desc, r.created_at desc
       limit 1;
@@ -808,7 +808,7 @@ begin
       idempotency_key
     ) values (
       target, proposal, target_unit, item.id, target_request,
-      code, credit_value, item.currency_code, receivable_value,
+      v_currency_code, credit_value, item.currency_code, receivable_value,
       rate_row.id, rate_row.rate, auth.uid(), public.is_condominium_administrator(target, auth.uid()),
       request_key
     );
@@ -817,20 +817,20 @@ begin
 
   select coalesce(sum(a.credit_amount), 0) into pending
   from public.credit_applications a
-  where a.unit_id = target_unit and a.credit_currency_code = code and a.status = 'pending_approval';
-  if pending > public.unit_available_credit(target_unit, code) then
+  where a.unit_id = target_unit and a.credit_currency_code = v_currency_code and a.status = 'pending_approval';
+  if pending > public.unit_available_credit(target_unit, v_currency_code) then
     raise exception using errcode = 'P0001', message = 'credit exceeds available balance';
   end if;
 
   insert into public.credit_application_events (condominium_id, proposal_id, request_id, unit_id, event_type, actor_user_id, metadata)
   values (target, proposal, target_request, target_unit, 'proposed', auth.uid(),
-    jsonb_build_object('currency_code', code, 'credit_amount', to_char(requested_total, 'FM999999999999990.00'),
+    jsonb_build_object('currency_code', v_currency_code, 'credit_amount', to_char(requested_total, 'FM999999999999990.00'),
       'items', jsonb_array_length(allocations)));
 
   return jsonb_build_object(
     'proposal_id', proposal,
     'credit_amount', to_char(requested_total, 'FM999999999999990.00'),
-    'currency_code', code,
+    'currency_code', v_currency_code,
     'status', 'pending_approval',
     'approval_requirement', public.credit_application_block_reason(
       target, target_unit, auth.uid(), public.is_condominium_administrator(target, auth.uid()), auth.uid()
@@ -852,7 +852,7 @@ as $$
 declare
   first_row public.credit_applications;
   application public.credit_applications;
-  reason text;
+  v_block_reason text;
   outstanding numeric(18, 2);
   rate_row public.condominium_exchange_rates;
   policy public.condominium_currency_policies;
@@ -880,11 +880,11 @@ begin
     raise exception using errcode = 'P0001', message = 'invalid credit application status';
   end if;
 
-  reason := public.credit_application_block_reason(
+  v_block_reason := public.credit_application_block_reason(
     target, first_row.unit_id, first_row.proposed_by, first_row.proposed_by_administrator, auth.uid()
   );
-  if reason is not null then
-    raise exception using errcode = '42501', message = reason;
+  if v_block_reason is not null then
+    raise exception using errcode = '42501', message = v_block_reason;
   end if;
 
   -- The pool must still cover the whole proposal at the moment it is applied.

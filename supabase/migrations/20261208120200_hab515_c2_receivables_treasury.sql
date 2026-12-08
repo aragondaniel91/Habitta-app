@@ -353,7 +353,7 @@ declare
   r record;
   sent integer := 0;
   inserted integer;
-  kind public.notification_event_type;
+  v_event_kind public.notification_event_type;
 begin
   if auth.uid() is null or not public.can_manage_receivables(target) then
     raise exception using errcode = '42501', message = 'reminder denied';
@@ -375,13 +375,13 @@ begin
       and b.status not in ('settled', 'reversed')
       and b.outstanding_amount::numeric > 0
   loop
-    kind := case when r.aging_date is not null and r.aging_date < current_date
+    v_event_kind := case when r.aging_date is not null and r.aging_date < current_date
       then 'receivable_overdue'::public.notification_event_type
       else 'receivable_due_soon'::public.notification_event_type end;
     insert into public.notification_events (
       condominium_id, event_type, aggregate_type, aggregate_id, unit_id, actor_user_id, payload, deduplication_key
     ) values (
-      target, kind, 'receivable', r.id, target_unit, auth.uid(),
+      target, v_event_kind, 'receivable', r.id, target_unit, auth.uid(),
       jsonb_build_object(
         'condominium_id', target, 'condominium_name', r.condo_name, 'unit_id', target_unit,
         'unit_code', r.unit_code, 'receivable_item_id', r.id, 'description', r.description,
