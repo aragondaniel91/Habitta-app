@@ -81,6 +81,13 @@ También: el barrido final del reset HAB-418 cuenta solo filas que siguen apunta
 
 El harness local no es Supabase real: roles y esquema `auth` mínimos. La validación autoritativa es el CI del PR (pgTAP sobre Supabase local, Financial E2E, Playwright y el ensayo del reset HAB-418).
 
+**Corrección de CI (pgTAP, ensayos de rollback C2/C3).** El primer CI del PR, sobre el candidato `b378821c`, falló solo en el job pgTAP.
+- **Causa real:** al reaplicar después del rollback, `supabase migration up --local` se niega a aplicar migraciones más antiguas que la última registrada. Las de C2/C3 (20261208…/20261209…) quedaban por detrás de las de Commercial Readiness (20261210…), que siguen aplicadas. Por eso C3 y C2 no se reaplicaban.
+- **Errores en cascada:** `unit_available_credit` inexistente, `credit_application_id` inexistente y «C3 is not applied».
+- **Corrección:** los dos ensayos reaplican con `--include-all`, que aplica solo las versiones revertidas. Además, ahora exigen que el catálogo de migraciones y el esquema queden exactamente como estaban antes del rollback.
+- **Sin cambios en:** migraciones, scripts de rollback, pruebas de rechazo ni pruebas de concurrencia.
+- **Evidencia local:** el mismo ensayo con catálogo de migraciones (`rehearse.mjs`) reproduce el rechazo (5 versiones fuera de orden en C3, 8 en C2). Reaplicando en orden, el esquema completo vuelve a ser idéntico: 5230 entradas, entre definiciones de funciones, columnas, restricciones, índices, triggers, políticas, vistas, permisos, enums y catálogo.
+
 **No verificado contra servicios externos:** no hay cuenta ni claves de prueba de Stripe Connect en este entorno. El adaptador y el webhook están probados con `fetch` simulado y firmas generadas en la prueba. Validar con Stripe en modo prueba es un pendiente externo (sección 7).
 
 ## 4. Vista previa en QA
