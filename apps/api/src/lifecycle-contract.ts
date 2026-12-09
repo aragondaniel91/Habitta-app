@@ -432,6 +432,32 @@ export const LIFECYCLE_CONTRACT: readonly LifecycleEntity[] = [
     correction: '/:condominiumId/units/:unitId',
   },
 
+  // ---------------------------------------------------------------- roles (Epic #515 C3)
+  {
+    module: 'people',
+    entity: 'additional capability grant',
+    create: '/:id/people/:personId/capabilities',
+    classification: 'history',
+    correction: '/:id/capability-grants/:grantId/revoke',
+    note: 'D4: append-only. Revoking records who and when and ends access at once; a new grant replaces it.',
+  },
+  {
+    module: 'people',
+    entity: 'principal responsible designation',
+    create: '/:id/units/:unitId/primary-owner',
+    classification: 'history',
+    correction: 'supersede:designate_unit_primary_owner',
+    note: 'D6: designating another current owner supersedes the previous one; both sides are audited in person_relationship_corrections.',
+  },
+  {
+    module: 'units',
+    entity: 'whole-building billing account',
+    create: '/:id/building-billing-accounts',
+    classification: 'configuration',
+    correction: '/:condominiumId/units/:unitId',
+    note: 'P15: each account is a unit of type building; its visible name is edited and it is archived like any unit, its fiscal identity is immutable.',
+  },
+
   // ---------------------------------------------------------------- catalogs
   {
     module: 'expenses',

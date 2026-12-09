@@ -342,6 +342,13 @@ insert into hab571_sd_registry (proname, overloads, anon_allowed, category, reas
   ('reverse_credit_application', 1, false, 'gate', 'raises unless can_review_payments; compensating reversal only'),
   ('send_receivable_reminders', 1, false, 'gate', 'raises unless can_manage_receivables; unit must belong to the condominium'),
   ('suggest_credit_application', 1, false, 'gate', 'raises unless can_read_financial_unit for a unit of the condominium'),
+  -- Epic #515 Release C3 (roles, capabilities, board, topology).
+  ('designate_unit_primary_owner', 1, false, 'gate', 'raises unless can_manage_people; ownership must be current and in the unit; audited in person_relationship_corrections'),
+  ('get_unit_participation_status', 1, false, 'caller_scoped', 'rows only when can_read_people for the condominium (WHERE)'),
+  ('grant_person_capability', 1, false, 'gate', 'raises unless can_manage_condominium_structure; closed catalog, no self-grant, unit scope needs a current link'),
+  ('has_person_capability', 1, false, 'predicate', 'boolean about the caller''s own capability grants (auth.uid())'),
+  ('provision_building_billing_accounts', 1, false, 'gate', 'raises unless can_manage_condominium_structure; multi-building topology only'),
+  ('revoke_person_capability', 1, false, 'gate', 'raises unless can_manage_condominium_structure; grant must belong to the condominium'),
   ('verify_solvency_certificate', 1, true, 'token', 'public by design: verification id handed to the verifier');
 
 -- Findings for the whole public schema: unregistered, new overload, or anon reach not approved.

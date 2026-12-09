@@ -83,8 +83,13 @@ function structureSummary(input: AdminOnboardingInput) {
   if (input.propertyTopology === 'single_building') {
     return `${reviewValue(input.declaredUnitCount)} unidades · ${reviewValue(input.firstBuildingName || input.condominiumName)}`;
   }
+  if (input.propertyTopology === 'single_home') {
+    return 'Una casa · sin torres ni Junta';
+  }
   if (input.propertyTopology === 'multi_building_complex') {
-    return `${reviewValue(input.declaredBuildingCount)} edificios o torres`;
+    return input.chargeScope === 'building'
+      ? `${reviewValue(input.declaredBuildingCount)} edificios · cobro por edificio completo`
+      : `${reviewValue(input.declaredBuildingCount)} edificios o torres`;
   }
   if (input.propertyTopology === 'mixed') {
     return `${reviewValue(input.declaredBuildingCount)} edificios · ${reviewValue(input.declaredUnitCount)} unidades conocidas`;
@@ -170,6 +175,8 @@ export function AdminOnboardingWizard({ organizations, onComplete, onSignOut }: 
     if (Object.keys(nextErrors).length === 0) setStep('review');
   };
 
+  const [buildingBillingNotice, setBuildingBillingNotice] = useState('');
+
   const createWorkspace = async () => {
     const nextErrors = validateAdminOnboarding(input, hasOrganization);
     setErrors(nextErrors);
@@ -181,7 +188,15 @@ export function AdminOnboardingWizard({ organizations, onComplete, onSignOut }: 
     setSubmitting(true);
     setSubmitError('');
     try {
-      await submitAdminOnboarding(input, hasOrganization, selfServiceIntent);
+      const created = await submitAdminOnboarding(input, hasOrganization, selfServiceIntent);
+      const billing = created?.buildingBilling;
+      setBuildingBillingNotice(
+        billing && 'error' in billing
+          ? `El condominio se creó, pero las cuentas por edificio quedaron pendientes: ${billing.error} Complétalas desde Estructura.`
+          : billing
+            ? `Creamos ${billing.created} cuentas de cobro por edificio.`
+            : '',
+      );
       setStep('complete');
     } catch (error) {
       setSubmitError(
@@ -465,6 +480,12 @@ export function AdminOnboardingWizard({ organizations, onComplete, onSignOut }: 
                       : 'Habitta ya conoce su identidad, ubicación y estructura física. Los siguientes módulos se configurarán sobre esa información.'}
                   </p>
                 </div>
+
+                {buildingBillingNotice ? (
+                  <p className="access-message" data-tone="info" role="status">
+                    {buildingBillingNotice}
+                  </p>
+                ) : null}
 
                 <section className="progressive-setup-card">
                   <div>

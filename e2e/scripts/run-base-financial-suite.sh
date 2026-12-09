@@ -3,9 +3,11 @@
 #
 # Runs the base branch's own Worker, web app, fixture scripts and financial specs against the
 # database as migrated by this pull request: exactly what production runs if the edge (Worker and
-# Pages) is rolled back while the new schema stays. Only the Worker launcher is taken from this
-# branch, because the base launcher is the `wrangler dev` watcher that exits mid-suite in CI; the
-# Worker it serves is still the base code, bundled from the base checkout.
+# Pages) is rolled back while the new schema stays. A base that already serves the Worker through
+# e2e/scripts/start-local-worker.mjs (Release C2 on) runs exactly as committed. Only an older base,
+# whose launcher is the `wrangler dev` watcher that exits mid-suite in CI, gets this branch's
+# launcher and its Worker command line swapped; the Worker served is still the base code, bundled
+# from the base checkout. Any other difference from the base commit stops the run.
 #
 # The database is reset by this branch's reset script (this branch's migrations) and checked
 # before and after the run to carry exactly this branch's migrations; the base reset script would
@@ -26,15 +28,30 @@ BASE_ROOT="${RUNNER_TEMP:-$(mktemp -d)}/habitta-base-${BASE_SHA:0:12}"
 git -C "${HEAD_ROOT}" worktree add --detach "${BASE_ROOT}" "${BASE_SHA}"
 trap 'git -C "${HEAD_ROOT}" worktree remove --force "${BASE_ROOT}" >/dev/null 2>&1 || true' EXIT
 
-# Same launcher as this branch; the command line in the base config is swapped and nothing else.
-cp "${HEAD_ROOT}/e2e/scripts/start-local-worker.mjs" "${BASE_ROOT}/e2e/scripts/start-local-worker.mjs"
-sed -i "s#'pnpm --filter @habitta/api exec wrangler dev --local --port 8787',#'node e2e/scripts/start-local-worker.mjs',#" \
-  "${BASE_ROOT}/e2e/playwright.config.ts"
-grep -q "'node e2e/scripts/start-local-worker.mjs'," "${BASE_ROOT}/e2e/playwright.config.ts" \
-  || { echo 'base config: Worker command not found, refusing to run with an unknown harness' >&2; exit 1; }
-[[ "$(git -C "${BASE_ROOT}" status --porcelain | grep -v '^??' | awk '{print $2}' | sort | tr '\n' ' ')" \
-  == 'e2e/playwright.config.ts ' ]] \
-  || { echo 'base checkout: only the Worker command may differ from the base commit' >&2; exit 1; }
+# The base runs exactly as committed when it already serves the Worker through the launcher (every
+# base from Release C2 on). An older base gets this branch's launcher and its Worker command line
+# swapped, and nothing else.
+WORKER_COMMAND="'node e2e/scripts/start-local-worker.mjs',"
+if grep -qF "${WORKER_COMMAND}" "${BASE_ROOT}/e2e/playwright.config.ts" \
+  && [[ -f "${BASE_ROOT}/e2e/scripts/start-local-worker.mjs" ]]; then
+  ALLOWED_CHANGES=''
+  echo "Base ${BASE_SHA:0:12} already uses the Worker launcher: base checkout run unmodified"
+else
+  cp "${HEAD_ROOT}/e2e/scripts/start-local-worker.mjs" "${BASE_ROOT}/e2e/scripts/start-local-worker.mjs"
+  sed -i "s#'pnpm --filter @habitta/api exec wrangler dev --local --port 8787',#${WORKER_COMMAND}#" \
+    "${BASE_ROOT}/e2e/playwright.config.ts"
+  grep -qF "${WORKER_COMMAND}" "${BASE_ROOT}/e2e/playwright.config.ts" \
+    || { echo 'base config: Worker command not found, refusing to run with an unknown harness' >&2; exit 1; }
+  ALLOWED_CHANGES='?? e2e/scripts/start-local-worker.mjs|M e2e/playwright.config.ts'
+  echo "Base ${BASE_SHA:0:12} predates the Worker launcher: only its Worker command line is swapped"
+fi
+# Tracked and untracked changes alike: the checkout differs from the base commit by exactly the
+# allowed changes, or by nothing at all.
+CHANGES="$(git -C "${BASE_ROOT}" status --porcelain --untracked-files=all | sed -E 's/^ ?([A-Z?]+) +/\1 /' | LC_ALL=C sort | paste -sd '|' -)"
+if [[ "${CHANGES}" != "${ALLOWED_CHANGES}" ]]; then
+  echo "::error title=Base suite::base checkout differs from ${BASE_SHA:0:12} beyond the Worker command: ${CHANGES:-none} (allowed: ${ALLOWED_CHANGES:-none})"
+  exit 1
+fi
 
 HEAD_SHA="$(git -C "${HEAD_ROOT}" rev-parse HEAD)"
 echo "Base code ${BASE_SHA} (Worker, web, fixture, specs) on the schema of ${HEAD_SHA}"
@@ -72,7 +89,7 @@ assert_head_schema() {
     diff <(echo "${expected}") <(echo "${applied}") || true
     exit 1
   fi
-  echo "schema check ($1): $(wc -l <<< "${applied}") migrations, exactly those of ${HEAD_SHA:0:12}"
+  echo "::notice title=Base suite schema check ($1)::$(wc -l <<< "${applied}") migrations applied, exactly those of ${HEAD_SHA:0:12}"
 }
 
 wait_for_services

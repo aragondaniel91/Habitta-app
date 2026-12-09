@@ -3,6 +3,7 @@ import type { Context } from 'hono';
 import { z } from 'zod';
 import { uuidSchema } from '@habitta/validation';
 import type { NotificationBindings } from './notifications/types';
+import { mapRoleError } from './c3-roles-routes';
 
 type Variables = { token: string; userId: string };
 type PeopleContext = Context<{ Bindings: NotificationBindings; Variables: Variables }>;
@@ -12,27 +13,55 @@ export const peopleRelationshipRoutes = new Hono<{
   Variables: Variables;
 }>();
 
-const condominiumRelationshipInputSchema = z.object({
-  relationshipType: z.enum([
-    'board_member',
-    'administrator_contact',
-    'representative',
-    'emergency_contact',
-    'other',
-  ]),
-  title: z.string().trim().min(1).max(120).optional(),
-  startsAt: z.string().date().optional(),
-});
+const COMMUNITY_RELATIONSHIP_TYPES = [
+  'board_member',
+  'administrator_contact',
+  'representative',
+  'emergency_contact',
+  'other',
+  // Epic #515 C3 (D6): only in a single home; carries no access by itself.
+  'household_responsible',
+] as const;
+
+export const condominiumRelationshipInputSchema = z
+  .object({
+    relationshipType: z.enum(COMMUNITY_RELATIONSHIP_TYPES),
+    title: z.string().trim().min(1).max(120).optional(),
+    startsAt: z.string().date().optional(),
+    // D5: a representative may speak for one building; never a financial permission.
+    buildingId: uuidSchema.optional(),
+    // Planned end of a board term, for information; access ends when the term is closed.
+    termEndsOn: z.string().date().optional(),
+  })
+  .refine((value) => !value.buildingId || value.relationshipType === 'representative', {
+    message: 'Only representatives are scoped to a building',
+    path: ['buildingId'],
+  })
+  .refine((value) => !value.termEndsOn || value.relationshipType === 'board_member', {
+    message: 'Only board terms have a planned end',
+    path: ['termEndsOn'],
+  });
+
+/** Database guard codes from Release C3 become messages the administrator can act on. */
+async function relationshipWriteResponse(
+  c: PeopleContext,
+  response: Response,
+  successStatus: 200 | 201,
+) {
+  const result: unknown = await response.json().catch(() => null);
+  if (response.ok) return c.json(result, successStatus);
+  const message =
+    typeof result === 'object' && result !== null && 'message' in result
+      ? String(result.message)
+      : '';
+  const mapped = mapRoleError(message);
+  if (mapped) return c.json({ error: mapped.message, code: mapped.code }, mapped.status);
+  return c.json(result, 400);
+}
 
 const closeRelationshipSchema = z.object({ endsAt: z.string().date() });
 const correctRelationshipSchema = z.object({
-  relationshipType: z.enum([
-    'board_member',
-    'administrator_contact',
-    'representative',
-    'emergency_contact',
-    'other',
-  ]),
+  relationshipType: z.enum(COMMUNITY_RELATIONSHIP_TYPES),
   title: z.string().trim().max(120).optional(),
 });
 
@@ -298,15 +327,15 @@ peopleRelationshipRoutes.get('/:id/people/:personId/relationships', async (c) =>
       rest(c, `people?id=eq.${personId}&condominium_id=eq.${condominiumId}&select=*`),
       rest(
         c,
-        `unit_owners?person_id=eq.${personId}&units.condominium_id=eq.${condominiumId}&select=id,person_id,unit_id,ownership_percentage,is_primary_contact,starts_at,ends_at,units!inner(id,code,condominium_id,building_id,buildings(id,name))&order=starts_at.desc`,
+        `unit_owners?person_id=eq.${personId}&units.condominium_id=eq.${condominiumId}&select=id,person_id,unit_id,ownership_percentage,is_primary_contact,starts_at,ends_at,revoked_at,units!inner(id,code,condominium_id,building_id,buildings(id,name))&order=starts_at.desc`,
       ),
       rest(
         c,
-        `unit_occupancies?person_id=eq.${personId}&units.condominium_id=eq.${condominiumId}&select=id,person_id,unit_id,occupancy_type,is_primary_contact,starts_at,ends_at,units!inner(id,code,condominium_id,building_id,buildings(id,name))&order=starts_at.desc`,
+        `unit_occupancies?person_id=eq.${personId}&units.condominium_id=eq.${condominiumId}&select=id,person_id,unit_id,occupancy_type,is_primary_contact,starts_at,ends_at,revoked_at,units!inner(id,code,condominium_id,building_id,buildings(id,name))&order=starts_at.desc`,
       ),
       rest(
         c,
-        `condominium_person_relationships?condominium_id=eq.${condominiumId}&person_id=eq.${personId}&select=*&order=starts_at.desc`,
+        `condominium_person_relationships?condominium_id=eq.${condominiumId}&person_id=eq.${personId}&select=*,buildings(id,name)&order=starts_at.desc`,
       ),
     ]);
 
@@ -373,7 +402,7 @@ peopleRelationshipRoutes.post('/:id/people/:personId/occupancies', async (c) => 
       created_by: c.get('userId'),
     }),
   });
-  return c.json(await response.json(), response.ok ? 201 : 400);
+  return relationshipWriteResponse(c, response, 201);
 });
 
 peopleRelationshipRoutes.post('/:id/people/:personId/condominium-relationships', async (c) => {
@@ -398,10 +427,12 @@ peopleRelationshipRoutes.post('/:id/people/:personId/condominium-relationships',
       relationship_type: parsed.relationshipType,
       title: parsed.title ?? null,
       starts_at: parsed.startsAt ?? undefined,
+      building_id: parsed.buildingId ?? null,
+      term_ends_on: parsed.termEndsOn ?? null,
       created_by: c.get('userId'),
     }),
   });
-  return c.json(await response.json(), response.ok ? 201 : 400);
+  return relationshipWriteResponse(c, response, 201);
 });
 
 peopleRelationshipRoutes.patch(
@@ -428,7 +459,7 @@ peopleRelationshipRoutes.patch(
           next_title: correction.data.title ?? null,
         }),
       });
-      return c.json(await response.json(), response.ok ? 200 : 400);
+      return relationshipWriteResponse(c, response, 200);
     }
     const parsed = closeRelationshipSchema.safeParse(payload);
     if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
@@ -449,6 +480,6 @@ peopleRelationshipRoutes.patch(
       method: 'PATCH',
       body: JSON.stringify({ ends_at: parsed.data.endsAt }),
     });
-    return c.json(await response.json(), response.ok ? 200 : 400);
+    return relationshipWriteResponse(c, response, 200);
   },
 );

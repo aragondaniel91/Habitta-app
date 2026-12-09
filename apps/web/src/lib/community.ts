@@ -46,6 +46,17 @@ export function getCommunityStructureCopy(
   topology: PropertyTopology,
   buildingCount: number,
 ): CommunityStructureCopy {
+  if (topology === 'single_home') {
+    return {
+      metricDetail: 'La casa es la única unidad; no tiene torres.',
+      kicker: 'Casa individual',
+      title: 'La casa',
+      description: 'Una casa administrada por su propietario, sin torres ni Junta.',
+      emptyTitle: 'Casa individual',
+      emptyDescription: 'La casa se administra directamente desde Unidades.',
+    };
+  }
+
   if (topology === 'house_community') {
     return {
       metricDetail: 'Las casas se administran directamente como unidades del conjunto.',

@@ -74,7 +74,12 @@ jobs:
           version: 2.84.2
           github-token: ${{ github.token }}
 
+      - name: Test the Supabase start diagnostics
+        if: steps.scope.outputs.relevant == 'true'
+        run: node --test e2e/scripts/supabase-start-diagnostics.test.mjs
+
       - name: Start local Supabase and apply migrations
+        id: supabase_start
         if: steps.scope.outputs.relevant == 'true'
         run: |
           set -o pipefail
@@ -99,6 +104,23 @@ jobs:
             supabase stop --no-backup || true
             sleep $((attempt * 45))
           done
+
+      # A failed start used to leave only "Non-registry Supabase start failure" behind: the CLI
+      # output stays in supabase-start.log, which HAB-528 keeps off artifacts. Publish the part that
+      # explains the failure, and the state of the containers, as sanitized annotations instead.
+      - name: Publish sanitized Supabase start diagnostics
+        if: ${{ failure() && steps.supabase_start.outcome == 'failure' }}
+        run: |
+          {
+            docker ps -a --filter name=supabase_ --format '{{.Names}}  {{.Status}}' || true
+            for name in $(docker ps -a --filter name=supabase_ --format '{{.Names}} {{.Status}}' \
+                | grep -viE ' up .*\(healthy\)| up [^(]*$' | awk '{print $1}'); do
+              echo "--- ${name} (last 30 lines)"
+              docker logs --tail 30 "${name}" 2>&1 || true
+            done
+          } > "$RUNNER_TEMP/supabase-containers.txt" 2>&1
+          node e2e/scripts/supabase-start-diagnostics.mjs supabase-start.log "$RUNNER_TEMP/supabase-containers.txt"
+          rm -f "$RUNNER_TEMP/supabase-containers.txt"
 
       - name: Export local Supabase credentials
         if: steps.scope.outputs.relevant == 'true'
@@ -149,12 +171,14 @@ jobs:
         run: npm --prefix e2e run test:financial -- --reporter=github,json
 
       # Per-test evidence readable from the annotations: the Release C2 write journey (proposal,
-      # independent approval, reversal) and workspaces must pass on their first attempt.
+      # independent approval, reversal) and workspaces, and the Release C3 roles journey
+      # (capabilities, immediate revocation, board, single home) must pass on their first attempt.
       - name: Report Release C2 E2E evidence
         if: ${{ !cancelled() && steps.scope.outputs.relevant == 'true' }}
         run: |
           node e2e/scripts/report-e2e-results.mjs "$RUNNER_TEMP/financial-e2e.json" 'Financial E2E'
           node e2e/scripts/report-e2e-results.mjs "$RUNNER_TEMP/financial-e2e.json" 'Release C2 E2E' '^financial-release-c2-'
+          node e2e/scripts/report-e2e-results.mjs "$RUNNER_TEMP/financial-e2e.json" 'Release C3 E2E' '^financial-release-c3-'
 
       # A test that silently starts skipping must be classified in e2e/release-a/coverage.json.
       - name: Classify skipped financial tests

@@ -1,5 +1,11 @@
 export type PropertyTopology =
-  'unspecified' | 'house_community' | 'single_building' | 'multi_building_complex' | 'mixed';
+  | 'unspecified'
+  | 'house_community'
+  | 'single_building'
+  | 'multi_building_complex'
+  | 'mixed'
+  // Epic #515 C3 (D6): an individual house, one house unit, no towers and no board.
+  | 'single_home';
 
 export type ChargeScope = 'unit' | 'building';
 export type UnitType = 'apartment' | 'house' | 'commercial' | 'parking' | 'storage' | 'building';
@@ -24,6 +30,7 @@ export function allowedUnitTypes(
   if (chargeScope === 'building') {
     return topology === 'multi_building_complex' ? ['building'] : [];
   }
+  if (topology === 'single_home') return ['house'];
   if (topology === 'house_community') return HOUSE_COMMUNITY_UNIT_TYPES;
   if (topology === 'single_building' || topology === 'multi_building_complex') {
     return BUILDING_UNIT_TYPES;
@@ -36,7 +43,7 @@ export function defaultUnitType(
   chargeScope: ChargeScope = 'unit',
 ): UnitType {
   if (chargeScope === 'building') return 'building';
-  return topology === 'house_community' ? 'house' : 'apartment';
+  return topology === 'house_community' || topology === 'single_home' ? 'house' : 'apartment';
 }
 
 export function unitTypeOptions(
@@ -55,7 +62,7 @@ export function isUnitTypeAllowed(
 }
 
 export function supportsBuildingStructure(topology: PropertyTopology): boolean {
-  return topology !== 'house_community';
+  return topology !== 'house_community' && topology !== 'single_home';
 }
 
 export function unitReferenceLabel({

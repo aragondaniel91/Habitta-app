@@ -1,5 +1,5 @@
 begin;
-select plan(21);
+select plan(22);
 
 insert into auth.users (
   id, instance_id, aud, role, email, encrypted_password, raw_user_meta_data, created_at, updated_at
@@ -140,6 +140,9 @@ values (
   100, true, current_date, '20000000-0000-0000-0000-000000000001'
 );
 
+-- Epic #515 C3, founder decision D2 (#597): the vote belongs to the unit. The original owner kept
+-- unit ...22 and sold unit ...21 after the vote opened: they still vote for ...22, no longer for
+-- ...21, whose vote now belongs to its new owner. The electorate and the quorum stay frozen.
 set local role authenticated;
 select set_config('request.jwt.claim.sub', '20000000-0000-0000-0000-000000000011', true);
 
@@ -149,7 +152,7 @@ select is(
     (select (proposal).id from hab200_proposal)
   ) ->> 'eligible')::boolean,
   true,
-  'original snapshotted owner retains the voting entitlement'
+  'original owner keeps the vote of the unit they still own'
 );
 
 select is(
@@ -157,8 +160,46 @@ select is(
     (select (payload #>> '{condominium,id}')::uuid from hab200_workspace),
     (select (proposal).id from hab200_proposal)
   ) -> 'units'),
-  2,
-  'original voter still sees the snapshotted unit after transfer'
+  1,
+  'original owner no longer sees the unit sold after the vote opened'
+);
+
+select throws_ok(
+  format(
+    'select public.cast_governance_vote(%L::uuid, %L::uuid, %L::uuid, %L::uuid)',
+    (select payload #>> '{condominium,id}' from hab200_workspace),
+    (select (proposal).id::text from hab200_proposal),
+    (select id::text from public.governance_options
+     where proposal_id = (select (proposal).id from hab200_proposal)
+     order by sort_order, id limit 1),
+    '20000000-0000-0000-0000-000000000021'
+  ),
+  'P0001', 'snapshotted unit ownership required',
+  'the seller cannot cast the vote of the unit they sold'
+);
+
+select lives_ok(
+  format(
+    'select public.cast_governance_vote(%L::uuid, %L::uuid, %L::uuid, %L::uuid)',
+    (select payload #>> '{condominium,id}' from hab200_workspace),
+    (select (proposal).id::text from hab200_proposal),
+    (select id::text from public.governance_options
+     where proposal_id = (select (proposal).id from hab200_proposal)
+     order by sort_order, id limit 1),
+    '20000000-0000-0000-0000-000000000022'
+  ),
+  'the original owner votes for the unit they kept'
+);
+
+select set_config('request.jwt.claim.sub', '20000000-0000-0000-0000-000000000012', true);
+
+select is(
+  (public.get_governance_eligibility(
+    (select (payload #>> '{condominium,id}')::uuid from hab200_workspace),
+    (select (proposal).id from hab200_proposal)
+  ) ->> 'eligible')::boolean,
+  true,
+  'the new owner may cast the vote of the eligible unit they bought'
 );
 
 select lives_ok(
@@ -171,32 +212,7 @@ select lives_ok(
      order by sort_order, id limit 1),
     '20000000-0000-0000-0000-000000000021'
   ),
-  'original snapshotted voter can cast the preserved entitlement'
-);
-
-select set_config('request.jwt.claim.sub', '20000000-0000-0000-0000-000000000012', true);
-
-select is(
-  (public.get_governance_eligibility(
-    (select (payload #>> '{condominium,id}')::uuid from hab200_workspace),
-    (select (proposal).id from hab200_proposal)
-  ) ->> 'eligible')::boolean,
-  false,
-  'new owner is not retroactively added to an open vote'
-);
-
-select throws_ok(
-  format(
-    'select public.cast_governance_vote(%L::uuid, %L::uuid, %L::uuid, %L::uuid)',
-    (select payload #>> '{condominium,id}' from hab200_workspace),
-    (select (proposal).id::text from hab200_proposal),
-    (select id::text from public.governance_options
-     where proposal_id = (select (proposal).id from hab200_proposal)
-     order by sort_order desc, id limit 1),
-    '20000000-0000-0000-0000-000000000021'
-  ),
-  'P0001', 'snapshotted unit ownership required',
-  'ownership acquired after opening cannot enter the existing vote'
+  'the unit''s vote is cast by its current owner, once'
 );
 
 select set_config('request.jwt.claim.sub', '20000000-0000-0000-0000-000000000001', true);

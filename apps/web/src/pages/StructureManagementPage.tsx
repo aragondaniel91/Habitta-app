@@ -85,6 +85,7 @@ const topologyLabels: Record<PropertyTopology, string> = {
   single_building: 'Edificio residencial',
   multi_building_complex: 'Conjunto residencial',
   mixed: 'Estructura mixta',
+  single_home: 'Casa individual',
 };
 
 function normalizePercentage(value: Unit['ownership_percentage']) {

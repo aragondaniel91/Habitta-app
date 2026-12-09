@@ -36,6 +36,7 @@ export type Ownership = {
   is_primary_contact?: boolean;
   starts_at: string;
   ends_at?: string | null;
+  revoked_at?: string | null;
   units: UnitContext;
 };
 
@@ -47,11 +48,18 @@ export type Occupancy = {
   is_primary_contact?: boolean;
   starts_at: string;
   ends_at?: string | null;
+  revoked_at?: string | null;
   units: UnitContext;
 };
 
 export type CondominiumRelationshipType =
-  'board_member' | 'administrator_contact' | 'representative' | 'emergency_contact' | 'other';
+  | 'board_member'
+  | 'administrator_contact'
+  | 'representative'
+  | 'emergency_contact'
+  | 'other'
+  // Epic #515 C3 (D6): single home only; no access by itself.
+  | 'household_responsible';
 
 export type CondominiumRelationship = {
   id: string;
@@ -61,6 +69,13 @@ export type CondominiumRelationship = {
   title?: string | null;
   starts_at: string;
   ends_at?: string | null;
+  /** C3 (D1): the instant the relationship was closed; access ended then. */
+  revoked_at?: string | null;
+  /** C3 (D5): building a representative speaks for. */
+  building_id?: string | null;
+  buildings?: { id: string; name: string } | null;
+  /** C3: planned end of a board term, for information. */
+  term_ends_on?: string | null;
 };
 
 export type PersonRelationshipView = {

@@ -22,7 +22,15 @@ type Props = {
 export function CondominiumProfileFields({ input, errors, onChange, autoFocusName }: Props) {
   const selectTopology = (topology: PropertyTopology) => {
     onChange('propertyTopology', topology);
+    if (topology !== 'multi_building_complex') {
+      onChange('chargeScope', 'unit');
+      onChange('buildingNames', '');
+    }
     if (topology === 'house_community') {
+      onChange('declaredBuildingCount', '');
+      onChange('firstBuildingName', '');
+    } else if (topology === 'single_home') {
+      onChange('declaredUnitCount', '');
       onChange('declaredBuildingCount', '');
       onChange('firstBuildingName', '');
     } else if (topology === 'single_building') {
@@ -312,6 +320,61 @@ export function CondominiumProfileFields({ input, errors, onChange, autoFocusNam
               placeholder="Ejemplo: 4"
               type="number"
               value={input.declaredBuildingCount}
+            />
+          </Field>
+        ) : null}
+
+        {input.propertyTopology === 'single_home' ? (
+          <p className="access-message" data-tone="info" role="note">
+            Crearemos la casa como única unidad. No necesitas torres ni Junta: tú la administras y
+            podrás designar responsables del hogar con permisos limitados.
+          </p>
+        ) : null}
+
+        {input.propertyTopology === 'multi_building_complex' ? (
+          <Field
+            hint="Se decide una sola vez, antes de crear unidades."
+            label="¿Cómo se cobran las cuotas del condominio general?"
+          >
+            <div className="property-topology-grid" role="group">
+              {(
+                [
+                  ['unit', 'Por apartamento', 'Cada apartamento de cada edificio recibe su cuota.'],
+                  [
+                    'building',
+                    'Por edificio completo',
+                    'Cada edificio es una cuenta; su Junta o representante recibe el cobro.',
+                  ],
+                ] as const
+              ).map(([value, title, description]) => (
+                <button
+                  aria-pressed={input.chargeScope === value}
+                  className="property-topology-choice"
+                  data-selected={input.chargeScope === value || undefined}
+                  key={value}
+                  onClick={() => onChange('chargeScope', value)}
+                  type="button"
+                >
+                  <strong>{title}</strong>
+                  <small>{description}</small>
+                </button>
+              ))}
+            </div>
+          </Field>
+        ) : null}
+
+        {input.propertyTopology === 'multi_building_complex' && input.chargeScope === 'building' ? (
+          <Field
+            error={errors.buildingNames}
+            hint="Uno por línea. Crearemos el edificio y su cuenta de cobro, sin apartamentos ficticios."
+            label="Nombres de los edificios"
+          >
+            <textarea
+              className="input"
+              onChange={(event) => onChange('buildingNames', event.target.value)}
+              placeholder={'Edificio 1\nEdificio 2'}
+              rows={Math.min(10, Math.max(3, Number(input.declaredBuildingCount) || 3))}
+              value={input.buildingNames}
             />
           </Field>
         ) : null}
