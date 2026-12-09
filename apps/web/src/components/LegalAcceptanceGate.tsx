@@ -14,7 +14,13 @@ import {
  * CR-B after sign-in: records an acceptance remembered at signup and, when enforcement is on and
  * a newer version needs acceptance, asks for it. With enforcement off it renders nothing.
  */
-export function LegalAcceptanceGate({ session, onSignOut }: { session: Session; onSignOut: () => void }) {
+export function LegalAcceptanceGate({
+  session,
+  onSignOut,
+}: {
+  session: Session;
+  onSignOut: () => void;
+}) {
   const [pending, setPending] = useState<LegalStatus['documents']>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -24,7 +30,8 @@ export function LegalAcceptanceGate({ session, onSignOut }: { session: Session; 
     void (async () => {
       await flushRememberedAcceptance(session);
       const status = await fetchLegalStatus(session).catch(() => null);
-      if (!cancelled && status?.mode === 'enforced') setPending(status.documents.filter((d) => d.needs_acceptance));
+      if (!cancelled && status?.mode === 'enforced')
+        setPending(status.documents.filter((d) => d.needs_acceptance));
     })();
     return () => {
       cancelled = true;
@@ -37,7 +44,10 @@ export function LegalAcceptanceGate({ session, onSignOut }: { session: Session; 
     setBusy(true);
     setError('');
     try {
-      await acceptLegalDocuments(session, pending.map((d) => d.document_id));
+      await acceptLegalDocuments(
+        session,
+        pending.map((d) => d.document_id),
+      );
       setPending([]);
     } catch {
       setError('No pudimos registrar tu aceptación. Inténtalo de nuevo.');

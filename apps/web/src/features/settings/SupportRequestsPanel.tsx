@@ -8,16 +8,29 @@ import { supabase } from '../../supabase';
  * CR-C: customer administrators write to Habitta support from the app. The database allows only
  * the organization owner and condominium staff; residents never see this panel.
  */
-type SupportRequest = { id: string; reference: string; category: string; status: string; subject: string; updated_at: string };
-type Message = { id: string; author_kind: 'customer' | 'platform'; body: string; created_at: string };
-
-const STATUS: Record<string, { label: string; tone: 'neutral' | 'success' | 'info' | 'warning' }> = {
-  open: { label: 'Recibida', tone: 'info' },
-  in_progress: { label: 'En curso', tone: 'info' },
-  waiting_customer: { label: 'Esperando tu respuesta', tone: 'warning' },
-  resolved: { label: 'Resuelta', tone: 'success' },
-  closed: { label: 'Cerrada', tone: 'neutral' },
+type SupportRequest = {
+  id: string;
+  reference: string;
+  category: string;
+  status: string;
+  subject: string;
+  updated_at: string;
 };
+type Message = {
+  id: string;
+  author_kind: 'customer' | 'platform';
+  body: string;
+  created_at: string;
+};
+
+const STATUS: Record<string, { label: string; tone: 'neutral' | 'success' | 'info' | 'warning' }> =
+  {
+    open: { label: 'Recibida', tone: 'info' },
+    in_progress: { label: 'En curso', tone: 'info' },
+    waiting_customer: { label: 'Esperando tu respuesta', tone: 'warning' },
+    resolved: { label: 'Resuelta', tone: 'success' },
+    closed: { label: 'Cerrada', tone: 'neutral' },
+  };
 const CATEGORIES: [string, string][] = [
   ['technical', 'Problema técnico'],
   ['billing', 'Facturación de Habitta'],
@@ -79,7 +92,11 @@ export function SupportRequestsPanel({ condominiumId }: { condominiumId: string 
   const sendReply = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!open) return;
-    const { error } = await supabase!.rpc('add_support_request_message', { p_request: open.id, p_body: reply, p_internal: false });
+    const { error } = await supabase!.rpc('add_support_request_message', {
+      p_request: open.id,
+      p_body: reply,
+      p_internal: false,
+    });
     if (!error) {
       setReply('');
       await showThread(open);
@@ -105,10 +122,22 @@ export function SupportRequestsPanel({ condominiumId }: { condominiumId: string 
           </select>
         </Field>
         <Field label="Asunto">
-          <input maxLength={160} minLength={3} onChange={(event) => setSubject(event.target.value)} required value={subject} />
+          <input
+            maxLength={160}
+            minLength={3}
+            onChange={(event) => setSubject(event.target.value)}
+            required
+            value={subject}
+          />
         </Field>
         <Field label="Cuéntanos qué pasa">
-          <textarea maxLength={5000} minLength={3} onChange={(event) => setDescription(event.target.value)} required value={description} />
+          <textarea
+            maxLength={5000}
+            minLength={3}
+            onChange={(event) => setDescription(event.target.value)}
+            required
+            value={description}
+          />
         </Field>
         <Button type="submit">Enviar solicitud</Button>
       </form>
@@ -116,10 +145,16 @@ export function SupportRequestsPanel({ condominiumId }: { condominiumId: string 
         <ul className="support-request-list">
           {requests.map((request) => (
             <li key={request.id}>
-              <button className="link-button" onClick={() => void showThread(request)} type="button">
+              <button
+                className="link-button"
+                onClick={() => void showThread(request)}
+                type="button"
+              >
                 {request.reference} · {request.subject}
               </button>{' '}
-              <Badge tone={STATUS[request.status]?.tone ?? 'neutral'}>{STATUS[request.status]?.label ?? request.status}</Badge>
+              <Badge tone={STATUS[request.status]?.tone ?? 'neutral'}>
+                {STATUS[request.status]?.label ?? request.status}
+              </Badge>
             </li>
           ))}
         </ul>
@@ -139,7 +174,12 @@ export function SupportRequestsPanel({ condominiumId }: { condominiumId: string 
           {open.status !== 'closed' ? (
             <form className="ux-form" onSubmit={(event) => void sendReply(event)}>
               <Field label="Tu respuesta">
-                <textarea maxLength={5000} onChange={(event) => setReply(event.target.value)} required value={reply} />
+                <textarea
+                  maxLength={5000}
+                  onChange={(event) => setReply(event.target.value)}
+                  required
+                  value={reply}
+                />
               </Field>
               <Button type="submit" variant="secondary">
                 Responder

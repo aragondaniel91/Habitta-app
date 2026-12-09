@@ -96,12 +96,19 @@ export function ResidentPaymentWizard({
     } catch (cause) {
       setRedirecting(false);
       setCardCheckout(null);
-      setError(cause instanceof Error ? cause.message : 'No se pudo abrir el pago con tarjeta. Tu borrador quedó guardado.');
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : 'No se pudo abrir el pago con tarjeta. Tu borrador quedó guardado.',
+      );
     }
   };
   const formatCard = (value: string) =>
     cardCheckout
-      ? new Intl.NumberFormat('es-VE', { style: 'currency', currency: cardCheckout.currency }).format(Number(value))
+      ? new Intl.NumberFormat('es-VE', {
+          style: 'currency',
+          currency: cardCheckout.currency,
+        }).format(Number(value))
       : value;
   const [step, setStep] = useState(1);
   const [unitId, setUnitId] = useState(
@@ -384,9 +391,14 @@ export function ResidentPaymentWizard({
           gross: string;
           method_name: string;
           connection_ready: boolean;
-        } | null>(`/v1/condominiums/${condominiumId}/payments/${savedPayment.id}/provider-preview`, session);
+        } | null>(
+          `/v1/condominiums/${condominiumId}/payments/${savedPayment.id}/provider-preview`,
+          session,
+        );
         if (!preview?.connection_ready) {
-          throw new Error('El pago con tarjeta no está disponible en este momento. Tu borrador quedó guardado.');
+          throw new Error(
+            'El pago con tarjeta no está disponible en este momento. Tu borrador quedó guardado.',
+          );
         }
         // The breakdown is shown in the app's own dialog; nothing is charged until the resident
         // confirms there and completes Stripe's checkout.

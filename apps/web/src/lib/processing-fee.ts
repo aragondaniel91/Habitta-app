@@ -7,8 +7,22 @@
 export type FeeMode = 'condominium_absorbs' | 'resident_pays' | 'shared';
 
 const ZERO_DECIMAL = new Set([
-  'BIF', 'CLP', 'DJF', 'GNF', 'JPY', 'KMF', 'KRW', 'MGA', 'PYG', 'RWF', 'UGX', 'VND', 'VUV', 'XAF',
-  'XOF', 'XPF',
+  'BIF',
+  'CLP',
+  'DJF',
+  'GNF',
+  'JPY',
+  'KMF',
+  'KRW',
+  'MGA',
+  'PYG',
+  'RWF',
+  'UGX',
+  'VND',
+  'VUV',
+  'XAF',
+  'XOF',
+  'XPF',
 ]);
 
 export const minorDigits = (currency: string) => (ZERO_DECIMAL.has(currency.toUpperCase()) ? 0 : 2);
@@ -27,7 +41,12 @@ export function previewProcessingFee(input: {
   const principal = Math.round(input.principal * scale);
   const fixed = Math.round(input.providerFixed * scale);
   const bps = input.providerPercentBps;
-  const share = input.mode === 'condominium_absorbs' ? 0 : input.mode === 'resident_pays' ? 100 : input.residentSharePercent;
+  const share =
+    input.mode === 'condominium_absorbs'
+      ? 0
+      : input.mode === 'resident_pays'
+        ? 100
+        : input.residentSharePercent;
   const fee = (gross: number) => Math.round((gross * bps) / 10000 + fixed);
 
   let surcharge = 0;

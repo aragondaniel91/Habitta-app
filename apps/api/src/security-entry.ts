@@ -28,7 +28,11 @@ type Variables = { token: string; userId: string; requestId: string };
 const PUBLIC_SITE_ORIGIN = 'https://mihabitta.com';
 const PUBLIC_PLAN_CATALOG_PATH = '/public/v1/plans';
 // CR-D: the website also reads current legal texts and posts the demo request form.
-const PUBLIC_SITE_PATHS = new Set([PUBLIC_PLAN_CATALOG_PATH, '/public/v1/legal/current', '/public/v1/demo-requests']);
+const PUBLIC_SITE_PATHS = new Set([
+  PUBLIC_PLAN_CATALOG_PATH,
+  '/public/v1/legal/current',
+  '/public/v1/demo-requests',
+]);
 const PLATFORM_USERS_API_PATH = '/v1/platform/users/';
 const PLATFORM_ADMIN_ORIGIN = 'https://admin.mihabitta.com';
 const PLATFORM_ADMIN_PREVIEW_ORIGIN = 'https://admin-preview.mihabitta.com';

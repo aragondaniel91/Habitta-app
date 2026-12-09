@@ -45,17 +45,26 @@ const apply = (
     p_data: data,
   });
 
-const accountFromEvent = (object: Record<string, unknown>, livemode: boolean): NormalizedAccount => {
-  const requirements = (object.requirements ?? {}) as { currently_due?: string[]; disabled_reason?: string | null };
+const accountFromEvent = (
+  object: Record<string, unknown>,
+  livemode: boolean,
+): NormalizedAccount => {
+  const requirements = (object.requirements ?? {}) as {
+    currently_due?: string[];
+    disabled_reason?: string | null;
+  };
   const external = (object.external_accounts ?? {}) as { data?: { currency?: string }[] };
   const currencies = new Set<string>();
-  if (typeof object.default_currency === 'string') currencies.add(object.default_currency.toUpperCase());
-  for (const item of external.data ?? []) if (item.currency) currencies.add(item.currency.toUpperCase());
+  if (typeof object.default_currency === 'string')
+    currencies.add(object.default_currency.toUpperCase());
+  for (const item of external.data ?? [])
+    if (item.currency) currencies.add(item.currency.toUpperCase());
   return {
     id: String(object.id),
     livemode,
     country: typeof object.country === 'string' ? object.country.toUpperCase() : null,
-    defaultCurrency: typeof object.default_currency === 'string' ? object.default_currency.toUpperCase() : null,
+    defaultCurrency:
+      typeof object.default_currency === 'string' ? object.default_currency.toUpperCase() : null,
     supportedCurrencies: [...currencies],
     chargesEnabled: Boolean(object.charges_enabled),
     payoutsEnabled: Boolean(object.payouts_enabled),
@@ -76,8 +85,10 @@ connectWebhookRoutes.post('/stripe', async (c) => {
   try {
     event = await verifyConnectWebhook(c.env, rawBody, c.req.header('Stripe-Signature') ?? null);
   } catch (error) {
-    if (error instanceof StripeConnectUnavailableError) return c.json({ error: 'Connect unavailable' }, 503);
-    if (error instanceof BillingProviderVerificationError) return c.json({ error: 'Invalid signature' }, 400);
+    if (error instanceof StripeConnectUnavailableError)
+      return c.json({ error: 'Connect unavailable' }, 503);
+    if (error instanceof BillingProviderVerificationError)
+      return c.json({ error: 'Invalid signature' }, 400);
     return c.json({ error: 'Invalid payload' }, 400);
   }
 
@@ -99,11 +110,20 @@ connectWebhookRoutes.post('/stripe', async (c) => {
       const payout = event.data.object as { id: string; arrival_date?: number };
       const stripe = createStripeConnectAdapter(c.env);
       const ids = await stripe.listPayoutBalanceTransactions(event.account, payout.id);
-      const outcome = await apply(c.env, environment, event, event.type, {
-        payout_id: payout.id,
-        arrival_date: payout.arrival_date ? new Date(payout.arrival_date * 1000).toISOString().slice(0, 10) : null,
-        balance_transaction_ids: ids,
-      }, hash);
+      const outcome = await apply(
+        c.env,
+        environment,
+        event,
+        event.type,
+        {
+          payout_id: payout.id,
+          arrival_date: payout.arrival_date
+            ? new Date(payout.arrival_date * 1000).toISOString().slice(0, 10)
+            : null,
+          balance_transaction_ids: ids,
+        },
+        hash,
+      );
       return c.json({ received: true, outcome });
     }
 
@@ -116,14 +136,25 @@ connectWebhookRoutes.post('/stripe', async (c) => {
     if (normalized.type === 'payment.succeeded' && outcome === 'processed') {
       const intentId = normalized.data.payment_intent_id;
       if (typeof intentId === 'string') {
-        const balance = await createStripeConnectAdapter(c.env).retrieveChargeBalance(event.account, intentId);
+        const balance = await createStripeConnectAdapter(c.env).retrieveChargeBalance(
+          event.account,
+          intentId,
+        );
         if (balance) {
-          await apply(c.env, environment, event, 'charge.balance', {
-            payment_intent_id: intentId,
-            balance_transaction_id: balance.balanceTransactionId,
-            fee: balance.fee,
-            net: balance.net,
-          }, hash, `${event.id}:balance`);
+          await apply(
+            c.env,
+            environment,
+            event,
+            'charge.balance',
+            {
+              payment_intent_id: intentId,
+              balance_transaction_id: balance.balanceTransactionId,
+              fee: balance.fee,
+              net: balance.net,
+            },
+            hash,
+            `${event.id}:balance`,
+          );
         }
       }
     }

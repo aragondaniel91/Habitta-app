@@ -32,8 +32,22 @@ export class StripeConnectRequestError extends Error {
 }
 
 const ZERO_DECIMAL = new Set([
-  'BIF', 'CLP', 'DJF', 'GNF', 'JPY', 'KMF', 'KRW', 'MGA', 'PYG', 'RWF', 'UGX', 'VND', 'VUV', 'XAF',
-  'XOF', 'XPF',
+  'BIF',
+  'CLP',
+  'DJF',
+  'GNF',
+  'JPY',
+  'KMF',
+  'KRW',
+  'MGA',
+  'PYG',
+  'RWF',
+  'UGX',
+  'VND',
+  'VUV',
+  'XAF',
+  'XOF',
+  'XPF',
 ]);
 
 export const currencyMinorUnits = (currency: string) =>
@@ -45,7 +59,8 @@ export const toMinorUnits = (amount: number | string, currency: string) => {
   const text = typeof amount === 'number' ? amount.toFixed(digits) : amount.trim();
   if (!/^\d+(\.\d+)?$/.test(text)) throw new Error('invalid_amount');
   const [whole, fraction = ''] = text.split('.');
-  if (fraction.length > digits && /[1-9]/.test(fraction.slice(digits))) throw new Error('amount_precision');
+  if (fraction.length > digits && /[1-9]/.test(fraction.slice(digits)))
+    throw new Error('amount_precision');
   const padded = (fraction + '0'.repeat(digits)).slice(0, digits);
   return Number(BigInt(whole + padded));
 };
@@ -56,7 +71,9 @@ export const fromMinorUnits = (minor: number, currency: string) => {
 };
 
 /** The environment this Worker may operate. Production stays production; everything else sandbox. */
-export const providerEnvironmentFor = (env: Pick<NotificationBindings, 'APP_ENV'>): PaymentProviderEnvironment =>
+export const providerEnvironmentFor = (
+  env: Pick<NotificationBindings, 'APP_ENV'>,
+): PaymentProviderEnvironment =>
   (env.APP_ENV ?? '').trim().toLowerCase() === 'production' ? 'production' : 'sandbox';
 
 export type ConnectBindings = NotificationBindings;
@@ -90,10 +107,18 @@ export const createStripeConnectAdapter = (env: ConnectBindings, fetchImpl: Fetc
   const environment = providerEnvironmentFor(env);
   if (!secret) throw new StripeConnectUnavailableError('Stripe Connect is not configured.');
   // A test key can never run in production and a live key never outside it.
-  if (environment === 'production' && !secret.startsWith('sk_live_') && !secret.startsWith('rk_live_')) {
+  if (
+    environment === 'production' &&
+    !secret.startsWith('sk_live_') &&
+    !secret.startsWith('rk_live_')
+  ) {
     throw new StripeConnectUnavailableError('Production requires a live Stripe Connect key.');
   }
-  if (environment === 'sandbox' && !secret.startsWith('sk_test_') && !secret.startsWith('rk_test_')) {
+  if (
+    environment === 'sandbox' &&
+    !secret.startsWith('sk_test_') &&
+    !secret.startsWith('rk_test_')
+  ) {
     throw new StripeConnectUnavailableError('Non-production environments only accept test keys.');
   }
   const apiVersion = env.STRIPE_CONNECT_API_VERSION?.trim() || STRIPE_CONNECT_DEFAULT_API_VERSION;
@@ -116,8 +141,7 @@ export const createStripeConnectAdapter = (env: ConnectBindings, fetchImpl: Fetc
       body: options.form ? options.form.toString() : null,
     });
     const payload = (await response.json().catch(() => null)) as
-      | (T & { error?: { message?: string; code?: string } })
-      | null;
+      (T & { error?: { message?: string; code?: string } }) | null;
     if (!response.ok || !payload) {
       throw new StripeConnectRequestError(
         payload?.error?.message ?? 'Stripe request failed',
@@ -129,11 +153,15 @@ export const createStripeConnectAdapter = (env: ConnectBindings, fetchImpl: Fetc
   };
 
   const normalizeAccount = (raw: Record<string, unknown>): NormalizedAccount => {
-    const requirements = (raw.requirements ?? {}) as { currently_due?: string[]; disabled_reason?: string | null };
+    const requirements = (raw.requirements ?? {}) as {
+      currently_due?: string[];
+      disabled_reason?: string | null;
+    };
     const capabilities = (raw.capabilities ?? {}) as Record<string, string>;
     const externalAccounts = (raw.external_accounts ?? {}) as { data?: { currency?: string }[] };
     const currencies = new Set<string>();
-    if (typeof raw.default_currency === 'string') currencies.add(raw.default_currency.toUpperCase());
+    if (typeof raw.default_currency === 'string')
+      currencies.add(raw.default_currency.toUpperCase());
     for (const account of externalAccounts.data ?? []) {
       if (account.currency) currencies.add(account.currency.toUpperCase());
     }
@@ -141,7 +169,8 @@ export const createStripeConnectAdapter = (env: ConnectBindings, fetchImpl: Fetc
       id: String(raw.id),
       livemode: Boolean(raw.livemode),
       country: typeof raw.country === 'string' ? raw.country.toUpperCase() : null,
-      defaultCurrency: typeof raw.default_currency === 'string' ? raw.default_currency.toUpperCase() : null,
+      defaultCurrency:
+        typeof raw.default_currency === 'string' ? raw.default_currency.toUpperCase() : null,
       supportedCurrencies: [...currencies],
       chargesEnabled: Boolean(raw.charges_enabled),
       payoutsEnabled: Boolean(raw.payouts_enabled),
@@ -185,7 +214,9 @@ export const createStripeConnectAdapter = (env: ConnectBindings, fetchImpl: Fetc
     },
 
     async retrieveAccount(accountId: string) {
-      return normalizeAccount(await request<Record<string, unknown>>('GET', `/accounts/${encodeURIComponent(accountId)}`));
+      return normalizeAccount(
+        await request<Record<string, unknown>>('GET', `/accounts/${encodeURIComponent(accountId)}`),
+      );
     },
 
     /** Checkout on the connected account. Principal and surcharge are separate visible lines. */
@@ -230,7 +261,11 @@ export const createStripeConnectAdapter = (env: ConnectBindings, fetchImpl: Fetc
       const session = await request<{ id: string; url: string; payment_intent: string | null }>(
         'POST',
         '/checkout/sessions',
-        { account: input.accountId, idempotencyKey: input.idempotencyKey, form: encodeForm(values) },
+        {
+          account: input.accountId,
+          idempotencyKey: input.idempotencyKey,
+          form: encodeForm(values),
+        },
       );
       return { sessionId: session.id, url: session.url, paymentIntentId: session.payment_intent };
     },
@@ -283,7 +318,11 @@ export const createStripeConnectAdapter = (env: ConnectBindings, fetchImpl: Fetc
 export type StripeConnectAdapter = ReturnType<typeof createStripeConnectAdapter>;
 
 /** Verifies the Connect webhook with its own secret; never the SaaS billing secret (STR-05). */
-export const verifyConnectWebhook = async (env: ConnectBindings, rawBody: string, signature: string | null) => {
+export const verifyConnectWebhook = async (
+  env: ConnectBindings,
+  rawBody: string,
+  signature: string | null,
+) => {
   const secret = env.STRIPE_CONNECT_WEBHOOK_SECRET?.trim();
   if (!secret) throw new StripeConnectUnavailableError('Stripe Connect webhook is not configured.');
   await verifyStripeSignature(rawBody, signature, secret);
@@ -309,11 +348,15 @@ export const normalizeConnectEvent = (event: StripeConnectEvent) => {
   switch (event.type) {
     case 'checkout.session.completed':
     case 'checkout.session.async_payment_succeeded':
-      if (event.type === 'checkout.session.completed' && object.payment_status !== 'paid') return null;
+      if (event.type === 'checkout.session.completed' && object.payment_status !== 'paid')
+        return null;
       return {
         type: 'payment.succeeded',
         data: {
-          charge_id: metadata.habitta_charge_id ?? (object.client_reference_id as string | undefined) ?? null,
+          charge_id:
+            metadata.habitta_charge_id ??
+            (object.client_reference_id as string | undefined) ??
+            null,
           payment_intent_id: object.payment_intent ?? null,
           amount: money(object.amount_total),
           currency,
@@ -324,9 +367,13 @@ export const normalizeConnectEvent = (event: StripeConnectEvent) => {
       return {
         type: 'payment.failed',
         data: {
-          charge_id: metadata.habitta_charge_id ?? (object.client_reference_id as string | undefined) ?? null,
+          charge_id:
+            metadata.habitta_charge_id ??
+            (object.client_reference_id as string | undefined) ??
+            null,
           payment_intent_id: object.payment_intent ?? null,
-          failure_reason: event.type === 'checkout.session.expired' ? 'checkout_expired' : 'async_payment_failed',
+          failure_reason:
+            event.type === 'checkout.session.expired' ? 'checkout_expired' : 'async_payment_failed',
         },
       };
     case 'payment_intent.payment_failed':
@@ -335,7 +382,8 @@ export const normalizeConnectEvent = (event: StripeConnectEvent) => {
         data: {
           charge_id: metadata.habitta_charge_id ?? null,
           payment_intent_id: object.id,
-          failure_reason: ((object.last_payment_error ?? {}) as { code?: string }).code ?? 'payment_failed',
+          failure_reason:
+            ((object.last_payment_error ?? {}) as { code?: string }).code ?? 'payment_failed',
         },
       };
     case 'charge.refunded':
@@ -354,7 +402,10 @@ export const normalizeConnectEvent = (event: StripeConnectEvent) => {
     case 'charge.dispute.closed':
       return {
         type: 'charge.dispute.closed',
-        data: { payment_intent_id: object.payment_intent ?? null, outcome: object.status === 'won' ? 'won' : 'lost' },
+        data: {
+          payment_intent_id: object.payment_intent ?? null,
+          outcome: object.status === 'won' ? 'won' : 'lost',
+        },
       };
     default:
       return null;

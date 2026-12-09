@@ -81,16 +81,28 @@ legalRoutes.get('/status', async (c) => {
   const response = await userRpc(c, 'get_my_legal_acceptance_status', { p_language: 'es' });
   if (!response.ok) return c.json({ error: 'legal_status_failed' }, 400);
   const rows = (await response.json()) as { enforcement: string; needs_acceptance: boolean }[];
-  const mode = effectiveLegalMode(c.env.LEGAL_ACCEPTANCE_MODE, rows[0]?.enforcement ?? (await databaseMode(c.env)));
+  const mode = effectiveLegalMode(
+    c.env.LEGAL_ACCEPTANCE_MODE,
+    rows[0]?.enforcement ?? (await databaseMode(c.env)),
+  );
   return c.json({
     mode,
-    documents: rows.map((row) => ({ ...row, needs_acceptance: mode === 'enforced' && row.needs_acceptance })),
+    documents: rows.map((row) => ({
+      ...row,
+      needs_acceptance: mode === 'enforced' && row.needs_acceptance,
+    })),
   });
 });
 
 const acceptanceSchema = z.object({
   documentIds: z.array(z.string().uuid()).min(1).max(4),
-  context: z.enum(['signup', 'admin_invitation', 'customer_invitation', 'resident_invitation', 'reacceptance']),
+  context: z.enum([
+    'signup',
+    'admin_invitation',
+    'customer_invitation',
+    'resident_invitation',
+    'reacceptance',
+  ]),
   invitationId: z.string().uuid().optional(),
 });
 

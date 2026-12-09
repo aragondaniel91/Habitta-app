@@ -52,7 +52,10 @@ const functionExists = (name: string) =>
 const correctionIsReachable = (correction: string) => {
   if (correction.startsWith('rpc:')) {
     const name = correction.slice(4);
-    return functionExists(name) && (webSources.includes(`'${name}'`) || platformAdminSources.includes(`'${name}'`));
+    return (
+      functionExists(name) &&
+      (webSources.includes(`'${name}'`) || platformAdminSources.includes(`'${name}'`))
+    );
   }
   if (correction.startsWith('supersede:')) return functionExists(correction.slice(10));
   return routeExists(correction, ['patch', 'put', 'post']);

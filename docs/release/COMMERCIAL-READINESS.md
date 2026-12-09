@@ -1,0 +1,171 @@
+# Commercial Readiness — implementación integral
+
+**Rama:** `feat/commercial-readiness`, sobre `424f8973` (árbol idéntico al de producción `6867bfb5`).
+**Estado:** candidato para validación independiente de Codex. **No integrar, no publicar.**
+**Autorización usada:** implementación en local y QA, migraciones solo en bases aisladas, Stripe solo en modo prueba (instrucción del fundador del 9 de diciembre de 2026). Nada de esto toca producción.
+
+Decisiones aplicadas: CR-D01 a CR-D08 y STR-01 a STR-06, registradas en `docs/PROJECT-DECISIONS.md`.
+
+## 1. Qué se reutilizó sin reconstruir
+
+| Componente existente | Cómo se usa ahora |
+| --- | --- |
+| Payment Connector Hub (catálogo, conexiones, asignaciones, eventos) | Se amplía con el ciclo de vida de Stripe Connect; las filas de la fase 1 siguen limitadas a `pending`/`disabled` |
+| País del conector independiente del condominio | El país lo informa Stripe al sincronizar la cuenta (`account_country_code`) |
+| Ciclo de pagos: `create_payment_draft`, `submit_payment`, `approve_payment`, `reverse_payment` | Sin cambios. Un cobro confirmado por Stripe pasa el borrador a «enviado» llamando a `submit_payment` con el residente como actor |
+| Idempotencia de pagos y un solo crédito por asignación en el ledger | Sin cambios; el recargo nunca entra en `payments` ni en el ledger |
+| Catálogo de planes (`plans`, `plan_capabilities`) y `/public/v1/plans` | Ahora se administra desde Super Admin; el sitio ya lo leía |
+| Suscripciones, pruebas, ofertas y acciones comerciales (HAB-424) | Intactas; el cobro automático sigue siendo `auto_bill_enabled` con consentimiento |
+| Adaptador Stripe de suscripciones y su webhook | Intactos; Connect tiene adaptador, secreto y webhook propios (STR-05) |
+| Consola admin: Resumen, Clientes, Altas, Suscripciones, Comercial | Intactas; reciben el menú unificado y el panel de acciones requeridas |
+| Verificación de firmas Stripe | Reutilizada (`verifyStripeSignature`, ahora exportada) |
+
+## 2. Qué se implementó
+
+### Base de datos (6 migraciones, `20261210120000` a `20261210120500`)
+
+| Migración | Contenido |
+| --- | --- |
+| `cr_platform_admin_audit` | Auditoría append-only de acciones del Super Admin |
+| `cr_legal_documents` | Documentos legales versionados con huella sha256; estados borrador, programado, vigente, sustituido y retirado; aceptación que **la base rechaza** para borradores y mientras el modo no sea `enforced` (sale en `off`); evidencia mínima; retención configurable tras borrar la cuenta |
+| `cr_saas_commercial_admin` | Gestión de planes; configuración del negocio sin datos legales inventados; cuentas de cobro de Habitta; facturas y cobros manuales de suscripciones con anulación y reverso, nunca edición; resumen de ingresos con dinero registrado |
+| `cr_support_communications_health` | Soporte con conversación y notas internas; solicitudes de demo del sitio; anuncios a administradores con plantillas, destinatarios y lecturas; salud con señales reales; usuarios con organización y roles |
+| `cr_payment_provider_enum_values` | Método de pago `card_processor` |
+| `cr_payment_provider_connect` | Stripe Connect con Direct Charges: una conexión activa por condominio y una cuenta nunca compartida; sustitución con historial; elegibilidad; política de comisión por condominio, conexión y moneda; cálculo del recargo por moneda; cobros con principal, recargo, bruto, comisión real, neto y diferencia; eventos idempotentes; alertas; bloqueo de aprobación ante reembolso, disputa o cobro no confirmado |
+
+También: el barrido final del reset HAB-418 cuenta solo filas que siguen apuntando a un condominio (las solicitudes de soporte o facturas sin condominio no son datos de inquilinos).
+
+### Worker (`apps/api`)
+
+- `stripe-connect-adapter.ts`: Direct Charges con `Stripe-Account`, `Idempotency-Key` y versión de API fijada (`2025-03-31.basil`, configurable). Rechaza claves live fuera de producción y claves test en producción. Creación de cuentas con propiedades `controller`, a la espera de validar Accounts v2 (STR-06).
+- `payment-provider-routes.ts`: alta de la cuenta del condominio, sincronización, desactivación, política de comisión, activación del método, vista previa y checkout del residente, conciliación y alertas. Mensajes de error en español claro.
+- `connect-webhook-routes.ts` (`/connect/webhooks/stripe`): firma con secreto propio; ignora eventos del otro modo; aplica eventos de forma idempotente; registra comisión y neto reales; sigue las liquidaciones.
+- `legal-routes.ts`: textos vigentes públicos y aceptación. Hay dos interruptores: `LEGAL_ACCEPTANCE_MODE` en el Worker (ausente = `off`) y el ajuste en la base.
+- `public-commercial-routes.ts`: formulario de demo con límite por IP y trampa anti-bots.
+- `platform-user-routes.ts`: recuperación de contraseña, suspensión y reactivación, auditadas antes de actuar.
+- Tarea programada: purga de evidencia legal vencida.
+- CORS ampliado solo por ruta.
+
+### Super Admin (`apps/platform-admin`)
+
+- `admin-core.js`: sesión, RPC, Worker, i18n español e inglés y menú lateral único, también en las páginas existentes.
+- Páginas nuevas: Facturación, Planes y precios, Usuarios, Soporte, Comunicaciones, Salud y Configuración (negocio, cuentas de cobro, documentos legales y su modo, proveedores, historial).
+- Resumen: panel de acciones requeridas con datos reales.
+
+### Web App (`apps/web`)
+
+- Las 4 pantallas de alta enlazan Términos y Privacidad. La aceptación se recuerda y se registra al primer inicio de sesión, solo si el modo está activo. Si hay una versión nueva que la requiere, se pide otra vez.
+- Avisos de Habitta para administradores. Los residentes nunca los reciben.
+- Soporte de Habitta en Configuración → Condominio.
+- Configuración → Plan y cobros → **Pagos con tarjeta**: conectar la cuenta, ver su estado, país y monedas, decidir quién paga la comisión (con ejemplo en vivo), activar la tarjeta por moneda, alertas y conciliación.
+- Asistente de pago del residente: con el método de tarjeta, «Pagar con tarjeta» muestra cuotas, comisión, total, moneda y método antes de ir a Stripe.
+
+### Sitio (`apps/site`)
+
+- `/terminos` y `/privacidad` muestran solo la versión vigente publicada. Sin publicación dicen «en preparación».
+- Preguntas frecuentes, formulario de demo, contacto y soporte, enlaces legales en el pie.
+- `robots.txt` y `sitemap.xml`.
+- Planes y precios: ya salían del catálogo y ahora se administran desde Super Admin.
+
+## 3. Evidencias de pruebas (locales, 10 de diciembre de 2026)
+
+| Suite | Resultado | Notas |
+| --- | --- | --- |
+| pgTAP, PostgreSQL 17 embebido con las 221 migraciones | 148/148 archivos | 4 nuevos: `cr_legal_documents` (30), `cr_payment_provider_connect` (52), `cr_super_admin` (42) y el registro `hab_sec_009` actualizado (19) |
+| API (vitest) | 591/592 | El fallo es `notifications-infrastructure` (smoke de notificaciones), que **también falla sin estos cambios** por el sandbox local |
+| Web (vitest) | 1187/1187 | Incluye `cr-super-admin-console.dom.test.ts`, que carga la consola en jsdom |
+| Sitio (vitest) | 14/14 | |
+| Typecheck API y Web | Sin errores | |
+| ESLint API y Web | Sin errores | |
+| Prettier (archivos cambiados) | Sin diferencias | |
+
+El harness local no es Supabase real: roles y esquema `auth` mínimos. La validación autoritativa es el CI del PR (pgTAP sobre Supabase local, Financial E2E, Playwright y el ensayo del reset HAB-418).
+
+**No verificado contra servicios externos:** no hay cuenta ni claves de prueba de Stripe Connect en este entorno. El adaptador y el webhook están probados con `fetch` simulado y firmas generadas en la prueba. Validar con Stripe en modo prueba es un pendiente externo (sección 7).
+
+## 4. Vista previa en QA
+
+No existe un entorno QA desplegable hoy. Los workflows de desarrollo fallan cerrados hasta que exista un proyecto Supabase de desarrollo (`supabase-environment-separation.md`), y no se autorizó desplegar. Lo que sí queda listo:
+
+- **CI del PR:** aplica las migraciones en una base efímera y corre todas las suites.
+- **Local, para Codex o el fundador:** `supabase start`, `supabase db reset` y `wrangler dev`, con `.dev.vars`:
+  - `STRIPE_CONNECT_SECRET_KEY=sk_test_…`
+  - `STRIPE_CONNECT_WEBHOOK_SECRET=whsec_…` (de `stripe listen --forward-connect-to localhost:8787/connect/webhooks/stripe`)
+  - `LEGAL_ACCEPTANCE_MODE=enforced`, solo para probar la aceptación.
+
+## 5. Recorridos de aceptación (CR-E)
+
+Usa direcciones de correo propias. En QA o local, la tarjeta de prueba de Stripe es `4242 4242 4242 4242`. Marca cada paso y anota lo que falle con una captura. El recorrido por rol de la Web App de la sección 4 del documento de Commercial Readiness sigue vigente; aquí se añade lo nuevo.
+
+**admin.mihabitta.com (Super Admin)**
+
+1. El menú lateral es igual en todas las páginas y el botón de idioma cambia todo el menú.
+2. Resumen: el panel «Acciones requeridas» aparece bajo las métricas.
+3. Planes y precios: cambia el precio de un plan de prueba y comprueba que el sitio lo muestra. Luego déjalo como estaba.
+4. Configuración → Cuentas de cobro: crea una cuenta de transferencia.
+5. Facturación: emite una factura a un cliente de prueba y registra un cobro parcial y luego el resto. La factura pasa a «Pagada» y el indicador «Cobrado este mes» suma lo cobrado.
+6. Facturación: reversa un cobro y comprueba que el saldo vuelve a estar pendiente.
+7. Soporte: abre la solicitud de demo enviada desde el sitio, respóndela y añade una nota interna.
+8. Comunicaciones: publica un aviso de mantenimiento para todos los clientes.
+9. Usuarios: busca una cuenta y envía una recuperación de contraseña.
+10. Salud: comprueba que muestra el commit del Worker y lo que no puede observar.
+11. Configuración → Documentos legales: crea un borrador. **No lo publiques en producción.**
+
+**app.mihabitta.com (Web App)**
+
+1. En las 4 pantallas de alta la casilla enlaza a Términos y Privacidad.
+2. Como administrador ves el aviso de Habitta y lo marcas como «Entendido». Como residente no lo ves.
+3. Configuración → Condominio → Soporte de Habitta: envía una solicitud y luego lee la respuesta de Habitta.
+4. Configuración → Plan y cobros → Pagos con tarjeta (solo QA o local):
+   1. Conecta la cuenta de prueba y completa el alta en Stripe.
+   2. Al volver, la cuenta aparece como «Lista para cobrar».
+   3. Define que la comisión la paga el residente, con 2,9 % + 0,30: el ejemplo muestra USD 51,80 para una cuota de USD 50.
+   4. Activa la tarjeta en USD.
+5. Como residente, paga una cuota con tarjeta. El diálogo muestra cuotas, comisión, total, moneda y método. Tras pagar en Stripe, el pago aparece «Pendiente de aprobación», no aprobado.
+6. Como revisor, aprueba ese pago. El recibo y el estado de cuenta reflejan USD 50 (sin recargo) y la conciliación muestra la comisión y el neto reales.
+7. Con un reembolso de prueba en Stripe sobre otro pago pendiente, la aprobación queda bloqueada y aparece una alerta.
+
+**mihabitta.com (sitio)**
+
+1. Preguntas, Contacto y el formulario de demo funcionan en el teléfono y en el ordenador.
+2. Enviar la demo devuelve una referencia `SR-…`.
+3. `/terminos` y `/privacidad` dicen «en preparación» mientras no haya publicación.
+4. `/robots.txt` y `/sitemap.xml` responden.
+
+## 6. Operaciones de producción (CR-A, CR-F)
+
+Solo verificación; no se cambió ninguna configuración.
+
+- [ ] R2: los 3 buckets privados (procedimiento en el documento de Commercial Readiness, sección 3).
+- [ ] Credenciales: confirmar que `habitta-api-dev` no conserva acceso ni la clave de servicio de producción. Si la conserva, preparar su eliminación y la rotación de la clave, con tu autorización. La consola admin solo lo usa desde `admin-preview` y la CSP lo permite por eso.
+- [ ] GitHub: protección de `main`, revisores del environment `production`, restricciones de despliegue, secret scanning y push protection.
+- [ ] Supabase: separación de entornos, configuración de Auth y de correo.
+- [ ] `www.mihabitta.com`: no tiene DNS. La corrección es un registro DNS proxied y una regla de redirección 301 a `https://mihabitta.com`. Es un cambio de producción y requiere autorización.
+- [ ] Limpieza HAB-418: después de la aceptación, antes del primer cliente, con respaldo verificado y alcance confirmado. **No se ejecutó.**
+
+Para publicar este candidato hará falta, con autorización expresa:
+
+- Merge.
+- Release, que aplica las 6 migraciones.
+- Secretos `STRIPE_CONNECT_*` solo cuando se active F5.
+- Dejar `LEGAL_ACCEPTANCE_MODE` ausente o en `off` en producción hasta tener textos aprobados.
+
+## 7. Pendientes externos y legales
+
+| Pendiente | Bloquea | Quién |
+| --- | --- | --- |
+| Constitución de la empresa y revisión legal de Términos y Privacidad | Publicar textos y activar la aceptación | Fundador y asesor |
+| Período de retención de la evidencia legal (CR-D04) | Fijar `evidence_retention_days` | Asesor legal |
+| Cuenta de plataforma Stripe y Connect en modo prueba | Validar F2 a F4 contra Stripe | Fundador |
+| Validar Accounts v2 frente a v1 (STR-06) | Migrar `createAccount` a v2 | Agente con claves de prueba |
+| Confirmar con Stripe la elegibilidad por país, la legalidad del recargo y la plataforma según el país de constitución | F5 y la modalidad «paga el residente» | Fundador |
+| F5, activación real de Stripe | Cobros reales | Fundador |
+
+## 8. Backlog consolidado
+
+| Prioridad | Elemento |
+| --- | --- |
+| Urgente | Verificaciones de la sección 6; aceptación integral de las tres plataformas; limpieza HAB-418 antes del primer cliente |
+| Importante | Validación de Codex y CI de este PR; Stripe Connect en modo prueba; revisión legal; `www`; envío por correo de los anuncios del Super Admin |
+| Necesario | Duración de la prueba configurable (hoy fija en 30 días); catálogo de planes en varias monedas; aplicar la suspensión de suscripciones en la app; integrar las liquidaciones de Stripe como movimientos de Tesorería tras decidir cómo se contabiliza la comisión; i18n completa de las páginas antiguas de la consola; P6 (medición posterior), P22 (limitaciones aceptadas) y P25 (parcial) |
+| Deseable | Notas internas en la ficha del cliente; tendencias en el dashboard ejecutivo; más proveedores en el Hub; P18/P28 (asistente IA) y P8 cuando se reproduzca |

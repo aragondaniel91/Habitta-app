@@ -67,7 +67,14 @@
   const extra = { es: {}, en: {} };
 
   function t(key, fallback) {
-    return extra[language][key] ?? dictionaries[language][key] ?? extra.es[key] ?? dictionaries.es[key] ?? fallback ?? key;
+    return (
+      extra[language][key] ??
+      dictionaries[language][key] ??
+      extra.es[key] ??
+      dictionaries.es[key] ??
+      fallback ??
+      key
+    );
   }
 
   /** Pages register their own strings: HabittaAdmin.addStrings({ es: {...}, en: {...} }). */
@@ -156,15 +163,22 @@
   async function rest(path) {
     const session = requireSession();
     if (!session) throw new AdminRequestError(t('session.expired'), 401, null);
-    return handle(await fetch(`${config.supabaseUrl}/rest/v1/${path}`, {
-      headers: { apikey: config.supabaseAnonKey, Authorization: `Bearer ${session.access_token}` },
-    }));
+    return handle(
+      await fetch(`${config.supabaseUrl}/rest/v1/${path}`, {
+        headers: {
+          apikey: config.supabaseAnonKey,
+          Authorization: `Bearer ${session.access_token}`,
+        },
+      }),
+    );
   }
 
   function apiBaseUrl() {
     if (config.apiBaseUrl) return String(config.apiBaseUrl).replace(/\/$/, '');
-    if (window.location.hostname === 'admin.mihabitta.com') return 'https://habitta-api-prod.aragondaniel91.workers.dev';
-    if (window.location.hostname === 'admin-preview.mihabitta.com') return 'https://habitta-api-dev.aragondaniel91.workers.dev';
+    if (window.location.hostname === 'admin.mihabitta.com')
+      return 'https://habitta-api-prod.aragondaniel91.workers.dev';
+    if (window.location.hostname === 'admin-preview.mihabitta.com')
+      return 'https://habitta-api-dev.aragondaniel91.workers.dev';
     return 'http://localhost:8787';
   }
 
@@ -174,7 +188,10 @@
     return handle(
       await fetch(`${apiBaseUrl()}${path}`, {
         method,
-        headers: { Authorization: `Bearer ${session.access_token}`, 'Content-Type': 'application/json' },
+        headers: {
+          Authorization: `Bearer ${session.access_token}`,
+          'Content-Type': 'application/json',
+        },
         body: body === undefined ? undefined : JSON.stringify(body),
       }),
     );
@@ -186,14 +203,21 @@
 
   function formatDate(value, withTime = false) {
     if (!value) return '—';
-    return new Date(value).toLocaleString(locale(), withTime
-      ? { year: 'numeric', month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit' }
-      : { year: 'numeric', month: 'short', day: '2-digit' });
+    return new Date(value).toLocaleString(
+      locale(),
+      withTime
+        ? { year: 'numeric', month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit' }
+        : { year: 'numeric', month: 'short', day: '2-digit' },
+    );
   }
 
   function formatMoney(value, currency = 'USD') {
     if (value === null || value === undefined || value === '') return '—';
-    return new Intl.NumberFormat(locale(), { style: 'currency', currency: currency || 'USD', maximumFractionDigits: 2 }).format(Number(value));
+    return new Intl.NumberFormat(locale(), {
+      style: 'currency',
+      currency: currency || 'USD',
+      maximumFractionDigits: 2,
+    }).format(Number(value));
   }
 
   /** Small DOM helper: el('tag', { class, text, ...attributes }, children). Never uses innerHTML. */
@@ -203,7 +227,8 @@
       if (value === undefined || value === null || value === false) continue;
       if (key === 'class') element.className = value;
       else if (key === 'text') element.textContent = value;
-      else if (key.startsWith('on') && typeof value === 'function') element.addEventListener(key.slice(2), value);
+      else if (key.startsWith('on') && typeof value === 'function')
+        element.addEventListener(key.slice(2), value);
       else element.setAttribute(key, value === true ? '' : String(value));
     }
     for (const child of [].concat(children)) {
@@ -218,31 +243,44 @@
   }
 
   function toast(message, tone = 'success') {
-    const region = document.querySelector('#admin-toast') || document.body.appendChild(el('div', { id: 'admin-toast', role: 'status', 'aria-live': 'polite' }));
+    const region =
+      document.querySelector('#admin-toast') ||
+      document.body.appendChild(
+        el('div', { id: 'admin-toast', role: 'status', 'aria-live': 'polite' }),
+      );
     region.replaceChildren(el('p', { class: `admin-toast admin-toast-${tone}`, text: message }));
     window.setTimeout(() => region.replaceChildren(), 6000);
   }
 
   // ------------------------------------------------------------------- shared navigation
   const NAV = [
-    { group: 'nav.group.business', items: [
-      { key: 'overview', href: '/', icon: 'overview' },
-      { key: 'billing', href: '/billing.html', icon: 'revenue' },
-      { key: 'plans', href: '/plans.html', icon: 'subscriptions' },
-    ] },
-    { group: 'nav.group.customers', items: [
-      { key: 'customers', href: '/customers.html', icon: 'customers' },
-      { key: 'onboarding', href: '/onboarding.html', icon: 'customers' },
-      { key: 'subscriptions', href: '/subscriptions.html', icon: 'subscriptions' },
-      { key: 'commercial', href: '/commercial.html', icon: 'commercial' },
-      { key: 'users', href: '/users.html', icon: 'customers' },
-    ] },
-    { group: 'nav.group.operations', items: [
-      { key: 'support', href: '/support.html', icon: 'activity' },
-      { key: 'communications', href: '/communications.html', icon: 'activity' },
-      { key: 'health', href: '/health.html', icon: 'activity' },
-      { key: 'settings', href: '/settings.html', icon: 'settings' },
-    ] },
+    {
+      group: 'nav.group.business',
+      items: [
+        { key: 'overview', href: '/', icon: 'overview' },
+        { key: 'billing', href: '/billing.html', icon: 'revenue' },
+        { key: 'plans', href: '/plans.html', icon: 'subscriptions' },
+      ],
+    },
+    {
+      group: 'nav.group.customers',
+      items: [
+        { key: 'customers', href: '/customers.html', icon: 'customers' },
+        { key: 'onboarding', href: '/onboarding.html', icon: 'customers' },
+        { key: 'subscriptions', href: '/subscriptions.html', icon: 'subscriptions' },
+        { key: 'commercial', href: '/commercial.html', icon: 'commercial' },
+        { key: 'users', href: '/users.html', icon: 'customers' },
+      ],
+    },
+    {
+      group: 'nav.group.operations',
+      items: [
+        { key: 'support', href: '/support.html', icon: 'activity' },
+        { key: 'communications', href: '/communications.html', icon: 'activity' },
+        { key: 'health', href: '/health.html', icon: 'activity' },
+        { key: 'settings', href: '/settings.html', icon: 'settings' },
+      ],
+    },
   ];
 
   function currentKey() {
@@ -261,21 +299,27 @@
     for (const group of NAV) {
       fragment.append(el('p', { class: 'platform-nav-group', text: t(group.group) }));
       for (const item of group.items) {
-        fragment.append(el('a', {
-          href: item.href,
-          'data-icon': item.icon,
-          'aria-current': item.key === active ? 'page' : null,
-          text: t(`nav.${item.key}`),
-        }));
+        fragment.append(
+          el('a', {
+            href: item.href,
+            'data-icon': item.icon,
+            'aria-current': item.key === active ? 'page' : null,
+            text: t(`nav.${item.key}`),
+          }),
+        );
       }
     }
     nav.replaceChildren(fragment);
     const footer = document.querySelector('.sidebar-footer');
     if (footer && !footer.querySelector('[data-language-toggle]')) {
-      footer.append(el('button', {
-        class: 'ghost-button language-toggle', type: 'button', 'data-language-toggle': true,
-        onclick: () => setLanguage(language === 'es' ? 'en' : 'es'),
-      }));
+      footer.append(
+        el('button', {
+          class: 'ghost-button language-toggle',
+          type: 'button',
+          'data-language-toggle': true,
+          onclick: () => setLanguage(language === 'es' ? 'en' : 'es'),
+        }),
+      );
     }
     const toggle = footer?.querySelector('[data-language-toggle]');
     if (toggle) toggle.textContent = t('lang.switch');
@@ -298,16 +342,28 @@
         el('header', { class: 'platform-topbar' }, [
           el('div', { class: 'page-heading' }, [
             el('h1', { 'data-i18n': titleKey, text: t(titleKey) }),
-            subtitleKey ? el('p', { class: 'page-subtitle', 'data-i18n': subtitleKey, text: t(subtitleKey) }) : null,
+            subtitleKey
+              ? el('p', { class: 'page-subtitle', 'data-i18n': subtitleKey, text: t(subtitleKey) })
+              : null,
           ]),
           el('div', { class: 'platform-user-actions' }, [
             el('button', {
-              class: 'ghost-button', type: 'button', 'data-i18n': 'action.logout', text: t('action.logout'),
-              onclick: () => { clearSession(); window.location.replace('/'); },
+              class: 'ghost-button',
+              type: 'button',
+              'data-i18n': 'action.logout',
+              text: t('action.logout'),
+              onclick: () => {
+                clearSession();
+                window.location.replace('/');
+              },
             }),
           ]),
         ]),
-        el('main', { class: 'platform-content', id: 'platform-main', tabindex: '-1' }, content ? [content] : []),
+        el(
+          'main',
+          { class: 'platform-content', id: 'platform-main', tabindex: '-1' },
+          content ? [content] : [],
+        ),
       ]),
     ]);
     body.prepend(layout);
@@ -316,9 +372,28 @@
   }
 
   window.HabittaAdmin = {
-    t, addStrings, applyTranslations, setLanguage, get language() { return language; },
-    getSession, clearSession, requireSession, rpc, rest, worker, apiBaseUrl,
-    formatDate, formatMoney, el, badge, toast, mountShell, renderNav, AdminRequestError,
+    t,
+    addStrings,
+    applyTranslations,
+    setLanguage,
+    get language() {
+      return language;
+    },
+    getSession,
+    clearSession,
+    requireSession,
+    rpc,
+    rest,
+    worker,
+    apiBaseUrl,
+    formatDate,
+    formatMoney,
+    el,
+    badge,
+    toast,
+    mountShell,
+    renderNav,
+    AdminRequestError,
   };
 
   // Existing pages: unify their sidebar without touching their own scripts.

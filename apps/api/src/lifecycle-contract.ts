@@ -486,7 +486,7 @@ export const LIFECYCLE_CONTRACT: readonly LifecycleEntity[] = [
     create: '/v1/condominiums/:id/request-categories',
     classification: 'configuration',
     correction: '/v1/condominiums/:id/request-categories/:categoryId',
-  },  // Commercial Readiness (CR-B, CR-D, CR-P).
+  }, // Commercial Readiness (CR-B, CR-D, CR-P).
   {
     module: 'payments',
     entity: 'payment provider connection',

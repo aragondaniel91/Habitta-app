@@ -12,7 +12,14 @@ import { apiRequest } from '../../lib/api';
 import { previewProcessingFee, type FeeMode } from '../../lib/processing-fee';
 import { useCondominiumRoles } from '../../lib/roles';
 
-type ConnectionStatus = 'pending' | 'onboarding' | 'verifying' | 'connected' | 'requires_attention' | 'disabled' | 'replaced';
+type ConnectionStatus =
+  | 'pending'
+  | 'onboarding'
+  | 'verifying'
+  | 'connected'
+  | 'requires_attention'
+  | 'disabled'
+  | 'replaced';
 type Connection = {
   connection_id: string;
   provider_key: string;
@@ -29,8 +36,19 @@ type Connection = {
   disabled_reason: string | null;
   last_synced_at: string | null;
 };
-type Alert = { id: string; kind: string; message: string; created_at: string; acknowledged_at: string | null };
-type ProvidersResponse = { environment: 'sandbox' | 'production'; connectConfigured: boolean; connections: Connection[]; alerts: Alert[] };
+type Alert = {
+  id: string;
+  kind: string;
+  message: string;
+  created_at: string;
+  acknowledged_at: string | null;
+};
+type ProvidersResponse = {
+  environment: 'sandbox' | 'production';
+  connectConfigured: boolean;
+  connections: Connection[];
+  alerts: Alert[];
+};
 type Charge = {
   charge_id: string;
   display_state: string;
@@ -45,14 +63,41 @@ type Charge = {
   created_at: string;
 };
 
-const STATUS: Record<ConnectionStatus, { label: string; tone: 'neutral' | 'success' | 'info' | 'warning'; help: string }> = {
-  pending: { label: 'Sin iniciar', tone: 'neutral', help: 'Todavía no se creó la cuenta en Stripe.' },
-  onboarding: { label: 'Faltan datos', tone: 'info', help: 'Stripe necesita que completes los datos del condominio y su cuenta bancaria.' },
-  verifying: { label: 'En verificación', tone: 'info', help: 'Stripe está revisando la información. Puede tardar unos días.' },
-  connected: { label: 'Lista para cobrar', tone: 'success', help: 'La cuenta puede recibir pagos con tarjeta.' },
-  requires_attention: { label: 'Requiere atención', tone: 'warning', help: 'Stripe pidió algo más. Los pagos con tarjeta están pausados hasta resolverlo.' },
+const STATUS: Record<
+  ConnectionStatus,
+  { label: string; tone: 'neutral' | 'success' | 'info' | 'warning'; help: string }
+> = {
+  pending: {
+    label: 'Sin iniciar',
+    tone: 'neutral',
+    help: 'Todavía no se creó la cuenta en Stripe.',
+  },
+  onboarding: {
+    label: 'Faltan datos',
+    tone: 'info',
+    help: 'Stripe necesita que completes los datos del condominio y su cuenta bancaria.',
+  },
+  verifying: {
+    label: 'En verificación',
+    tone: 'info',
+    help: 'Stripe está revisando la información. Puede tardar unos días.',
+  },
+  connected: {
+    label: 'Lista para cobrar',
+    tone: 'success',
+    help: 'La cuenta puede recibir pagos con tarjeta.',
+  },
+  requires_attention: {
+    label: 'Requiere atención',
+    tone: 'warning',
+    help: 'Stripe pidió algo más. Los pagos con tarjeta están pausados hasta resolverlo.',
+  },
   disabled: { label: 'Desactivada', tone: 'neutral', help: 'Esta conexión ya no se usa.' },
-  replaced: { label: 'Sustituida', tone: 'neutral', help: 'Se reemplazó por otra cuenta; su historial se conserva.' },
+  replaced: {
+    label: 'Sustituida',
+    tone: 'neutral',
+    help: 'Se reemplazó por otra cuenta; su historial se conserva.',
+  },
 };
 
 const DISPLAY_STATE: Record<string, string> = {
@@ -74,7 +119,13 @@ const money = (value: string | number | null, currency: string) =>
     ? '—'
     : new Intl.NumberFormat('es-VE', { style: 'currency', currency }).format(Number(value));
 
-export function PaymentProvidersPanel({ condominiumId, session }: { condominiumId: string; session: Session }) {
+export function PaymentProvidersPanel({
+  condominiumId,
+  session,
+}: {
+  condominiumId: string;
+  session: Session;
+}) {
   const roles = useCondominiumRoles();
   const canManage = roles.includes('condominium_admin') || roles.includes('accountant');
   const [data, setData] = useState<ProvidersResponse | null>(null);
@@ -101,7 +152,10 @@ export function PaymentProvidersPanel({ condominiumId, session }: { condominiumI
   }, [base, session]);
 
   const active = useMemo(
-    () => data?.connections.find((c) => !['disabled', 'replaced'].includes(c.status) && c.environment === data.environment) ?? null,
+    () =>
+      data?.connections.find(
+        (c) => !['disabled', 'replaced'].includes(c.status) && c.environment === data.environment,
+      ) ?? null,
     [data],
   );
 
@@ -143,32 +197,52 @@ export function PaymentProvidersPanel({ condominiumId, session }: { condominiumI
 
   const startOnboarding = (replace = false) =>
     run(async () => {
-      const response = await apiRequest<{ onboardingUrl: string }>(`${base}/stripe/onboarding`, session, {
-        method: 'POST',
-        body: JSON.stringify({ replace }),
-      });
+      const response = await apiRequest<{ onboardingUrl: string }>(
+        `${base}/stripe/onboarding`,
+        session,
+        {
+          method: 'POST',
+          body: JSON.stringify({ replace }),
+        },
+      );
       window.location.assign(response.onboardingUrl);
     }, 'Abriendo Stripe…');
 
-  if (!data && !error) return <Surface className="settings-panel"><p>Cargando pagos con tarjeta…</p></Surface>;
+  if (!data && !error)
+    return (
+      <Surface className="settings-panel">
+        <p>Cargando pagos con tarjeta…</p>
+      </Surface>
+    );
 
   return (
     <Surface className="settings-panel payment-providers-panel">
       <header>
         <h2>Pagos con tarjeta (Stripe)</h2>
         <p>
-          Los residentes pagan con tarjeta y el dinero llega directamente a la cuenta Stripe del condominio. Habitta no recibe ni guarda esos
-          fondos. Cada pago sigue necesitando tu aprobación, como hoy.
+          Los residentes pagan con tarjeta y el dinero llega directamente a la cuenta Stripe del
+          condominio. Habitta no recibe ni guarda esos fondos. Cada pago sigue necesitando tu
+          aprobación, como hoy.
         </p>
         {data?.environment === 'sandbox' ? (
           <Badge tone="info">Modo de prueba: no se cobra dinero real</Badge>
         ) : null}
       </header>
 
-      {error ? <p className="form-error" role="alert">{error}</p> : null}
-      {notice ? <p className="form-success" role="status">{notice}</p> : null}
+      {error ? (
+        <p className="form-error" role="alert">
+          {error}
+        </p>
+      ) : null}
+      {notice ? (
+        <p className="form-success" role="status">
+          {notice}
+        </p>
+      ) : null}
       {data && !data.connectConfigured ? (
-        <p className="form-hint">Los pagos con tarjeta todavía no están habilitados en este entorno de Habitta.</p>
+        <p className="form-hint">
+          Los pagos con tarjeta todavía no están habilitados en este entorno de Habitta.
+        </p>
       ) : null}
 
       {!active ? (
@@ -189,22 +263,35 @@ export function PaymentProvidersPanel({ condominiumId, session }: { condominiumI
           onDisable={() =>
             setConfirmation({
               title: 'Desactivar pagos con tarjeta',
-              description: 'Los residentes ya no podrán pagar con tarjeta. Los pagos anteriores y su historial se conservan.',
+              description:
+                'Los residentes ya no podrán pagar con tarjeta. Los pagos anteriores y su historial se conservan.',
               confirmLabel: 'Desactivar',
               destructive: true,
               action: () =>
-                void run(() => apiRequest(`${base}/${active.connection_id}/disable`, session, { method: 'POST' }), 'Conexión desactivada.'),
+                void run(
+                  () =>
+                    apiRequest(`${base}/${active.connection_id}/disable`, session, {
+                      method: 'POST',
+                    }),
+                  'Conexión desactivada.',
+                ),
             })
           }
           onReplace={() =>
             setConfirmation({
               title: 'Sustituir la cuenta Stripe',
-              description: 'La cuenta actual deja de usarse y se conserva con todo su historial. Después conectarás la nueva.',
+              description:
+                'La cuenta actual deja de usarse y se conserva con todo su historial. Después conectarás la nueva.',
               confirmLabel: 'Sustituir',
               action: () => void startOnboarding(true),
             })
           }
-          onSync={() => void run(() => apiRequest(`${base}/${active.connection_id}/sync`, session, { method: 'POST' }), 'Estado actualizado.')}
+          onSync={() =>
+            void run(
+              () => apiRequest(`${base}/${active.connection_id}/sync`, session, { method: 'POST' }),
+              'Estado actualizado.',
+            )
+          }
         />
       )}
 
@@ -214,16 +301,21 @@ export function PaymentProvidersPanel({ condominiumId, session }: { condominiumI
           connection={active}
           onActivate={(currency) =>
             run(
-              () => apiRequest(`${base}/${active.connection_id}/payment-methods`, session, {
-                method: 'POST',
-                body: JSON.stringify({ currency, displayName: `Tarjeta (${currency})` }),
-              }),
+              () =>
+                apiRequest(`${base}/${active.connection_id}/payment-methods`, session, {
+                  method: 'POST',
+                  body: JSON.stringify({ currency, displayName: `Tarjeta (${currency})` }),
+                }),
               `Pago con tarjeta activado en ${currency}.`,
             )
           }
           onSave={(payload) =>
             run(
-              () => apiRequest(`${base}/${active.connection_id}/fee-policy`, session, { method: 'PUT', body: JSON.stringify(payload) }),
+              () =>
+                apiRequest(`${base}/${active.connection_id}/fee-policy`, session, {
+                  method: 'PUT',
+                  body: JSON.stringify(payload),
+                }),
               'Política de comisión guardada.',
             )
           }
@@ -240,7 +332,15 @@ export function PaymentProvidersPanel({ condominiumId, session }: { condominiumI
                 <li key={alert.id}>
                   <Badge tone="warning">Atención</Badge> {alert.message}{' '}
                   <Button
-                    onClick={() => void run(() => apiRequest(`${base}/alerts/${alert.id}/acknowledge`, session, { method: 'POST' }), 'Alerta marcada como revisada.')}
+                    onClick={() =>
+                      void run(
+                        () =>
+                          apiRequest(`${base}/alerts/${alert.id}/acknowledge`, session, {
+                            method: 'POST',
+                          }),
+                        'Alerta marcada como revisada.',
+                      )
+                    }
                     size="sm"
                     type="button"
                     variant="ghost"
@@ -349,7 +449,9 @@ function ConnectionCard({
       </dl>
       {canManage ? (
         <div className="form-actions">
-          {['onboarding', 'verifying', 'requires_attention', 'pending'].includes(connection.status) ? (
+          {['onboarding', 'verifying', 'requires_attention', 'pending'].includes(
+            connection.status,
+          ) ? (
             <Button disabled={busy} onClick={onContinue} type="button">
               Completar datos en Stripe
             </Button>
@@ -380,7 +482,9 @@ function FeePolicyForm({
   onSave: (payload: Record<string, unknown>) => Promise<unknown>;
   onActivate: (currency: string) => Promise<unknown>;
 }) {
-  const currencies = connection.supported_currencies.length ? connection.supported_currencies : [connection.default_currency ?? 'USD'];
+  const currencies = connection.supported_currencies.length
+    ? connection.supported_currencies
+    : [connection.default_currency ?? 'USD'];
   const [currency, setCurrency] = useState(currencies[0] ?? 'USD');
   const [mode, setMode] = useState<FeeMode>('condominium_absorbs');
   const [share, setShare] = useState(50);
@@ -416,7 +520,8 @@ function FeePolicyForm({
     <form className="ux-form payment-fee-policy" onSubmit={submit}>
       <h3>¿Quién paga la comisión de la tarjeta?</h3>
       <p className="form-hint">
-        Escribe la tarifa que figura en tu contrato con Stripe. Habitta no cobra comisión por cada pago.
+        Escribe la tarifa que figura en tu contrato con Stripe. Habitta no cobra comisión por cada
+        pago.
       </p>
       <Field label="Moneda">
         <select onChange={(event) => setCurrency(event.target.value)} value={currency}>
@@ -428,53 +533,110 @@ function FeePolicyForm({
         </select>
       </Field>
       <Field label="Comisión del proveedor (%)">
-        <input inputMode="decimal" min="0" onChange={(event) => setPercent(event.target.value)} required step="0.01" type="number" value={percent} />
+        <input
+          inputMode="decimal"
+          min="0"
+          onChange={(event) => setPercent(event.target.value)}
+          required
+          step="0.01"
+          type="number"
+          value={percent}
+        />
       </Field>
       <Field label={`Cargo fijo por pago (${currency})`}>
-        <input inputMode="decimal" min="0" onChange={(event) => setFixed(event.target.value)} required step="0.01" type="number" value={fixed} />
+        <input
+          inputMode="decimal"
+          min="0"
+          onChange={(event) => setFixed(event.target.value)}
+          required
+          step="0.01"
+          type="number"
+          value={fixed}
+        />
       </Field>
       <fieldset>
         <legend>La comisión la paga</legend>
         <label>
-          <input checked={mode === 'condominium_absorbs'} name="fee-mode" onChange={() => setMode('condominium_absorbs')} type="radio" /> El condominio
+          <input
+            checked={mode === 'condominium_absorbs'}
+            name="fee-mode"
+            onChange={() => setMode('condominium_absorbs')}
+            type="radio"
+          />{' '}
+          El condominio
         </label>
         <label>
-          <input checked={mode === 'resident_pays'} name="fee-mode" onChange={() => setMode('resident_pays')} type="radio" /> El residente
+          <input
+            checked={mode === 'resident_pays'}
+            name="fee-mode"
+            onChange={() => setMode('resident_pays')}
+            type="radio"
+          />{' '}
+          El residente
         </label>
         <label>
-          <input checked={mode === 'shared'} name="fee-mode" onChange={() => setMode('shared')} type="radio" /> Se comparte
+          <input
+            checked={mode === 'shared'}
+            name="fee-mode"
+            onChange={() => setMode('shared')}
+            type="radio"
+          />{' '}
+          Se comparte
         </label>
       </fieldset>
       {mode === 'shared' ? (
         <Field label="Porcentaje que paga el residente">
-          <input max="99" min="1" onChange={(event) => setShare(Number(event.target.value))} type="number" value={share} />
+          <input
+            max="99"
+            min="1"
+            onChange={(event) => setShare(Number(event.target.value))}
+            type="number"
+            value={share}
+          />
         </Field>
       ) : null}
       {mode !== 'condominium_absorbs' ? (
         <div className="notice">
           <p>
-            Cobrar la comisión al residente no está permitido en todos los países, cuentas o tipos de tarjeta. Solo actívalo si lo
-            confirmaste con Stripe o con tu asesor.
+            Cobrar la comisión al residente no está permitido en todos los países, cuentas o tipos
+            de tarjeta. Solo actívalo si lo confirmaste con Stripe o con tu asesor.
           </p>
           <label>
-            <input checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)} type="checkbox" /> Confirmo que está
-            permitido para esta cuenta, país y método de pago
+            <input
+              checked={confirmed}
+              onChange={(event) => setConfirmed(event.target.checked)}
+              type="checkbox"
+            />{' '}
+            Confirmo que está permitido para esta cuenta, país y método de pago
           </label>
           <Field label="¿En qué te basas? (queda registrado)">
-            <textarea minLength={10} onChange={(event) => setBasis(event.target.value)} required value={basis} />
+            <textarea
+              minLength={10}
+              onChange={(event) => setBasis(event.target.value)}
+              required
+              value={basis}
+            />
           </Field>
         </div>
       ) : null}
       <p aria-live="polite" className="form-hint">
-        Ejemplo con una cuota de {money(50, currency)}: el residente paga {money(example.gross, currency)}
-        {example.surcharge > 0 ? ` (incluye ${money(example.surcharge, currency)} de comisión)` : ''} y el condominio recibe
-        aproximadamente {money(example.estimatedNet, currency)}.
+        Ejemplo con una cuota de {money(50, currency)}: el residente paga{' '}
+        {money(example.gross, currency)}
+        {example.surcharge > 0
+          ? ` (incluye ${money(example.surcharge, currency)} de comisión)`
+          : ''}{' '}
+        y el condominio recibe aproximadamente {money(example.estimatedNet, currency)}.
       </p>
       <div className="form-actions">
         <Button disabled={busy} type="submit">
           Guardar política
         </Button>
-        <Button disabled={busy} onClick={() => void onActivate(currency)} type="button" variant="secondary">
+        <Button
+          disabled={busy}
+          onClick={() => void onActivate(currency)}
+          type="button"
+          variant="secondary"
+        >
           Activar pago con tarjeta en {currency}
         </Button>
       </div>

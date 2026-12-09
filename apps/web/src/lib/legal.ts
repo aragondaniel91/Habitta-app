@@ -8,11 +8,7 @@ import type { Session } from '@supabase/supabase-js';
 import { apiBaseUrl, apiRequest } from './api';
 
 export type LegalContext =
-  | 'signup'
-  | 'admin_invitation'
-  | 'customer_invitation'
-  | 'resident_invitation'
-  | 'reacceptance';
+  'signup' | 'admin_invitation' | 'customer_invitation' | 'resident_invitation' | 'reacceptance';
 
 export type CurrentLegalDocument = {
   id: string;
@@ -22,7 +18,10 @@ export type CurrentLegalDocument = {
   content_sha256: string;
 };
 
-export type LegalCurrent = { mode: 'off' | 'preview' | 'enforced'; documents: CurrentLegalDocument[] };
+export type LegalCurrent = {
+  mode: 'off' | 'preview' | 'enforced';
+  documents: CurrentLegalDocument[];
+};
 
 export const LEGAL_PAGE_URLS = {
   terms: 'https://mihabitta.com/terminos',
@@ -42,12 +41,21 @@ export async function fetchCurrentLegal(): Promise<LegalCurrent> {
 }
 
 /** Called when the person submits a signup form with the box ticked. */
-export function rememberLegalAcceptance(context: LegalContext, current: LegalCurrent | null, invitationId?: string) {
+export function rememberLegalAcceptance(
+  context: LegalContext,
+  current: LegalCurrent | null,
+  invitationId?: string,
+) {
   if (!current || current.mode !== 'enforced' || current.documents.length === 0) return;
   try {
     window.localStorage.setItem(
       PENDING_KEY,
-      JSON.stringify({ context, invitationId, documentIds: current.documents.map((d) => d.id), at: Date.now() }),
+      JSON.stringify({
+        context,
+        invitationId,
+        documentIds: current.documents.map((d) => d.id),
+        at: Date.now(),
+      }),
     );
   } catch {
     // Storage blocked: the gate will ask again after sign-in.
@@ -56,7 +64,12 @@ export function rememberLegalAcceptance(context: LegalContext, current: LegalCur
 
 /** Records a remembered acceptance with the new session, if it is still about current versions. */
 export async function flushRememberedAcceptance(session: Session) {
-  let pending: { context: LegalContext; invitationId?: string; documentIds: string[]; at: number } | null = null;
+  let pending: {
+    context: LegalContext;
+    invitationId?: string;
+    documentIds: string[];
+    at: number;
+  } | null = null;
   try {
     pending = JSON.parse(window.localStorage.getItem(PENDING_KEY) ?? 'null');
   } catch {
@@ -69,7 +82,11 @@ export async function flushRememberedAcceptance(session: Session) {
   try {
     await apiRequest('/v1/legal/acceptances', session, {
       method: 'POST',
-      body: JSON.stringify({ documentIds: pending.documentIds, context: pending.context, invitationId: pending.invitationId }),
+      body: JSON.stringify({
+        documentIds: pending.documentIds,
+        context: pending.context,
+        invitationId: pending.invitationId,
+      }),
     });
     window.localStorage.removeItem(PENDING_KEY);
     return true;
@@ -82,10 +99,17 @@ export async function flushRememberedAcceptance(session: Session) {
 
 export type LegalStatus = {
   mode: 'off' | 'preview' | 'enforced';
-  documents: { document_id: string; kind: 'terms' | 'privacy'; version: string; title: string; needs_acceptance: boolean }[];
+  documents: {
+    document_id: string;
+    kind: 'terms' | 'privacy';
+    version: string;
+    title: string;
+    needs_acceptance: boolean;
+  }[];
 };
 
-export const fetchLegalStatus = (session: Session) => apiRequest<LegalStatus>('/v1/legal/status', session);
+export const fetchLegalStatus = (session: Session) =>
+  apiRequest<LegalStatus>('/v1/legal/status', session);
 
 export const acceptLegalDocuments = (session: Session, documentIds: string[]) =>
   apiRequest('/v1/legal/acceptances', session, {

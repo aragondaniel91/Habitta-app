@@ -7,8 +7,10 @@
   A.addStrings({
     es: {
       'comms.title': 'Comunicaciones',
-      'comms.subtitle': 'Avisos de Habitta a los administradores de los clientes, con plantillas e historial.',
-      'comms.email_note': 'Los avisos se muestran dentro de la app a propietarios de organización y personal de los condominios. El envío por correo de estos avisos todavía no está construido.',
+      'comms.subtitle':
+        'Avisos de Habitta a los administradores de los clientes, con plantillas e historial.',
+      'comms.email_note':
+        'Los avisos se muestran dentro de la app a propietarios de organización y personal de los condominios. El envío por correo de estos avisos todavía no está construido.',
       'comms.new': 'Nuevo aviso',
       'comms.history': 'Historial de envíos',
       'comms.templates': 'Plantillas',
@@ -30,8 +32,10 @@
     },
     en: {
       'comms.title': 'Communications',
-      'comms.subtitle': 'Notices from Habitta to customer administrators, with templates and history.',
-      'comms.email_note': 'Notices are shown inside the app to organization owners and condominium staff. Email delivery for these notices is not built yet.',
+      'comms.subtitle':
+        'Notices from Habitta to customer administrators, with templates and history.',
+      'comms.email_note':
+        'Notices are shown inside the app to organization owners and condominium staff. Email delivery for these notices is not built yet.',
       'comms.new': 'New notice',
       'comms.history': 'Sent history',
       'comms.templates': 'Templates',
@@ -52,7 +56,20 @@
       'comms.reads': 'Read',
     },
   });
-  const KIND = { es: { informational: 'Informativo', maintenance: 'Mantenimiento', commercial: 'Comercial', billing: 'Facturación' }, en: { informational: 'Informational', maintenance: 'Maintenance', commercial: 'Commercial', billing: 'Billing' } };
+  const KIND = {
+    es: {
+      informational: 'Informativo',
+      maintenance: 'Mantenimiento',
+      commercial: 'Comercial',
+      billing: 'Facturación',
+    },
+    en: {
+      informational: 'Informational',
+      maintenance: 'Maintenance',
+      commercial: 'Commercial',
+      billing: 'Billing',
+    },
+  };
   const STATUS_TONE = { draft: 'neutral', published: 'success', withdrawn: 'danger' };
 
   A.mountShell({ titleKey: 'comms.title', subtitleKey: 'comms.subtitle' });
@@ -61,8 +78,16 @@
   const form = el('form', { class: 'admin-form' });
   main.append(
     el('p', { class: 'notice', text: t('comms.email_note') }),
-    el('section', { class: 'page-section' }, [el('header', {}, [el('h2', { text: t('comms.new') })]), form]),
-    el('section', { class: 'page-section' }, [el('header', {}, [el('h2', { text: t('comms.history') })]), el('div', { class: 'admin-table-wrap' }, [el('table', { class: 'admin-table' }, [historyBody])])]),
+    el('section', { class: 'page-section' }, [
+      el('header', {}, [el('h2', { text: t('comms.new') })]),
+      form,
+    ]),
+    el('section', { class: 'page-section' }, [
+      el('header', {}, [el('h2', { text: t('comms.history') })]),
+      el('div', { class: 'admin-table-wrap' }, [
+        el('table', { class: 'admin-table' }, [historyBody]),
+      ]),
+    ]),
   );
 
   let templates = [];
@@ -75,27 +100,67 @@
   function renderForm() {
     const titleInput = el('input', { name: 'title', required: true, maxlength: '140' });
     const bodyInput = el('textarea', { name: 'body', required: true, maxlength: '4000' });
-    const templateSelect = el('select', { name: 'template' }, [el('option', { value: '', text: '—' }), ...templates.map((tpl) => el('option', { value: tpl.id, text: tpl.name }))]);
+    const templateSelect = el('select', { name: 'template' }, [
+      el('option', { value: '', text: '—' }),
+      ...templates.map((tpl) => el('option', { value: tpl.id, text: tpl.name })),
+    ]);
     templateSelect.addEventListener('change', () => {
       const tpl = templates.find((x) => x.id === templateSelect.value);
-      if (tpl) { titleInput.value = tpl.title; bodyInput.value = tpl.body; }
+      if (tpl) {
+        titleInput.value = tpl.title;
+        bodyInput.value = tpl.body;
+      }
     });
-    const audience = el('select', { name: 'audience' }, [el('option', { value: 'all_customers', text: t('comms.audience.all') }), el('option', { value: 'organization', text: t('comms.audience.org') })]);
-    const orgSelect = el('select', { name: 'organization', disabled: true }, organizations.map((o) => el('option', { value: o.id, text: o.name })));
-    audience.addEventListener('change', () => { orgSelect.disabled = audience.value !== 'organization'; });
+    const audience = el('select', { name: 'audience' }, [
+      el('option', { value: 'all_customers', text: t('comms.audience.all') }),
+      el('option', { value: 'organization', text: t('comms.audience.org') }),
+    ]);
+    const orgSelect = el(
+      'select',
+      { name: 'organization', disabled: true },
+      organizations.map((o) => el('option', { value: o.id, text: o.name })),
+    );
+    audience.addEventListener('change', () => {
+      orgSelect.disabled = audience.value !== 'organization';
+    });
     form.replaceChildren(
       el('label', {}, [t('comms.template'), templateSelect]),
-      el('label', {}, [t('comms.kind'), el('select', { name: 'kind' }, Object.keys(KIND.es).map((k) => el('option', { value: k, text: KIND[A.language][k] })))]),
+      el('label', {}, [
+        t('comms.kind'),
+        el(
+          'select',
+          { name: 'kind' },
+          Object.keys(KIND.es).map((k) => el('option', { value: k, text: KIND[A.language][k] })),
+        ),
+      ]),
       el('label', {}, [t('comms.audience'), audience]),
       el('label', {}, [t('comms.audience.org'), orgSelect]),
       el('label', { class: 'full' }, [t('comms.title_field'), titleInput]),
       el('label', { class: 'full' }, [t('comms.body'), bodyInput]),
       el('label', {}, [t('comms.expires'), el('input', { name: 'expires', type: 'date' })]),
-      el('label', {}, [t('comms.template_name'), el('input', { name: 'template_name', maxlength: '80' })]),
+      el('label', {}, [
+        t('comms.template_name'),
+        el('input', { name: 'template_name', maxlength: '80' }),
+      ]),
       el('div', { class: 'form-actions' }, [
-        el('button', { class: 'secondary-button', type: 'submit', value: 'draft', text: t('comms.save_draft') }),
-        el('button', { class: 'primary-button', type: 'submit', value: 'publish', text: t('comms.publish') }),
-        el('button', { class: 'ghost-button', type: 'submit', value: 'template', text: t('comms.save_template') }),
+        el('button', {
+          class: 'secondary-button',
+          type: 'submit',
+          value: 'draft',
+          text: t('comms.save_draft'),
+        }),
+        el('button', {
+          class: 'primary-button',
+          type: 'submit',
+          value: 'publish',
+          text: t('comms.publish'),
+        }),
+        el('button', {
+          class: 'ghost-button',
+          type: 'submit',
+          value: 'template',
+          text: t('comms.save_template'),
+        }),
       ]),
     );
   }
@@ -106,19 +171,35 @@
     const data = new FormData(form);
     try {
       if (intent === 'template') {
-        await A.rpc('platform_save_message_template', { p_id: null, p_name: data.get('template_name') || data.get('title'), p_title: data.get('title'), p_body: data.get('body') });
+        await A.rpc('platform_save_message_template', {
+          p_id: null,
+          p_name: data.get('template_name') || data.get('title'),
+          p_title: data.get('title'),
+          p_body: data.get('body'),
+        });
         await loadTemplates();
         renderForm();
         A.toast(t('state.saved'));
         return;
       }
       const saved = await A.rpc('platform_save_announcement', {
-        p_id: null, p_title: data.get('title'), p_body: data.get('body'), p_kind: data.get('kind'),
-        p_audience: data.get('audience'), p_organization: data.get('audience') === 'organization' ? data.get('organization') : null,
-        p_template: data.get('template') || null, p_expires_at: data.get('expires') ? new Date(`${data.get('expires')}T23:59:59`).toISOString() : null,
+        p_id: null,
+        p_title: data.get('title'),
+        p_body: data.get('body'),
+        p_kind: data.get('kind'),
+        p_audience: data.get('audience'),
+        p_organization: data.get('audience') === 'organization' ? data.get('organization') : null,
+        p_template: data.get('template') || null,
+        p_expires_at: data.get('expires')
+          ? new Date(`${data.get('expires')}T23:59:59`).toISOString()
+          : null,
       });
       if (intent === 'publish') {
-        const confirmed = window.confirm(A.language === 'en' ? 'Publish this notice to the selected customers now?' : '¿Publicar este aviso ahora a los clientes seleccionados?');
+        const confirmed = window.confirm(
+          A.language === 'en'
+            ? 'Publish this notice to the selected customers now?'
+            : '¿Publicar este aviso ahora a los clientes seleccionados?',
+        );
         if (confirmed) await A.rpc('platform_publish_announcement', { p_id: saved.id });
       }
       form.reset();
@@ -132,17 +213,62 @@
   async function loadHistory() {
     try {
       const rows = await A.rpc('platform_list_announcements');
-      historyBody.replaceChildren(...rows.map((row) => el('tr', {}, [
-        el('td', {}, [el('strong', { text: row.title }), el('br'), el('small', { class: 'muted', text: `${KIND[A.language][row.kind] ?? row.kind} · ${row.audience === 'organization' ? row.organization_name : t('comms.audience.all')}` })]),
-        el('td', {}, [A.badge(row.status, STATUS_TONE[row.status])]),
-        el('td', { text: A.formatDate(row.published_at, true) }),
-        el('td', { class: 'numeric', text: row.recipient_count === null ? '—' : `${row.read_count}/${row.recipient_count}` }),
-        el('td', {}, [
-          row.status === 'draft' ? el('button', { class: 'secondary-button', type: 'button', text: t('comms.publish'), onclick: async () => { try { await A.rpc('platform_publish_announcement', { p_id: row.id }); await loadHistory(); } catch (e) { A.toast(e.message, 'error'); } } }) : null,
-          row.status === 'published' ? el('button', { class: 'ghost-button', type: 'button', text: t('comms.withdraw'), onclick: async () => { try { await A.rpc('platform_withdraw_announcement', { p_id: row.id }); await loadHistory(); } catch (e) { A.toast(e.message, 'error'); } } }) : null,
-        ]),
-      ])));
-      if (!rows.length) historyBody.append(el('tr', {}, [el('td', { colspan: '5', class: 'muted', text: t('state.empty') })]));
+      historyBody.replaceChildren(
+        ...rows.map((row) =>
+          el('tr', {}, [
+            el('td', {}, [
+              el('strong', { text: row.title }),
+              el('br'),
+              el('small', {
+                class: 'muted',
+                text: `${KIND[A.language][row.kind] ?? row.kind} · ${row.audience === 'organization' ? row.organization_name : t('comms.audience.all')}`,
+              }),
+            ]),
+            el('td', {}, [A.badge(row.status, STATUS_TONE[row.status])]),
+            el('td', { text: A.formatDate(row.published_at, true) }),
+            el('td', {
+              class: 'numeric',
+              text: row.recipient_count === null ? '—' : `${row.read_count}/${row.recipient_count}`,
+            }),
+            el('td', {}, [
+              row.status === 'draft'
+                ? el('button', {
+                    class: 'secondary-button',
+                    type: 'button',
+                    text: t('comms.publish'),
+                    onclick: async () => {
+                      try {
+                        await A.rpc('platform_publish_announcement', { p_id: row.id });
+                        await loadHistory();
+                      } catch (e) {
+                        A.toast(e.message, 'error');
+                      }
+                    },
+                  })
+                : null,
+              row.status === 'published'
+                ? el('button', {
+                    class: 'ghost-button',
+                    type: 'button',
+                    text: t('comms.withdraw'),
+                    onclick: async () => {
+                      try {
+                        await A.rpc('platform_withdraw_announcement', { p_id: row.id });
+                        await loadHistory();
+                      } catch (e) {
+                        A.toast(e.message, 'error');
+                      }
+                    },
+                  })
+                : null,
+            ]),
+          ]),
+        ),
+      );
+      if (!rows.length)
+        historyBody.append(
+          el('tr', {}, [el('td', { colspan: '5', class: 'muted', text: t('state.empty') })]),
+        );
     } catch (error) {
       historyBody.replaceChildren(el('tr', {}, [el('td', { colspan: '5', text: error.message })]));
     }
@@ -152,7 +278,8 @@
     if (!A.requireSession()) return;
     const overview = await A.rpc('get_platform_operations_overview').catch(() => []);
     const seen = new Map();
-    for (const row of overview) if (row.account_type === 'customer') seen.set(row.organization_id, row.organization_name);
+    for (const row of overview)
+      if (row.account_type === 'customer') seen.set(row.organization_id, row.organization_name);
     organizations = [...seen].map(([id, name]) => ({ id, name }));
     await loadTemplates();
     renderForm();

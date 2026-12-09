@@ -32,7 +32,11 @@ const userRpc = (c: ProviderContext, name: string, body: unknown) =>
     body: JSON.stringify(body),
   });
 
-export const serviceRpc = async <T>(env: ConnectBindings, name: string, body: unknown): Promise<T> => {
+export const serviceRpc = async <T>(
+  env: ConnectBindings,
+  name: string,
+  body: unknown,
+): Promise<T> => {
   const response = await fetch(`${env.SUPABASE_URL}/rest/v1/rpc/${name}`, {
     method: 'POST',
     headers: {
@@ -52,14 +56,29 @@ export const serviceRpc = async <T>(env: ConnectBindings, name: string, body: un
 
 // Database refusals, explained in plain Spanish for the person in front of the screen.
 const PUBLIC_MESSAGES: [RegExp, string][] = [
-  [/resident surcharge requires confirming/, 'Para cobrar la comisión al residente debes confirmar que está permitido y explicar en qué te basas.'],
+  [
+    /resident surcharge requires confirming/,
+    'Para cobrar la comisión al residente debes confirmar que está permitido y explicar en qué te basas.',
+  ],
   [/configure the processing fee policy/, 'Primero guarda quién paga la comisión para esa moneda.'],
   [/currency not supported/, 'La cuenta Stripe del condominio no admite esa moneda.'],
-  [/not ready to accept payments/, 'La cuenta Stripe del condominio todavía no está lista para cobrar.'],
-  [/already has an active connection/, 'El condominio ya tiene una cuenta conectada. Usa «Sustituir cuenta» si quieres cambiarla.'],
-  [/live payments with this provider are not enabled/, 'Los pagos reales con tarjeta todavía no están habilitados en Habitta.'],
+  [
+    /not ready to accept payments/,
+    'La cuenta Stripe del condominio todavía no está lista para cobrar.',
+  ],
+  [
+    /already has an active connection/,
+    'El condominio ya tiene una cuenta conectada. Usa «Sustituir cuenta» si quieres cambiarla.',
+  ],
+  [
+    /live payments with this provider are not enabled/,
+    'Los pagos reales con tarjeta todavía no están habilitados en Habitta.',
+  ],
   [/only a draft payment/, 'Solo se puede pagar con tarjeta un pago que aún no se ha enviado.'],
-  [/payment method is not available/, 'El pago con tarjeta no está disponible para este condominio.'],
+  [
+    /payment method is not available/,
+    'El pago con tarjeta no está disponible para este condominio.',
+  ],
   [/permission denied/, 'No tienes permiso para realizar esta acción.'],
 ];
 
@@ -68,14 +87,19 @@ const relay = async (c: ProviderContext, response: Response) => {
   if (response.ok) return c.json(payload as object);
   const message = (payload as { message?: string } | null)?.message ?? 'Request failed';
   const publicMessage = PUBLIC_MESSAGES.find(([pattern]) => pattern.test(message))?.[1];
-  const status = response.status === 401 || response.status === 403 ? 403 : response.status >= 500 ? 502 : 400;
+  const status =
+    response.status === 401 || response.status === 403 ? 403 : response.status >= 500 ? 502 : 400;
   return c.json({ error: message, ...(publicMessage ? { publicMessage } : {}) }, status);
 };
 
 const appUrl = (c: ProviderContext, path: string) =>
   new URL(path, c.env.APP_BASE_URL || 'https://app.mihabitta.com').toString();
 
-export const syncAccount = (env: ConnectBindings, environment: string, account: NormalizedAccount) =>
+export const syncAccount = (
+  env: ConnectBindings,
+  environment: string,
+  account: NormalizedAccount,
+) =>
   serviceRpc(env, 'service_sync_provider_account', {
     p_provider: 'stripe_connect',
     p_environment: environment,
@@ -125,7 +149,9 @@ paymentProviderRoutes.get('/:id/payment-providers', async (c) => {
  */
 paymentProviderRoutes.post('/:id/payment-providers/stripe/onboarding', async (c) => {
   const condominiumId = uuid.parse(c.req.param('id'));
-  const body = z.object({ replace: z.boolean().optional() }).parse(await c.req.json().catch(() => ({})));
+  const body = z
+    .object({ replace: z.boolean().optional() })
+    .parse(await c.req.json().catch(() => ({})));
   const environment = providerEnvironmentFor(c.env);
   const begin = await userRpc(c, 'begin_provider_connection', {
     p_condominium: condominiumId,
@@ -134,7 +160,10 @@ paymentProviderRoutes.post('/:id/payment-providers/stripe/onboarding', async (c)
     p_replace: body.replace ?? false,
   });
   if (!begin.ok) return relay(c, begin);
-  const connection = (await begin.json()) as { id: string; provider_account_reference: string | null };
+  const connection = (await begin.json()) as {
+    id: string;
+    provider_account_reference: string | null;
+  };
   try {
     const stripe = createStripeConnectAdapter(c.env);
     let accountId = connection.provider_account_reference;
@@ -148,10 +177,20 @@ paymentProviderRoutes.post('/:id/payment-providers/stripe/onboarding', async (c)
     }
     const link = await stripe.createAccountLink({
       accountId,
-      refreshUrl: appUrl(c, `/app/settings?tab=facturacion&providerRefresh=1&condominium=${condominiumId}`),
-      returnUrl: appUrl(c, `/app/settings?tab=facturacion&providerReturn=1&condominium=${condominiumId}`),
+      refreshUrl: appUrl(
+        c,
+        `/app/settings?tab=facturacion&providerRefresh=1&condominium=${condominiumId}`,
+      ),
+      returnUrl: appUrl(
+        c,
+        `/app/settings?tab=facturacion&providerReturn=1&condominium=${condominiumId}`,
+      ),
     });
-    return c.json({ connectionId: connection.id, onboardingUrl: link.url, expiresAt: link.expiresAt });
+    return c.json({
+      connectionId: connection.id,
+      onboardingUrl: link.url,
+      expiresAt: link.expiresAt,
+    });
   } catch (error) {
     return providerError(c, error);
   }
@@ -161,7 +200,9 @@ paymentProviderRoutes.post('/:id/payment-providers/stripe/onboarding', async (c)
 paymentProviderRoutes.post('/:id/payment-providers/:connectionId/sync', async (c) => {
   const condominiumId = uuid.parse(c.req.param('id'));
   const connectionId = uuid.parse(c.req.param('connectionId'));
-  const list = await userRpc(c, 'list_condominium_payment_providers', { p_condominium: condominiumId });
+  const list = await userRpc(c, 'list_condominium_payment_providers', {
+    p_condominium: condominiumId,
+  });
   if (!list.ok) return relay(c, list);
   const rows = (await list.json()) as { connection_id: string; environment: string }[];
   const target = rows.find((row) => row.connection_id === connectionId);
@@ -225,7 +266,10 @@ paymentProviderRoutes.post('/:id/payment-providers/:connectionId/payment-methods
   uuid.parse(c.req.param('id'));
   const connectionId = uuid.parse(c.req.param('connectionId'));
   const input = z
-    .object({ currency: z.string().regex(/^[A-Z]{3}$/), displayName: z.string().trim().min(3).max(80) })
+    .object({
+      currency: z.string().regex(/^[A-Z]{3}$/),
+      displayName: z.string().trim().min(3).max(80),
+    })
     .parse(await c.req.json());
   return relay(
     c,
@@ -239,7 +283,10 @@ paymentProviderRoutes.post('/:id/payment-providers/:connectionId/payment-methods
 
 paymentProviderRoutes.get('/:id/payment-providers/charges', async (c) => {
   const condominiumId = uuid.parse(c.req.param('id'));
-  return relay(c, await userRpc(c, 'list_provider_charges', { p_condominium: condominiumId, p_limit: 200 }));
+  return relay(
+    c,
+    await userRpc(c, 'list_provider_charges', { p_condominium: condominiumId, p_limit: 200 }),
+  );
 });
 
 paymentProviderRoutes.post('/:id/payment-providers/alerts/:alertId/acknowledge', async (c) => {
@@ -308,8 +355,14 @@ paymentProviderRoutes.post('/:id/payments/:paymentId/provider-checkout', async (
       principal: String(charge.principal_amount),
       surcharge: String(charge.surcharge_amount),
       description: 'Pago de cuotas del condominio',
-      successUrl: appUrl(c, `/app/payments?providerReturn=success&payment=${paymentId}&condominium=${condominiumId}`),
-      cancelUrl: appUrl(c, `/app/payments?providerReturn=cancel&payment=${paymentId}&condominium=${condominiumId}`),
+      successUrl: appUrl(
+        c,
+        `/app/payments?providerReturn=success&payment=${paymentId}&condominium=${condominiumId}`,
+      ),
+      cancelUrl: appUrl(
+        c,
+        `/app/payments?providerReturn=cancel&payment=${paymentId}&condominium=${condominiumId}`,
+      ),
       idempotencyKey: `habitta-checkout-${charge.id}`,
     });
     await serviceRpc(c.env, 'service_record_provider_checkout', {

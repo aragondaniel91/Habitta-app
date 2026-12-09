@@ -60,11 +60,13 @@ describe('Stripe Connect adapter (STR-05, STR-06)', () => {
 
   it('refuses live keys outside production and test keys in production', () => {
     expect(() => createStripeConnectAdapter(baseEnv())).toThrow(StripeConnectUnavailableError);
-    expect(() => createStripeConnectAdapter(baseEnv({ STRIPE_CONNECT_SECRET_KEY: 'sk_live_x' }))).toThrow(
-      StripeConnectUnavailableError,
-    );
     expect(() =>
-      createStripeConnectAdapter(baseEnv({ APP_ENV: 'production', STRIPE_CONNECT_SECRET_KEY: 'sk_test_x' })),
+      createStripeConnectAdapter(baseEnv({ STRIPE_CONNECT_SECRET_KEY: 'sk_live_x' })),
+    ).toThrow(StripeConnectUnavailableError);
+    expect(() =>
+      createStripeConnectAdapter(
+        baseEnv({ APP_ENV: 'production', STRIPE_CONNECT_SECRET_KEY: 'sk_test_x' }),
+      ),
     ).toThrow(StripeConnectUnavailableError);
   });
 
@@ -72,9 +74,12 @@ describe('Stripe Connect adapter (STR-05, STR-06)', () => {
     const calls: { url: string; init: RequestInit }[] = [];
     const fakeFetch = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
       calls.push({ url: String(url), init: init ?? {} });
-      return new Response(JSON.stringify({ id: 'cs_test_1', url: 'https://checkout.test', payment_intent: 'pi_1' }), {
-        status: 200,
-      });
+      return new Response(
+        JSON.stringify({ id: 'cs_test_1', url: 'https://checkout.test', payment_intent: 'pi_1' }),
+        {
+          status: 200,
+        },
+      );
     });
     const stripe = createStripeConnectAdapter(
       baseEnv({ STRIPE_CONNECT_SECRET_KEY: 'sk_test_123' }),
@@ -103,7 +108,9 @@ describe('Stripe Connect adapter (STR-05, STR-06)', () => {
     const body = new URLSearchParams(String(call?.init.body));
     expect(body.get('line_items[0][price_data][unit_amount]')).toBe('5000');
     expect(body.get('line_items[1][price_data][unit_amount]')).toBe('180');
-    expect(body.get('line_items[1][price_data][product_data][name]')).toBe('Costo de procesamiento del pago');
+    expect(body.get('line_items[1][price_data][product_data][name]')).toBe(
+      'Costo de procesamiento del pago',
+    );
     expect(body.get('payment_intent_data[metadata][habitta_charge_id]')).toBe('charge-1');
     // STR-04: no Habitta commission is ever sent.
     expect([...body.keys()].some((key) => key.includes('application_fee'))).toBe(false);
@@ -120,8 +127,16 @@ describe('Stripe Connect adapter (STR-05, STR-06)', () => {
       fakeFetch as unknown as typeof fetch,
     );
     await stripe.createCheckoutSession({
-      accountId: 'acct_A', chargeId: 'c', paymentId: 'p', condominiumId: 'k', currency: 'USD',
-      principal: '50.00', surcharge: '0.00', description: 'd', successUrl: 'https://a', cancelUrl: 'https://b',
+      accountId: 'acct_A',
+      chargeId: 'c',
+      paymentId: 'p',
+      condominiumId: 'k',
+      currency: 'USD',
+      principal: '50.00',
+      surcharge: '0.00',
+      description: 'd',
+      successUrl: 'https://a',
+      cancelUrl: 'https://b',
       idempotencyKey: 'habitta-checkout-c',
     });
     expect(new URLSearchParams(sent).has('line_items[1][quantity]')).toBe(false);
@@ -130,15 +145,25 @@ describe('Stripe Connect adapter (STR-05, STR-06)', () => {
 
 describe('Connect event normalization (sec. 11)', () => {
   const event = (type: string, object: Record<string, unknown>) => ({
-    id: 'evt_1', type, account: 'acct_A', livemode: false, created: 1_700_000_000, data: { object },
+    id: 'evt_1',
+    type,
+    account: 'acct_A',
+    livemode: false,
+    created: 1_700_000_000,
+    data: { object },
   });
 
   it('maps a paid checkout to payment.succeeded with the gross amount in major units', () => {
     expect(
-      normalizeConnectEvent(event('checkout.session.completed', {
-        payment_status: 'paid', amount_total: 5180, currency: 'usd', payment_intent: 'pi_1',
-        metadata: { habitta_charge_id: 'charge-1' },
-      })),
+      normalizeConnectEvent(
+        event('checkout.session.completed', {
+          payment_status: 'paid',
+          amount_total: 5180,
+          currency: 'usd',
+          payment_intent: 'pi_1',
+          metadata: { habitta_charge_id: 'charge-1' },
+        }),
+      ),
     ).toEqual({
       type: 'payment.succeeded',
       data: { charge_id: 'charge-1', payment_intent_id: 'pi_1', amount: '51.80', currency: 'USD' },
@@ -146,40 +171,93 @@ describe('Connect event normalization (sec. 11)', () => {
   });
 
   it('does not treat an unpaid checkout as a confirmation', () => {
-    expect(normalizeConnectEvent(event('checkout.session.completed', { payment_status: 'unpaid' }))).toBeNull();
+    expect(
+      normalizeConnectEvent(event('checkout.session.completed', { payment_status: 'unpaid' })),
+    ).toBeNull();
   });
 
   it('maps refunds and disputes so approval can be blocked', () => {
-    expect(normalizeConnectEvent(event('charge.refunded', { payment_intent: 'pi_1', amount_refunded: 5180, currency: 'usd' })))
-      .toEqual({ type: 'charge.refunded', data: { payment_intent_id: 'pi_1', amount_refunded: '51.80' } });
-    expect(normalizeConnectEvent(event('charge.dispute.created', { payment_intent: 'pi_1', amount: 5180, currency: 'usd' }))?.type)
-      .toBe('charge.dispute.created');
+    expect(
+      normalizeConnectEvent(
+        event('charge.refunded', {
+          payment_intent: 'pi_1',
+          amount_refunded: 5180,
+          currency: 'usd',
+        }),
+      ),
+    ).toEqual({
+      type: 'charge.refunded',
+      data: { payment_intent_id: 'pi_1', amount_refunded: '51.80' },
+    });
+    expect(
+      normalizeConnectEvent(
+        event('charge.dispute.created', { payment_intent: 'pi_1', amount: 5180, currency: 'usd' }),
+      )?.type,
+    ).toBe('charge.dispute.created');
   });
 });
 
 const sign = async (secret: string, body: string, timestamp = Math.floor(Date.now() / 1000)) => {
-  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
-  const mac = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(`${timestamp}.${body}`));
+  const key = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  );
+  const mac = await crypto.subtle.sign(
+    'HMAC',
+    key,
+    new TextEncoder().encode(`${timestamp}.${body}`),
+  );
   return `t=${timestamp},v1=${[...new Uint8Array(mac)].map((b) => b.toString(16).padStart(2, '0')).join('')}`;
 };
 
 describe('Connect webhook route', () => {
-  const env = baseEnv({ STRIPE_CONNECT_SECRET_KEY: 'sk_test_1', STRIPE_CONNECT_WEBHOOK_SECRET: 'whsec_connect' });
+  const env = baseEnv({
+    STRIPE_CONNECT_SECRET_KEY: 'sk_test_1',
+    STRIPE_CONNECT_WEBHOOK_SECRET: 'whsec_connect',
+  });
 
   it('rejects an unsigned or wrongly signed request', async () => {
-    const body = JSON.stringify({ id: 'evt', type: 'charge.refunded', livemode: false, created: 1, data: { object: {} } });
-    const response = await connectWebhookRoutes.request('/stripe', {
-      method: 'POST', body, headers: { 'Stripe-Signature': await sign('whsec_other', body) },
-    }, env);
+    const body = JSON.stringify({
+      id: 'evt',
+      type: 'charge.refunded',
+      livemode: false,
+      created: 1,
+      data: { object: {} },
+    });
+    const response = await connectWebhookRoutes.request(
+      '/stripe',
+      {
+        method: 'POST',
+        body,
+        headers: { 'Stripe-Signature': await sign('whsec_other', body) },
+      },
+      env,
+    );
     expect(response.status).toBe(400);
   });
 
   it('ignores live events on a non-production Worker without touching the database', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch');
-    const body = JSON.stringify({ id: 'evt_live', type: 'charge.refunded', account: 'acct_A', livemode: true, created: 1, data: { object: {} } });
-    const response = await connectWebhookRoutes.request('/stripe', {
-      method: 'POST', body, headers: { 'Stripe-Signature': await sign('whsec_connect', body) },
-    }, env);
+    const body = JSON.stringify({
+      id: 'evt_live',
+      type: 'charge.refunded',
+      account: 'acct_A',
+      livemode: true,
+      created: 1,
+      data: { object: {} },
+    });
+    const response = await connectWebhookRoutes.request(
+      '/stripe',
+      {
+        method: 'POST',
+        body,
+        headers: { 'Stripe-Signature': await sign('whsec_connect', body) },
+      },
+      env,
+    );
     expect(await response.json()).toMatchObject({ outcome: 'ignored_other_mode' });
     expect(fetchSpy).not.toHaveBeenCalled();
     fetchSpy.mockRestore();
@@ -192,17 +270,31 @@ describe('Connect webhook route', () => {
       return new Response(JSON.stringify('processed'), { status: 200 });
     });
     const body = JSON.stringify({
-      id: 'evt_refund', type: 'charge.refunded', account: 'acct_A', livemode: false, created: 1_700_000_000,
+      id: 'evt_refund',
+      type: 'charge.refunded',
+      account: 'acct_A',
+      livemode: false,
+      created: 1_700_000_000,
       data: { object: { payment_intent: 'pi_1', amount_refunded: 2000, currency: 'usd' } },
     });
-    const response = await connectWebhookRoutes.request('/stripe', {
-      method: 'POST', body, headers: { 'Stripe-Signature': await sign('whsec_connect', body) },
-    }, env);
+    const response = await connectWebhookRoutes.request(
+      '/stripe',
+      {
+        method: 'POST',
+        body,
+        headers: { 'Stripe-Signature': await sign('whsec_connect', body) },
+      },
+      env,
+    );
     expect(response.status).toBe(200);
     expect(seen[0]?.url).toBe('https://db.test/rest/v1/rpc/service_apply_provider_event');
     expect(seen[0]?.body).toMatchObject({
-      p_provider: 'stripe_connect', p_environment: 'sandbox', p_livemode: false, p_event_id: 'evt_refund',
-      p_event_type: 'charge.refunded', p_account_reference: 'acct_A',
+      p_provider: 'stripe_connect',
+      p_environment: 'sandbox',
+      p_livemode: false,
+      p_event_id: 'evt_refund',
+      p_event_type: 'charge.refunded',
+      p_account_reference: 'acct_A',
       p_data: { payment_intent_id: 'pi_1', amount_refunded: '20.00' },
     });
     expect(String(seen[0]?.body.p_payload_sha256)).toMatch(/^[0-9a-f]{64}$/);
@@ -212,13 +304,33 @@ describe('Connect webhook route', () => {
 
 describe('CORS stays scoped per path', () => {
   it('lets mihabitta.com reach only the public catalogue, legal texts and the demo form', () => {
-    expect(isAllowedRequestOrigin('https://mihabitta.com', '/public/v1/legal/current', '', 'production')).toBe(true);
-    expect(isAllowedRequestOrigin('https://mihabitta.com', '/public/v1/demo-requests', '', 'production')).toBe(true);
-    expect(isAllowedRequestOrigin('https://mihabitta.com', '/v1/legal/acceptances', '', 'production')).toBe(false);
+    expect(
+      isAllowedRequestOrigin('https://mihabitta.com', '/public/v1/legal/current', '', 'production'),
+    ).toBe(true);
+    expect(
+      isAllowedRequestOrigin('https://mihabitta.com', '/public/v1/demo-requests', '', 'production'),
+    ).toBe(true);
+    expect(
+      isAllowedRequestOrigin('https://mihabitta.com', '/v1/legal/acceptances', '', 'production'),
+    ).toBe(false);
   });
 
   it('lets the Super Admin origin reach user actions but not condominium routes', () => {
-    expect(isAllowedRequestOrigin('https://admin.mihabitta.com', '/v1/platform/users/x/recovery', '', 'production')).toBe(true);
-    expect(isAllowedRequestOrigin('https://admin.mihabitta.com', '/v1/condominiums/x/payment-providers', '', 'production')).toBe(false);
+    expect(
+      isAllowedRequestOrigin(
+        'https://admin.mihabitta.com',
+        '/v1/platform/users/x/recovery',
+        '',
+        'production',
+      ),
+    ).toBe(true);
+    expect(
+      isAllowedRequestOrigin(
+        'https://admin.mihabitta.com',
+        '/v1/condominiums/x/payment-providers',
+        '',
+        'production',
+      ),
+    ).toBe(false);
   });
 });

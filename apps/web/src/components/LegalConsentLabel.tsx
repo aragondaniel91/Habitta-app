@@ -20,9 +20,16 @@ export function useCurrentLegal() {
   return current;
 }
 
-export function LegalConsentLabel({ current, prefix = 'Acepto' }: { current: LegalCurrent | null; prefix?: string }) {
+export function LegalConsentLabel({
+  current,
+  prefix = 'Acepto',
+}: {
+  current: LegalCurrent | null;
+  prefix?: string;
+}) {
   const versions = new Map(current?.documents.map((d) => [d.kind, d.version]) ?? []);
-  const versionLabel = (kind: 'terms' | 'privacy') => (versions.has(kind) ? ` (versión ${versions.get(kind)})` : '');
+  const versionLabel = (kind: 'terms' | 'privacy') =>
+    versions.has(kind) ? ` (versión ${versions.get(kind)})` : '';
   return (
     <span>
       {prefix} los{' '}
