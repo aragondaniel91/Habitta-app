@@ -687,6 +687,13 @@ begin
   if p.status not in ('draft', 'correction_requested') then
     raise exception 'only a draft payment can be paid with the provider' using errcode = '55000';
   end if;
+  -- A retry after leaving the checkout reuses the open attempt instead of creating a second one.
+  select * into charge from public.provider_payment_charges c
+    where c.payment_id = p.id and c.status in ('initiated', 'processing')
+    order by c.created_at desc limit 1;
+  if charge.id is not null then
+    return charge;
+  end if;
   select * into m from public.condominium_payment_methods x where x.id = p.payment_method_id;
   if m.method_type <> 'card_processor' or not m.is_active then
     raise exception 'the payment method is not available' using errcode = '55000';
@@ -1115,6 +1122,19 @@ begin
 end;
 $$;
 
+-- The full account id stays server-side; the browser only sees its last characters.
+create function public.service_get_provider_account_reference(p_connection uuid, p_condominium uuid)
+returns table (provider_account_reference text, environment text, connection_status text)
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select c.provider_account_reference, c.environment, c.connection_status
+  from public.condominium_collection_provider_connections c
+  where c.id = p_connection and c.condominium_id = p_condominium;
+$$;
+
 do $$
 declare
   fn text;
@@ -1136,6 +1156,7 @@ begin
   end loop;
   foreach fn in array array[
     'public.service_attach_provider_account(uuid, text)',
+    'public.service_get_provider_account_reference(uuid, uuid)',
     'public.service_sync_provider_account(text, text, text, boolean, text, text, text[], boolean, boolean, boolean, jsonb, jsonb, text)',
     'public.service_record_provider_checkout(uuid, text, text)',
     'public.service_apply_provider_event(text, text, boolean, text, text, text, timestamptz, text, jsonb)'

@@ -378,6 +378,8 @@ insert into hab571_sd_registry (proname, overloads, anon_allowed, category, reas
   ('platform_issue_saas_invoice', 1, false, 'gate', 'raises before acting unless is_platform_admin() (Commercial Readiness Super Admin)'),
   ('platform_list_announcements', 1, false, 'gate', 'raises before acting unless is_platform_admin() (Commercial Readiness Super Admin)'),
   ('platform_list_audit_events', 1, false, 'gate', 'raises before acting unless is_platform_admin() (Commercial Readiness Super Admin)'),
+  ('platform_list_message_templates', 1, false, 'gate', 'raises before acting unless is_platform_admin() (Commercial Readiness Super Admin)'),
+  ('platform_list_collection_accounts', 1, false, 'gate', 'raises before acting unless is_platform_admin() (Commercial Readiness Super Admin)'),
   ('platform_list_capabilities', 1, false, 'gate', 'raises before acting unless is_platform_admin() (Commercial Readiness Super Admin)'),
   ('platform_list_legal_documents', 1, false, 'gate', 'raises before acting unless is_platform_admin() (Commercial Readiness Super Admin)'),
   ('platform_list_plans', 1, false, 'gate', 'raises before acting unless is_platform_admin() (Commercial Readiness Super Admin)'),

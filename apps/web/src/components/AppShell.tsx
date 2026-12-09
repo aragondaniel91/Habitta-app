@@ -1,3 +1,5 @@
+import { LegalAcceptanceGate } from './LegalAcceptanceGate';
+import { PlatformAnnouncements } from './PlatformAnnouncements';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { Session } from '@supabase/supabase-js';
@@ -349,6 +351,8 @@ export function AppShell({
         />
 
         <main className="main-content">
+          <LegalAcceptanceGate onSignOut={onSignOut} session={session} />
+          <PlatformAnnouncements />
           {contextMessage ? (
             <div className="alert" data-tone={contextMessage.tone} role="status">
               {contextMessage.text}

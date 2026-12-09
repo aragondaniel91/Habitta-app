@@ -398,6 +398,19 @@ begin
 end;
 $$;
 
+create function public.platform_list_collection_accounts()
+returns setof public.saas_collection_accounts
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+begin
+  perform habitta_internal.require_platform_admin();
+  return query select a.* from public.saas_collection_accounts a order by a.is_active desc, a.label;
+end;
+$$;
+
 -- ------------------------------------------------------------------------- invoices RPCs
 create function public.platform_issue_saas_invoice(
   p_organization uuid,
@@ -663,6 +676,7 @@ begin
     'public.platform_get_business_settings()',
     'public.platform_update_business_settings(jsonb)',
     'public.platform_save_collection_account(uuid, text, text, text, text, boolean)',
+    'public.platform_list_collection_accounts()',
     'public.platform_issue_saas_invoice(uuid, uuid, text, date, date, text, numeric, date, text)',
     'public.platform_void_saas_invoice(uuid, text)',
     'public.platform_record_saas_payment(uuid, numeric, text, date, text, text, uuid, text)',

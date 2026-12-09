@@ -448,6 +448,19 @@ begin
 end;
 $$;
 
+create function public.platform_list_message_templates()
+returns setof public.platform_message_templates
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+begin
+  perform habitta_internal.require_platform_admin();
+  return query select m.* from public.platform_message_templates m order by m.name;
+end;
+$$;
+
 create function public.platform_save_announcement(
   p_id uuid, p_title text, p_body text, p_kind text, p_audience text, p_organization uuid,
   p_template uuid default null, p_expires_at timestamptz default null
@@ -720,6 +733,7 @@ begin
     'public.platform_get_support_request(uuid)',
     'public.platform_update_support_request(uuid, text, text, text, boolean, text)',
     'public.platform_save_message_template(uuid, text, text, text)',
+    'public.platform_list_message_templates()',
     'public.platform_save_announcement(uuid, text, text, text, text, uuid, uuid, timestamptz)',
     'public.platform_publish_announcement(uuid)',
     'public.platform_withdraw_announcement(uuid)',

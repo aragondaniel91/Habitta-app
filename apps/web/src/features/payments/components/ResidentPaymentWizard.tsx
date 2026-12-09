@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
-import { Dialog, DialogBody, DialogFooter } from '../../../components/Dialog';
+import { ConfirmDialog, Dialog, DialogBody, DialogFooter } from '../../../components/Dialog';
 import { Button, Field, Select } from '../../../components/ui';
 import { paymentApi, paymentProof } from '../api';
 import { paymentNotesCopy, paymentReferenceCopy } from '../payment-field-copy';
@@ -73,6 +73,36 @@ export function ResidentPaymentWizard({
   onComplete,
 }: Props) {
   const key = useRef(crypto.randomUUID());
+  const [cardCheckout, setCardCheckout] = useState<{
+    paymentId: string;
+    currency: string;
+    principal: string;
+    surcharge: string;
+    gross: string;
+    method_name: string;
+  } | null>(null);
+  const [redirecting, setRedirecting] = useState(false);
+  const goToCardCheckout = async () => {
+    if (!cardCheckout) return;
+    setRedirecting(true);
+    setError('');
+    try {
+      const checkout = await paymentApi<{ checkoutUrl: string }>(
+        `/v1/condominiums/${condominiumId}/payments/${cardCheckout.paymentId}/provider-checkout`,
+        session,
+        { method: 'POST', body: JSON.stringify({ idempotencyKey: `${key.current}-card` }) },
+      );
+      window.location.assign(checkout.checkoutUrl);
+    } catch (cause) {
+      setRedirecting(false);
+      setCardCheckout(null);
+      setError(cause instanceof Error ? cause.message : 'No se pudo abrir el pago con tarjeta. Tu borrador quedó guardado.');
+    }
+  };
+  const formatCard = (value: string) =>
+    cardCheckout
+      ? new Intl.NumberFormat('es-VE', { style: 'currency', currency: cardCheckout.currency }).format(Number(value))
+      : value;
   const [step, setStep] = useState(1);
   const [unitId, setUnitId] = useState(
     payment?.unit_id ?? (units.length === 1 ? (units[0]?.id ?? '') : ''),
@@ -344,6 +374,25 @@ export function ResidentPaymentWizard({
           proof,
         );
       await onDraftCreated();
+      // CR-P: a card method is paid on the condominium's own Stripe account. The server computes
+      // the amounts; the resident sees them and confirms before leaving for Stripe's checkout.
+      if (submit && selectedMethod.method_type === 'card_processor') {
+        const preview = await paymentApi<{
+          currency: string;
+          principal: string;
+          surcharge: string;
+          gross: string;
+          method_name: string;
+          connection_ready: boolean;
+        } | null>(`/v1/condominiums/${condominiumId}/payments/${savedPayment.id}/provider-preview`, session);
+        if (!preview?.connection_ready) {
+          throw new Error('El pago con tarjeta no está disponible en este momento. Tu borrador quedó guardado.');
+        }
+        // The breakdown is shown in the app's own dialog; nothing is charged until the resident
+        // confirms there and completes Stripe's checkout.
+        setCardCheckout({ paymentId: savedPayment.id, ...preview });
+        return;
+      }
       if (submit)
         await paymentApi(
           `/v1/condominiums/${condominiumId}/payments/${savedPayment.id}/submit`,
@@ -872,11 +921,43 @@ export function ResidentPaymentWizard({
               {saving ? 'Guardando…' : 'Guardar borrador'}
             </Button>
             <Button disabled={saving} onClick={() => void save(true)} type="button">
-              {saving ? 'Enviando…' : 'Enviar a revisión'}
+              {saving
+                ? 'Enviando…'
+                : selectedMethod?.method_type === 'card_processor'
+                  ? 'Pagar con tarjeta'
+                  : 'Enviar a revisión'}
             </Button>
           </>
         )}
       </DialogFooter>
+      {cardCheckout ? (
+        <ConfirmDialog
+          busy={redirecting}
+          busyLabel="Abriendo pago seguro…"
+          cancelLabel="Pagar después"
+          confirmLabel="Pagar con tarjeta"
+          description="Te llevaremos a la página segura de Stripe del condominio. Nada se cobra hasta que confirmes allí."
+          onCancel={() => {
+            setCardCheckout(null);
+            void onComplete('Borrador guardado. Puedes pagarlo con tarjeta cuando quieras.');
+          }}
+          onConfirm={() => void goToCardCheckout()}
+          title="Revisa tu pago con tarjeta"
+        >
+          <dl className="card-payment-breakdown">
+            <dt>Cuotas</dt>
+            <dd>{formatCard(cardCheckout.principal)}</dd>
+            <dt>Comisión de procesamiento</dt>
+            <dd>{formatCard(cardCheckout.surcharge)}</dd>
+            <dt>Total a pagar</dt>
+            <dd>
+              <strong>{formatCard(cardCheckout.gross)}</strong> ({cardCheckout.currency})
+            </dd>
+            <dt>Método</dt>
+            <dd>{cardCheckout.method_name}</dd>
+          </dl>
+        </ConfirmDialog>
+      ) : null}
     </Dialog>
   );
 }

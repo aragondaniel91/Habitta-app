@@ -136,8 +136,9 @@ select is((select surcharge_amount from public.prepare_provider_charge((select p
   'the surcharge is recorded apart, computed by the database (same key, same charge)');
 select is((select count(*)::int from public.provider_payment_charges where payment_id=(select payment_id from crp_pay)), 1,
   'repeating the request with the same idempotency key creates nothing new');
-select throws_ok($$ select public.prepare_provider_charge((select payment_id from crp_pay),'crp-charge-key-2') $$,
-  '23505', null, 'a second open charge for the same payment is refused');
+select is((select id from public.prepare_provider_charge((select payment_id from crp_pay),'crp-charge-key-2')),
+  (select id from public.provider_payment_charges where idempotency_key='crp-charge-key-1'),
+  'retrying with another key reuses the open attempt; never two open charges for one payment');
 
 reset role;
 create temporary table crp_charge on commit drop as select id as charge_id from public.provider_payment_charges where payment_id=(select payment_id from crp_pay);

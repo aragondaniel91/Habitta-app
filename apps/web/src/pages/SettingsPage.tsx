@@ -21,6 +21,8 @@ import {
 import { PageHeader } from '../components/PageHeader';
 import { CondominiumBillingPanel } from '../features/settings/CondominiumBillingPanel';
 import { CollectionConnectorPanel } from '../features/settings/CollectionConnectorPanel';
+import { PaymentProvidersPanel } from '../features/settings/PaymentProvidersPanel';
+import { SupportRequestsPanel } from '../features/settings/SupportRequestsPanel';
 import { CondominiumDangerZone } from '../features/settings/CondominiumDangerZone';
 import { CondominiumIdentityPanel } from '../features/settings/CondominiumIdentityPanel';
 import '../features/settings/settings-section-nav.css';
@@ -720,6 +722,7 @@ export function SettingsPage({ condominiumId, condominiumName, session }: Props)
       {activeSection === 'condominio' ? (
         <ModuleTabPanel id="condominio" idPrefix="settings">
           <CondominiumIdentityPanel condominiumId={condominiumId} session={session} />
+          <SupportRequestsPanel condominiumId={condominiumId} />
         </ModuleTabPanel>
       ) : null}
 
@@ -730,6 +733,7 @@ export function SettingsPage({ condominiumId, condominiumName, session }: Props)
             condominiumName={condominiumName}
             session={session}
           />
+          <PaymentProvidersPanel condominiumId={condominiumId} session={session} />
           <CollectionConnectorPanel condominiumId={condominiumId} session={session} />
         </ModuleTabPanel>
       ) : null}
