@@ -39,7 +39,7 @@ Epic #515, puntos P15, P16, P19, P20, P21, P22 y P23 (roles, permisos y delegaci
 
 ## Validación
 
-- **pgTAP local real (PostgreSQL 17, todas las migraciones):** 145 archivos, 2978 aserciones, 0 fallos.
+- **pgTAP local real (PostgreSQL 17, todas las migraciones):** 145 archivos, 2980 aserciones, 0 fallos (confirmado en CI).
   - `supabase/tests/hab515_c3_roles_permissions.sql` (72 aserciones): D1–D6, P15/P16/P19 y la purga del inquilino por la vía del producto con datos de C3.
   - `hab200_governance_eligibility_snapshot.sql`: actualizado a D2. Antes fijaba la regla anterior: el vendedor conservaba el voto y el comprador quedaba fuera.
   - `hab_sec_009_rls_bypass_class.sql`: registra las 6 funciones nuevas accesibles desde el cliente, con su base de autorización.
