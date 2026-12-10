@@ -127,7 +127,8 @@
   };
 
   function renderKpis() {
-    kpis.replaceChildren(
+    A.fill(
+      kpis,
       el('div', { class: 'kpi-grid' }, [
         A.kpi({
           label: t('plans.kpi.plans'),
@@ -305,13 +306,13 @@
         renderPanel();
       },
     });
-    tabArea.replaceChildren(bar.element);
+    A.fill(tabArea, bar.element);
     renderPanel();
   }
 
   function renderPanel() {
     panel.setAttribute('aria-labelledby', `tab-${activeTab}`);
-    panel.replaceChildren(...(activeTab === 'compare' ? renderCompare() : renderCatalog()));
+    A.fill(panel, ...(activeTab === 'compare' ? renderCompare() : renderCatalog()));
   }
 
   function openEdit(plan) {
@@ -519,8 +520,6 @@
   }
 
   A.mountShell({ titleKey: 'plans.title', subtitleKey: 'plans.subtitle' });
-  document
-    .querySelector('#page-content')
-    .append(kpis, A.section({ title: t('plans.title'), body: [tabArea, panel] }));
+  document.querySelector('#page-content').append(kpis, A.section({ body: [tabArea, panel] }));
   refresh();
 })();

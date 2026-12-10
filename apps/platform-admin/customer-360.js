@@ -240,7 +240,8 @@
   function refreshActionBar(orgId) {
     const bar = panels.subscription?.querySelector('[data-c360-actions]');
     if (!bar) return;
-    bar.replaceChildren(
+    A.fill(
+      bar,
       el('a', {
         class: 'primary-button',
         href: `/commercial.html?organization=${orgId}`,
@@ -274,7 +275,8 @@
       0,
     );
     const paid = data.invoices.reduce((total, row) => total + Number(row.paid_amount || 0), 0);
-    panels.billing.replaceChildren(
+    A.fill(
+      panels.billing,
       el('div', { class: 'kpi-grid' }, [
         A.kpi({
           label: t('c360.outstanding'),
@@ -303,8 +305,7 @@
             },
             {
               label: t('c360.col.period'),
-              render: (row) =>
-                `${A.formatDate(row.period_start)} – ${A.formatDate(row.period_end)}`,
+              render: (row) => A.formatPeriod(row.period_start, row.period_end),
             },
             {
               label: t('c360.col.amount'),
@@ -348,7 +349,8 @@
       ),
     );
 
-    panels.users.replaceChildren(
+    A.fill(
+      panels.users,
       block(
         t('c360.staff'),
         el('div', {}, [
@@ -385,7 +387,8 @@
       ),
     );
 
-    panels.support.replaceChildren(
+    A.fill(
+      panels.support,
       block(
         t('c360.tab.support'),
         A.table({
@@ -470,14 +473,14 @@
     if (loadedFor === orgId) return;
     loadedFor = orgId;
     refreshActionBar(orgId);
-    for (const id of ['billing', 'users', 'support']) panels[id].replaceChildren(A.state.loading());
+    for (const id of ['billing', 'users', 'support']) A.fill(panels[id], A.state.loading());
     try {
       const data = await A.rpc('platform_get_customer_workspace', { p_organization: orgId });
       if (organizationId() === orgId) renderWorkspace(orgId, data);
     } catch (error) {
       loadedFor = null;
       for (const id of ['billing', 'users', 'support'])
-        panels[id].replaceChildren(A.state.error(error, loadWorkspace));
+        A.fill(panels[id], A.state.error(error, loadWorkspace));
     }
   }
 

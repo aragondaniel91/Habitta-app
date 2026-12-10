@@ -150,7 +150,8 @@
   }
 
   function renderKpis() {
-    kpis.replaceChildren(
+    A.fill(
+      kpis,
       el('div', { class: 'kpi-grid' }, [
         A.kpi({ label: t('users.kpi.total'), value: A.formatNumber(users.length) }),
         A.kpi({
@@ -205,7 +206,8 @@
       } else renderList();
     };
     const rows = filtered();
-    listArea.replaceChildren(
+    A.fill(
+      listArea,
       el('div', { class: 'filter-bar' }, [
         el('label', { class: 'field field--search' }, [
           t('filter.search'),
@@ -391,7 +393,7 @@
           action === 'suspend'
             ? el('p', { class: 'notice notice--warning', text: t('users.suspend.confirm') })
             : null,
-          el('div', { style: 'height:0.75rem' }),
+
           A.field({ label: t('users.reason'), control: input, full: true }),
         ],
         footer: [
@@ -445,7 +447,6 @@
   document.querySelector('#page-content').append(
     kpis,
     A.section({
-      title: t('users.title'),
       body: [
         el('p', { class: 'notice', style: 'margin-bottom:1rem', text: t('users.privacy') }),
         listArea,

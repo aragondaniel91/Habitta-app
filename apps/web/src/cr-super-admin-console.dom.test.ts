@@ -304,7 +304,7 @@ describe('Super Admin console V2', () => {
       .find((button) => button.textContent === 'Emitir documento')!
       .click();
     await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(document.querySelector('dialog.drawer #issue-form')).not.toBeNull();
+    expect(document.querySelector('dialog.modal #issue-form')).not.toBeNull();
   });
 
   it('billing: the monthly run is previewed as a dry run before issuing anything', async () => {
@@ -525,6 +525,36 @@ describe('Customer 360 as the operating center', () => {
       'admin@habitta.test',
     );
     expect((document.querySelector('#c360-panel-billing') as HTMLElement).hidden).toBe(true);
+  });
+});
+
+describe('Central modal component', () => {
+  it('is named by its title, focuses the first field, prints no empty footer and returns focus', async () => {
+    await loadPage('plans.js');
+    const admin = (
+      window as unknown as {
+        HabittaAdmin: {
+          modal: (options: unknown) => { dialog: HTMLDialogElement; close: () => void };
+        };
+      }
+    ).HabittaAdmin;
+    const opener = document.createElement('button');
+    document.body.append(opener);
+    opener.focus();
+    const input = document.createElement('input');
+    const { dialog, close } = admin.modal({ title: 'Nueva cuenta', body: input });
+    expect(dialog.classList.contains('modal')).toBe(true);
+    expect(dialog.classList.contains('modal--md')).toBe(true);
+    expect(document.getElementById(dialog.getAttribute('aria-labelledby') ?? '')?.textContent).toBe(
+      'Nueva cuenta',
+    );
+    expect(document.activeElement).toBe(input);
+    expect(dialog.textContent).not.toContain('null');
+    expect(dialog.querySelector('.modal-close')?.getAttribute('aria-label')).toBe('Cerrar');
+    close();
+    await new Promise((resolve) => requestAnimationFrame(() => resolve(null)));
+    expect(dialog.isConnected).toBe(false);
+    expect(document.activeElement).toBe(opener);
   });
 });
 

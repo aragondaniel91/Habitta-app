@@ -348,7 +348,8 @@
   function renderList() {
     const rows = filtered();
     const anyFilter = Object.values(filters).some(Boolean);
-    listContainer.replaceChildren(
+    A.fill(
+      listContainer,
       filterBar(),
       A.table({
         rows,
@@ -385,7 +386,7 @@
           },
           {
             label: t('billing.col.period'),
-            render: (row) => `${A.formatDate(row.period_start)} – ${A.formatDate(row.period_end)}`,
+            render: (row) => A.formatPeriod(row.period_start, row.period_end),
           },
           { label: t('billing.col.due'), render: (row) => A.formatDate(row.due_date) },
           {
@@ -453,7 +454,8 @@
     });
     try {
       const payments = await A.rpc('platform_list_saas_payments', { p_invoice: invoice.id });
-      body.replaceChildren(
+      A.fill(
+        body,
         el('dl', { class: 'facts' }, [
           fact(t('billing.col.state'), stateBadge(invoice.payment_state)),
           fact(t('billing.col.amount'), A.formatMoney(invoice.amount, invoice.currency)),
@@ -461,10 +463,7 @@
             t('billing.col.outstanding'),
             A.formatMoney(invoice.outstanding_amount, invoice.currency),
           ),
-          fact(
-            t('billing.col.period'),
-            `${A.formatDate(invoice.period_start)} – ${A.formatDate(invoice.period_end)}`,
-          ),
+          fact(t('billing.col.period'), A.formatPeriod(invoice.period_start, invoice.period_end)),
           fact(t('billing.col.due'), A.formatDate(invoice.due_date)),
           fact(
             t('billing.detail.collection'),
@@ -518,7 +517,7 @@
           : null,
       );
     } catch (error) {
-      body.replaceChildren(A.state.error(error));
+      A.fill(body, A.state.error(error));
     }
   }
 
@@ -715,7 +714,8 @@
     );
     function fillCondos(organizationId) {
       const customer = customers.find((item) => item.id === organizationId);
-      condoSelect.replaceChildren(
+      A.fill(
+        condoSelect,
         ...[['', t('billing.form.condo.any')], ...(customer?.condos || [])].map(([value, label]) =>
           el('option', { value }, [label]),
         ),
@@ -793,11 +793,7 @@
     const { close } = A.drawer({
       title: t('billing.form.title'),
       subtitle: t('billing.form.subtitle'),
-      body: [
-        el('p', { class: 'notice', text: t('billing.notice') }),
-        el('div', { style: 'height:1rem' }),
-        form,
-      ],
+      body: [el('p', { class: 'notice', text: t('billing.notice') }), form],
       footer: [
         el('button', {
           class: 'secondary-button',
@@ -869,7 +865,7 @@
         });
         const issued = rows.filter((row) => row.outcome === 'issued').length;
         A.toast(t('billing.run.done', { count: issued }));
-        result.replaceChildren(outcomeTable(rows));
+        A.fill(result, outcomeTable(rows));
         confirm.hidden = true;
         await refresh();
       } catch (error) {

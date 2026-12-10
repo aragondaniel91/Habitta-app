@@ -291,7 +291,8 @@
   const methodLabel = (method) => METHOD_LABELS[A.language][method] ?? method;
 
   function renderTabs() {
-    tabArea.replaceChildren(
+    A.fill(
+      tabArea,
       A.tabs({
         label: t('settings.title'),
         active,
@@ -1053,7 +1054,8 @@
       ],
       A.language,
     );
-    panel.replaceChildren(
+    A.fill(
+      panel,
       el(
         'form',
         {
@@ -1096,7 +1098,8 @@
         const types = [...new Set(rows.map((row) => row.target_type))].sort();
         const list = el('div');
         const draw = () =>
-          list.replaceChildren(
+          A.fill(
+            list,
             A.table({
               rows: rows.filter((row) => !filter || row.target_type === filter),
               empty: { title: t('settings.security.empty') },
@@ -1143,9 +1146,7 @@
   }
 
   A.mountShell({ titleKey: 'settings.title', subtitleKey: 'settings.subtitle' });
-  document
-    .querySelector('#page-content')
-    .append(A.section({ title: t('settings.title'), body: [tabArea, panel] }));
+  document.querySelector('#page-content').append(A.section({ body: [tabArea, panel] }));
   renderTabs();
   renderPanel();
 })();

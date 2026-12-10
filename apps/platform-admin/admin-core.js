@@ -162,6 +162,21 @@
   // source strings, which contract tests pin. At runtime their mixed English/Spanish copy is
   // normalised to Spanish, and translated to English when the operator chooses English.
   const LEGACY_ES = {
+    'Estado SaaS, preparación de billing y atención comercial por condominio usando contratos autoritativos.':
+      'Estado de suscripción, preparación de cobro y atención comercial por condominio, con datos verificados.',
+    'Auto-billing activo': 'Cobro automático activo',
+    'Confirma la suscripción como activa, pero NO registra un pago, NO configura método/consentimiento y NO habilita auto-billing.':
+      'Confirma la suscripción como activa, pero NO registra un pago, NO configura método ni consentimiento y NO habilita el cobro automático.',
+    'Cuenta no facturable: las señales de revenue no aplican.':
+      'Cuenta no facturable: las señales de ingresos no aplican.',
+    'Este es un onboarding guiado. El workspace se crea primero y la activación comercial se completa explícitamente en Platform Admin.':
+      'Este es un alta guiada. El espacio de trabajo se crea primero y la activación comercial se completa explícitamente en Super Admin.',
+    'No se cobrará hoy. Auto-billing permanece apagado y el trial solo puede usar planes públicos autorizados.':
+      'No se cobrará hoy. El cobro automático permanece apagado y la prueba solo puede usar planes públicos autorizados.',
+    'Pruebas activas, vencimientos próximos y readiness necesario para continuar al ciclo de cobro.':
+      'Pruebas activas, vencimientos próximos y preparación necesaria para continuar al ciclo de cobro.',
+    'Restaura acceso activo y confirmado hoy mismo. El consentimiento, el método de pago y auto-billing anteriores NO se restauran: hay que configurarlos de nuevo si aplica.':
+      'Restaura el acceso activo y confirmado hoy mismo. El consentimiento, el método de pago y el cobro automático anteriores NO se restauran: hay que configurarlos de nuevo si aplica.',
     'Habitta Platform Admin': 'Habitta Super Admin',
     'Platform Admin': 'Super Admin',
     Overview: 'Resumen',
@@ -269,6 +284,21 @@
 
   // Spanish (as normalised above) to English.
   const LEGACY_EN = {
+    'Estado de suscripción, preparación de cobro y atención comercial por condominio, con datos verificados.':
+      'Subscription status, billing readiness and commercial attention per condominium, with verified data.',
+    'Cobro automático activo': 'Automatic billing on',
+    'Confirma la suscripción como activa, pero NO registra un pago, NO configura método ni consentimiento y NO habilita el cobro automático.':
+      'Confirms the subscription as active, but does NOT record a payment, does NOT set up a method or consent and does NOT enable automatic billing.',
+    'Cuenta no facturable: las señales de ingresos no aplican.':
+      'Non-billable account: revenue signals do not apply.',
+    'Este es un alta guiada. El espacio de trabajo se crea primero y la activación comercial se completa explícitamente en Super Admin.':
+      'This is a guided onboarding. The workspace is created first and commercial activation is completed explicitly in Super Admin.',
+    'No se cobrará hoy. El cobro automático permanece apagado y la prueba solo puede usar planes públicos autorizados.':
+      'Nothing is charged today. Automatic billing stays off and the trial can only use authorised public plans.',
+    'Pruebas activas, vencimientos próximos y preparación necesaria para continuar al ciclo de cobro.':
+      'Active trials, upcoming expirations and the readiness needed to continue to billing.',
+    'Restaura el acceso activo y confirmado hoy mismo. El consentimiento, el método de pago y el cobro automático anteriores NO se restauran: hay que configurarlos de nuevo si aplica.':
+      'Restores active, confirmed access today. Earlier consent, payment method and automatic billing are NOT restored: set them up again if needed.',
     'Habitta Super Admin': 'Habitta Super Admin',
     'Super Admin': 'Super Admin',
     Resumen: 'Overview',
@@ -650,6 +680,13 @@
     Reactivar: 'Reactivate',
     'Reenviar invitación': 'Resend invitation',
     Reenviar: 'Resend',
+    'Falta consentimiento': 'Consent missing',
+    'Falta método': 'Method missing',
+    'Falta método de pago': 'Payment method missing',
+    Registrado: 'Recorded',
+    'término mensual': 'monthly term',
+    'término anual': 'annual term',
+
     'Sin acción pendiente': 'No pending action',
     'Sin alertas': 'No alerts',
     'Sin alertas comerciales.': 'No commercial alerts.',
@@ -675,6 +712,17 @@
     [/^Reenviando invitación a (.+)…$/, 'Resending invitation to $1…'],
     [/^Solicitud rechazada \((\d+)\)\.$/, 'Request refused ($1).'],
     [/^Siguiente: (.+)$/, (match, step) => `Next: ${translateLegacy(step)}`],
+    [/^(.+)\/mes$/, '$1/mo'],
+    [/^(.+)\/año$/, '$1/yr'],
+    [/^Mostrando (\d+)–(\d+) de (\d+) registro\(s\)\.$/, 'Showing $1–$2 of $3 record(s).'],
+    [/^Página (\d+) de (\d+)$/, 'Page $1 of $2'],
+    [/^(\d+) día\(s\)$/, '$1 day(s)'],
+    [/^(\d+) de (\d+) condominio\(s\)\.$/, '$1 of $2 condominium(s).'],
+    [/^(.+) · vence (.+)$/, '$1 · ends $2'],
+    [/^(\d+) unidades$/, '$1 units'],
+    [/^(\d+) edificio\(s\) · (\d+) miembro\(s\)$/, '$1 building(s) · $2 member(s)'],
+    [/^Período hasta (.+)$/, 'Period until $1'],
+    [/^Hasta (.+)$/, 'Until $1'],
     [
       /^(.+) · Habitta Super Admin$/,
       (match, title) => `${translateLegacy(title)} · Habitta Super Admin`,
@@ -738,11 +786,27 @@
     }
   }
 
+  /** Legacy tables stack on small screens; each cell carries its column header as a label. */
+  function labelLegacyTables(root = document) {
+    for (const table of root.querySelectorAll?.('.table-scroll table') ?? []) {
+      const headers = [...table.querySelectorAll('thead th')].map((cell) =>
+        cell.textContent.trim(),
+      );
+      for (const row of table.querySelectorAll('tbody tr')) {
+        [...row.children].forEach((cell, index) => {
+          if (headers[index] && cell.getAttribute('data-label') !== headers[index])
+            cell.setAttribute('data-label', headers[index]);
+        });
+      }
+    }
+  }
+
   let observer = null;
   function startLegacyTranslation() {
     if (!document.body?.hasAttribute('data-legacy-page')) return;
     document.title = translateLegacy(document.title);
     translateTree(document.body);
+    labelLegacyTables();
     observer = new MutationObserver((mutations) => {
       observer.disconnect();
       for (const mutation of mutations) {
@@ -750,6 +814,7 @@
         else for (const node of mutation.addedNodes) translateTree(node);
         if (mutation.type === 'attributes') translateTree(mutation.target);
       }
+      labelLegacyTables();
       observer.observe(document.body, observerOptions);
     });
     observer.observe(document.body, observerOptions);
@@ -907,6 +972,35 @@
     }).format(Number(value));
   }
 
+  /** A billing period in few characters: "nov. 2026" for a calendar month, else "10 nov. – 9 dic. 2026". */
+  function formatPeriod(start, end) {
+    if (!start || !end) return '—';
+    const from = new Date(`${String(start).slice(0, 10)}T12:00:00`);
+    const to = new Date(`${String(end).slice(0, 10)}T12:00:00`);
+    const lastDay = new Date(to.getFullYear(), to.getMonth() + 1, 0).getDate();
+    if (
+      from.getDate() === 1 &&
+      to.getDate() === lastDay &&
+      from.getMonth() === to.getMonth() &&
+      from.getFullYear() === to.getFullYear()
+    ) {
+      return from.toLocaleDateString(locale(), { month: 'short', year: 'numeric' });
+    }
+    const sameYear = from.getFullYear() === to.getFullYear();
+    const left = from.toLocaleDateString(
+      locale(),
+      sameYear
+        ? { day: 'numeric', month: 'short' }
+        : { day: 'numeric', month: 'short', year: 'numeric' },
+    );
+    const right = to.toLocaleDateString(locale(), {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+    });
+    return `${left} – ${right}`;
+  }
+
   function formatNumber(value) {
     if (value === null || value === undefined || value === '') return '—';
     return new Intl.NumberFormat(locale()).format(Number(value));
@@ -971,6 +1065,17 @@
     path.setAttribute('d', ICONS[name] ?? ICONS.overview);
     svg.append(path);
     return svg;
+  }
+
+  /** replaceChildren without the trap: null, undefined and false children are skipped instead of
+   * being rendered as the text "null". */
+  function fill(node, ...children) {
+    node.replaceChildren(
+      ...children
+        .flat(Infinity)
+        .filter((child) => child !== null && child !== undefined && child !== false),
+    );
+    return node;
   }
 
   function badge(text, tone = 'neutral') {
@@ -1042,7 +1147,7 @@
       const data = await loader();
       container.replaceChildren();
       const rendered = render(data);
-      if (rendered) container.replaceChildren(...[].concat(rendered));
+      if (rendered) fill(container, rendered);
       return data;
     } catch (error) {
       container.replaceChildren(state.error(error, () => load(container, loader, render)));
@@ -1051,16 +1156,17 @@
   }
 
   function section({ title, description, actions = [], body = [], id }) {
-    return el('section', { class: 'page-section', id }, [
-      el('header', { class: 'section-header' }, [
-        el('div', {}, [
-          el('h2', { text: title }),
-          description ? el('p', { text: description }) : null,
-        ]),
-        actions.length ? el('div', { class: 'form-actions' }, actions) : null,
-      ]),
-      ...[].concat(body),
-    ]);
+    const header =
+      title || description || actions.length
+        ? el('header', { class: 'section-header' }, [
+            el('div', {}, [
+              title ? el('h2', { text: title }) : null,
+              description ? el('p', { text: description }) : null,
+            ]),
+            actions.length ? el('div', { class: 'form-actions' }, actions) : null,
+          ])
+        : null;
+    return el('section', { class: 'page-section', id }, [header, ...[].concat(body)]);
   }
 
   function kpi({ label, value, note, href, tone }) {
@@ -1176,32 +1282,41 @@
     return { element: bar, select };
   }
 
-  /** Side drawer on a native <dialog>: focus moves in, Escape closes, focus returns. */
-  function drawer({ title, subtitle, body, footer = [], wide = false, onClose }) {
+  /**
+   * Central modal on a native <dialog> (showModal makes the page inert): the console's one pattern
+   * for short and medium forms and record details. Sizes: sm (confirmations), md (forms, default),
+   * lg (details with sub-forms, previews). Full screen below 600px. Focus moves to the first field
+   * (or the close button), Escape closes, and focus returns to the control that opened it.
+   * `wide: true` is kept as an alias of size 'lg' for the pages written against the drawer.
+   */
+  function modal({ title, subtitle, body, footer = [], wide = false, size, onClose }) {
     const returnFocus = document.activeElement;
-    const titleId = `drawer-title-${Math.random().toString(36).slice(2, 8)}`;
+    const titleId = `modal-title-${Math.random().toString(36).slice(2, 8)}`;
+    const subtitleId = subtitle ? `${titleId}-desc` : null;
+    const resolvedSize = size || (wide ? 'lg' : 'md');
     const dialog = el('dialog', {
-      class: `drawer${wide ? ' drawer--wide' : ''}`,
+      class: `modal modal--${resolvedSize}`,
       'aria-labelledby': titleId,
+      'aria-describedby': subtitleId,
     });
     const close = () => dialog.close();
+    const bodyElement = el('div', { class: 'modal-body' }, [].concat(body));
     dialog.append(
-      el('div', { class: 'drawer-shell' }, [
-        el('header', { class: 'drawer-header' }, [
-          el('div', {}, [
-            el('h2', { id: titleId, text: title }),
-            subtitle ? el('p', { text: subtitle }) : null,
-          ]),
-          el('button', {
-            class: 'ghost-button',
-            type: 'button',
-            text: t('action.close'),
-            onclick: close,
-          }),
+      el('header', { class: 'modal-header' }, [
+        el('div', {}, [
+          el('h2', { id: titleId, text: title }),
+          subtitle ? el('p', { id: subtitleId, text: subtitle }) : null,
         ]),
-        el('div', { class: 'drawer-body' }, [].concat(body)),
-        footer.length ? el('footer', { class: 'drawer-footer' }, footer) : null,
+        el('button', {
+          class: 'modal-close',
+          type: 'button',
+          'aria-label': t('action.close'),
+          text: '×',
+          onclick: close,
+        }),
       ]),
+      bodyElement,
+      ...(footer.length ? [el('footer', { class: 'modal-footer' }, footer)] : []),
     );
     dialog.addEventListener('close', () => {
       dialog.remove();
@@ -1210,15 +1325,22 @@
     });
     document.body.append(dialog);
     dialog.showModal();
+    const first = bodyElement.querySelector(
+      'input:not([type=hidden]):not([disabled]), select, textarea',
+    );
+    (first || dialog.querySelector('.modal-close'))?.focus();
     return { dialog, close };
   }
+
+  const drawer = modal;
 
   /** Confirmation with the action named on the button. Resolves true only when confirmed. */
   function confirmAction({ title, message, confirmLabel, tone = 'primary' }) {
     return new Promise((resolve) => {
       let confirmed = false;
-      const { close } = drawer({
+      const { close } = modal({
         title,
+        size: 'sm',
         body: el('p', { text: message }),
         footer: [
           el('button', {
@@ -1341,6 +1463,11 @@
       }
     }
     nav.replaceChildren(fragment);
+    // The app's own mark (apps/web/public/habitta-mark.svg), not the bare glyph.
+    const brandImage = document.querySelector('.platform-brand img');
+    if (brandImage) brandImage.setAttribute('src', '/habitta-mark.svg');
+    const brandName = document.querySelector('.platform-brand strong');
+    if (brandName) brandName.textContent = 'Habitta';
     const brandLabel = document.querySelector('.platform-brand span');
     if (brandLabel) brandLabel.textContent = 'Super Admin';
     const footer = document.querySelector('.sidebar-footer');
@@ -1376,22 +1503,16 @@
       }),
       el('aside', { class: 'platform-sidebar', 'aria-label': 'Super Admin' }, [
         el('a', { class: 'platform-brand', href: '/' }, [
-          el('img', { alt: '', src: '/logo-mark.svg' }),
-          el('div', {}, [el('strong', { text: 'HABITTA' }), el('span', { text: 'Super Admin' })]),
+          el('img', { alt: '', src: '/habitta-mark.svg' }),
+          el('div', {}, [el('strong', { text: 'Habitta' }), el('span', { text: 'Super Admin' })]),
         ]),
         el('nav', { class: 'platform-nav', 'aria-label': t('nav.main') }),
         el('div', { class: 'sidebar-footer' }),
       ]),
       el('div', { class: 'platform-stage' }, [
         el('header', { class: 'platform-topbar' }, [
-          el('div', { class: 'page-heading' }, [
-            el('h1', { 'data-i18n': titleKey, text: t(titleKey) }),
-            subtitleKey
-              ? el('p', { class: 'page-subtitle', 'data-i18n': subtitleKey, text: t(subtitleKey) })
-              : null,
-          ]),
+          el('span', { class: 'topbar-context', text: t('title.suffix') }),
           el('div', { class: 'platform-user-actions' }, [
-            ...actions,
             el('button', {
               class: 'secondary-button',
               type: 'button',
@@ -1404,11 +1525,22 @@
             }),
           ]),
         ]),
-        el(
-          'main',
-          { class: 'platform-content', id: 'platform-main', tabindex: '-1' },
-          content ? [content] : [],
-        ),
+        el('main', { class: 'platform-content', id: 'platform-main', tabindex: '-1' }, [
+          el('div', { class: 'page-header-v2' }, [
+            el('div', { class: 'page-header-v2__copy' }, [
+              el('h1', { 'data-i18n': titleKey, text: t(titleKey) }),
+              subtitleKey
+                ? el('p', {
+                    class: 'page-subtitle',
+                    'data-i18n': subtitleKey,
+                    text: t(subtitleKey),
+                  })
+                : null,
+            ]),
+            actions.length ? el('div', { class: 'page-header-v2__actions' }, actions) : null,
+          ]),
+          content,
+        ]),
       ]),
     ]);
     body.prepend(layout);
@@ -1435,8 +1567,10 @@
     formatDate,
     formatMoney,
     formatNumber,
+    formatPeriod,
     daysUntil,
     el,
+    fill,
     icon,
     badge,
     toast,
@@ -1447,6 +1581,7 @@
     table,
     tabs,
     drawer,
+    modal,
     confirmAction,
     field,
     select,

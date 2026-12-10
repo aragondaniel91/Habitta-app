@@ -205,7 +205,8 @@
 
   function renderKpis() {
     const open = requests.filter(isOpen);
-    kpis.replaceChildren(
+    A.fill(
+      kpis,
       el('div', { class: 'kpi-grid' }, [
         A.kpi({ label: t('support.kpi.open'), value: String(open.length) }),
         A.kpi({
@@ -228,7 +229,8 @@
   function renderTabs() {
     const customers = requests.filter((row) => !isDemo(row));
     const demos = requests.filter(isDemo);
-    tabArea.replaceChildren(
+    A.fill(
+      tabArea,
       A.tabs({
         label: t('support.title'),
         active: filters.view,
@@ -287,7 +289,8 @@
       }
     };
     const demo = filters.view === 'demo';
-    panel.replaceChildren(
+    A.fill(
+      panel,
       el('div', { class: 'filter-bar' }, [
         el('label', { class: 'field field--search' }, [
           t('filter.search'),
@@ -419,7 +422,8 @@
           ? t('support.detail.assignedMe')
           : t('support.detail.assignedOther')
         : t('support.detail.unassigned');
-      body.replaceChildren(
+      A.fill(
+        body,
         el('dl', { class: 'facts' }, [
           fact(
             t('support.col.status'),
@@ -490,7 +494,7 @@
         manageForm(request, close),
       );
     } catch (error) {
-      body.replaceChildren(A.state.error(error));
+      A.fill(body, A.state.error(error));
     }
   }
 
@@ -635,7 +639,6 @@
   document.querySelector('#page-content').append(
     kpis,
     A.section({
-      title: t('support.title'),
       body: [
         el('p', { class: 'notice', style: 'margin-bottom:1rem', text: t('support.how') }),
         tabArea,

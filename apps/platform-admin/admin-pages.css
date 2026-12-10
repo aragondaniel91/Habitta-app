@@ -1099,3 +1099,391 @@ dialog.drawer::backdrop {
   flex-wrap: wrap;
   gap: 0.5rem;
 }
+
+/* =====================================================================================
+ * V2 visual correction (second review).
+ * ===================================================================================== */
+
+/* The legacy sheet gives every table `min-width: 1080px`. Inside a grid column that forced the
+ * Dashboard's left column wider than its track, so the charts beside it overlapped it, and it
+ * produced the sideways scroll the legacy tables had. Tables now fit their column and wrap. */
+.admin-table,
+.table-scroll table {
+  min-width: 0;
+}
+
+.table-scroll table th,
+.table-scroll table td {
+  overflow-wrap: break-word;
+  hyphens: manual;
+}
+
+.layout-grid > *,
+.stack > *,
+.kpi-grid > *,
+.ops-layout-grid > * {
+  min-width: 0;
+}
+
+/* Navigation: one icon per item (the legacy glyphs had higher specificity), app logo, denser. */
+.platform-nav a[data-icon]::before,
+.platform-nav span[data-icon]::before {
+  display: none;
+  content: none;
+}
+
+.platform-brand {
+  min-height: 64px;
+  gap: 0.65rem;
+}
+
+.platform-brand img {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: none;
+  padding: 0;
+  filter: none;
+  box-shadow: 0 4px 14px rgb(0 0 0 / 0.16);
+}
+
+.platform-brand strong {
+  letter-spacing: 0;
+}
+
+.platform-nav {
+  gap: 0;
+  padding: 0.6rem 0.6rem 1rem;
+}
+
+.platform-nav-group {
+  margin: 0.85rem 0.65rem 0.3rem;
+  font-size: 0.68rem;
+}
+
+.platform-nav a,
+.platform-nav span {
+  min-height: 36px;
+  gap: 0.65rem;
+  padding: 0 0.65rem;
+  font-size: 0.8438rem;
+  line-height: 1.2;
+}
+
+.platform-nav a svg {
+  width: 17px;
+  height: 17px;
+}
+
+.sidebar-footer {
+  gap: 0.45rem;
+  padding: 0.75rem 1rem 1rem;
+  font-size: 0.72rem;
+}
+
+/* The sidebar colour runs the full height of long pages. */
+@media (min-width: 861px) {
+  .platform-layout {
+    background: linear-gradient(90deg, var(--navy) 0 248px, var(--background) 248px);
+  }
+}
+
+/* KPI tiles: balanced rows instead of 5 + 3. */
+.kpi-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.kpi-grid:has(> :nth-child(3):last-child) {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.kpi-grid:has(> :nth-child(2):last-child) {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+@media (max-width: 1100px) {
+  .kpi-grid,
+  .kpi-grid:has(> :nth-child(3):last-child) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 560px) {
+  .kpi-grid,
+  .kpi-grid:has(> :nth-child(3):last-child),
+  .kpi-grid:has(> :nth-child(2):last-child) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Legacy Suscripciones: the side cards go below the table until there is room for both. */
+@media (max-width: 1700px) {
+  .platform-content .ops-layout-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .platform-content .ops-side-stack {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+    gap: 1rem;
+  }
+}
+
+.ops-toolbar,
+.filters,
+.customer-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+
+.ops-toolbar > *,
+.filters > *,
+.customer-toolbar > * {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+
+/* Legacy tables stack into labelled rows on small screens (labels set by admin-core.js). */
+@media (max-width: 900px) {
+  .table-scroll thead {
+    display: none;
+  }
+
+  .table-scroll table,
+  .table-scroll tbody,
+  .table-scroll tr,
+  .table-scroll td {
+    display: block;
+    width: 100%;
+  }
+
+  .table-scroll tr {
+    border-bottom: 1px solid var(--border);
+    padding: 0.5rem 0;
+  }
+
+  .table-scroll td {
+    display: grid;
+    grid-template-columns: minmax(110px, 38%) 1fr;
+    gap: 0.75rem;
+    border: 0;
+    padding: 0.35rem 0.9rem;
+  }
+
+  .table-scroll td[data-label]::before {
+    color: var(--habitta-muted);
+    content: attr(data-label);
+    font-size: 0.75rem;
+    font-weight: 700;
+  }
+}
+
+/* ------------------------------------------------------------------ central modal dialog */
+dialog.modal {
+  width: min(560px, calc(100vw - 32px));
+  max-width: none;
+  max-height: calc(100dvh - 48px);
+  margin: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--hq-radius-large);
+  padding: 0;
+  background: var(--surface);
+  box-shadow: var(--hq-shadow-floating);
+  color: var(--text);
+  overflow: hidden;
+}
+
+dialog.modal--sm {
+  width: min(440px, calc(100vw - 32px));
+}
+
+dialog.modal--lg {
+  width: min(880px, calc(100vw - 32px));
+}
+
+dialog.modal::backdrop {
+  background: rgb(13 27 42 / 0.5);
+}
+
+dialog.modal[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.modal-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  border-bottom: 1px solid var(--border);
+  padding: 1.1rem 1.35rem;
+}
+
+.modal-header h2 {
+  margin: 0;
+  font-size: 1.15rem;
+  line-height: 1.3;
+}
+
+.modal-header p {
+  margin: 0.3rem 0 0;
+  color: var(--habitta-muted);
+  font-size: 0.85rem;
+  line-height: 1.45;
+}
+
+.modal-close {
+  display: inline-grid;
+  width: 36px;
+  height: 36px;
+  flex: 0 0 auto;
+  place-items: center;
+  border: 0;
+  border-radius: var(--hq-radius-control);
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+  font-size: 1.35rem;
+  line-height: 1;
+}
+
+.modal-close:hover {
+  background: var(--surface-subtle);
+}
+
+.modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 1.25rem 1.35rem;
+}
+
+.modal-body > * + * {
+  margin-top: 1rem;
+}
+
+.modal-footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.6rem;
+  border-top: 1px solid var(--border);
+  padding: 0.9rem 1.35rem;
+  background: var(--surface-subtle);
+}
+
+@media (max-width: 600px) {
+  dialog.modal,
+  dialog.modal--sm,
+  dialog.modal--lg {
+    width: 100vw;
+    max-height: 100dvh;
+    height: 100dvh;
+    border: 0;
+    border-radius: 0;
+  }
+
+  .modal-footer > * {
+    flex: 1 1 auto;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  dialog.modal[open] {
+    animation: modal-in 140ms ease-out;
+  }
+}
+
+@keyframes modal-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* V2 pages: the page header lives in the content, like the legacy pages and the app; the top bar
+ * keeps only the session controls. */
+.topbar-context {
+  color: var(--habitta-muted);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.page-header-v2 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 1rem 1.5rem;
+  margin-bottom: 1.25rem;
+}
+
+.page-header-v2__copy {
+  min-width: min(100%, 22rem);
+  flex: 1 1 32rem;
+}
+
+.page-header-v2 h1 {
+  margin: 0;
+  font-size: clamp(1.6rem, 2.2vw, 2.1rem);
+  line-height: 1.15;
+}
+
+.page-header-v2 .page-subtitle {
+  margin-top: 0.4rem;
+  font-size: 0.95rem;
+}
+
+.page-header-v2__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+
+@media (max-width: 600px) {
+  .page-header-v2__actions,
+  .page-header-v2__actions > * {
+    width: 100%;
+  }
+}
+
+/* Navigation items keep their height; the legacy grid stretched its rows on tall screens. */
+.platform-nav {
+  align-content: start;
+  grid-auto-rows: min-content;
+}
+
+/* Wide screens: use the width for tables and side panels instead of a narrow centred column. */
+@media (min-width: 2000px) {
+  :root {
+    --hq-content-max: 1840px;
+  }
+}
+
+/* Legacy tables: tighter cells so wide tables (Suscripciones has 11 columns) fit at 1440px. */
+@media (max-width: 1600px) {
+  .table-scroll table th,
+  .table-scroll table td {
+    padding: 10px 9px;
+  }
+}
+
+/* Customer 360: the attention panel moved into the Resumen tab, so the header spans the width. */
+#customer-detail-content .customer-hero {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* Facts inside a card read in two columns: shorter, even cards in the operations center. */
+.surface-card .facts {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.6rem 1rem;
+}
+
+.surface-card .facts dd {
+  font-size: 0.9rem;
+}

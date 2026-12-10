@@ -205,7 +205,8 @@
       (total, row) => total + Number(row.recipient_count || 0),
       0,
     );
-    kpis.replaceChildren(
+    A.fill(
+      kpis,
       el('div', { class: 'kpi-grid' }, [
         A.kpi({ label: t('comms.kpi.live'), value: String(published.length) }),
         A.kpi({ label: t('comms.kpi.drafts'), value: String(drafts.length) }),
@@ -221,7 +222,8 @@
 
   function renderTabs() {
     const { published, drafts, history } = groups();
-    tabArea.replaceChildren(
+    A.fill(
+      tabArea,
       A.tabs({
         label: t('comms.title'),
         active: activeTab,
@@ -273,7 +275,8 @@
     panel.setAttribute('aria-labelledby', `tab-${activeTab}`);
     const lists = groups();
     if (activeTab === 'templates') {
-      panel.replaceChildren(
+      A.fill(
+        panel,
         A.table({
           rows: templates,
           empty: {
@@ -326,7 +329,7 @@
       drafts: { title: t('comms.empty.drafts'), text: t('comms.empty.drafts.text') },
       history: { title: t('comms.empty.history'), text: t('comms.empty.history.text') },
     }[activeTab];
-    panel.replaceChildren(announcementTable(lists[activeTab], empty));
+    A.fill(panel, announcementTable(lists[activeTab], empty));
   }
 
   function preview(title, body, kind) {
@@ -398,7 +401,7 @@
     );
     const previewArea = el('div');
     const refreshPreview = () => {
-      previewArea.replaceChildren(preview(title.value, body.value, kind.value));
+      A.fill(previewArea, preview(title.value, body.value, kind.value));
       organizationField.hidden = audience.value !== 'organization';
       organization.required = audience.value === 'organization';
     };
@@ -668,7 +671,7 @@
     .append(
       el('p', { class: 'notice', style: 'margin-bottom:1.25rem', text: t('comms.channel') }),
       kpis,
-      A.section({ title: t('comms.title'), body: [tabArea, panel] }),
+      A.section({ body: [tabArea, panel] }),
     );
   refresh();
 })();
