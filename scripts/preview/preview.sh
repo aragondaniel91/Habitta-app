@@ -92,6 +92,11 @@ stop_processes() {
     sleep 0.5
   fi
   local port busy=0 foreign
+  left="$(preview_pids)"
+  if [[ -n "${left}" ]]; then
+    echo "AVISO: procesos de la vista previa que no se pudieron detener: ${left//$'\n'/ }." >&2
+    busy=1
+  fi
   for port in ${PORT_API} ${PORT_SITE} ${PORT_APP} ${PORT_ADMIN}; do
     foreign=""
     for pid in $(port_listeners "${port}"); do is_preview_process "${pid}" || foreign+=" ${pid}"; done
@@ -103,8 +108,27 @@ stop_processes() {
       busy=1
     fi
   done
-  [[ "${busy}" == 0 ]] && echo "Worker y servidores de la vista previa detenidos; puertos ${PORT_API}, ${PORT_SITE}-${PORT_ADMIN} libres."
-  return 0
+  if [[ "${busy}" != 0 ]]; then return 1; fi
+  echo "Worker y servidores de la vista previa detenidos; puertos ${PORT_API}, ${PORT_SITE}-${PORT_ADMIN} libres."
+}
+
+# Stops the preview's own Supabase (project habitta-preview) and checks that none of its
+# containers is left running. Returns non-zero when it could not be stopped.
+stop_supabase() {
+  local flags=("$@") left
+  if [[ ! -d "${SRC}/supabase" ]]; then
+    echo 'Supabase de vista previa: no preparado, nada que detener.'
+    return 0
+  fi
+  if ! (cd "${SRC}" && ${SUPABASE_CLI} stop "${flags[@]}"); then
+    echo 'AVISO: no se pudo detener el Supabase de la vista previa (ver el mensaje anterior).' >&2
+    return 1
+  fi
+  left="$(docker ps --format '{{.Names}}' 2>/dev/null | grep '_habitta-preview$' || true)"
+  if [[ -n "${left}" ]]; then
+    echo "AVISO: contenedores de la vista previa aún en marcha: ${left//$'\n'/, }." >&2
+    return 1
+  fi
 }
 
 resolve_candidate() {
@@ -297,13 +321,28 @@ case "${1:-}" in
     docker ps --format '{{.Names}}\t{{.Status}}' | grep '_habitta-preview' || echo 'Supabase de vista previa detenido.'
     for n in api static; do [[ -f "${RUN}/${n}.pid" ]] && kill -0 "$(cat "${RUN}/${n}.pid")" 2>/dev/null && echo "${n}: en marcha" || echo "${n}: detenido"; done
     [[ -f "${DIR}/ACCESO.txt" ]] && cat "${DIR}/ACCESO.txt" ;;
+  # The exit status is the real result: non-zero if a port stays busy or Supabase did not stop.
   down)
-    stop_processes; (cd "${SRC}" && ${SUPABASE_CLI} stop) || true; echo 'Vista previa detenida; los datos se conservan.' ;;
+    rc=0
+    stop_processes || rc=1
+    stop_supabase || rc=1
+    if [[ "${rc}" == 0 ]]; then echo 'Vista previa detenida; los datos se conservan.'
+    else echo 'VISTA PREVIA NO DETENIDA POR COMPLETO: revisa los avisos anteriores.' >&2; fi
+    exit "${rc}" ;;
   stop-worker)
-    stop_processes ;;
+    if stop_processes; then exit 0; fi
+    echo 'WORKER NO DETENIDO POR COMPLETO: revisa los avisos anteriores.' >&2
+    exit 1 ;;
   destroy)
-    stop_processes; (cd "${SRC}" && ${SUPABASE_CLI} stop --no-backup) || true
-    rm -f "${RUN}/seeded" "${RUN}/supabase.env" "${RUN}/password" "${DIR}/ACCESO.txt"
-    echo 'Vista previa detenida y sus datos sintéticos borrados. Producción no se toca.' ;;
+    rc=0
+    stop_processes || rc=1
+    if stop_supabase --no-backup; then
+      rm -f "${RUN}/seeded" "${RUN}/supabase.env" "${RUN}/password" "${DIR}/ACCESO.txt"
+    else
+      rc=1
+    fi
+    if [[ "${rc}" == 0 ]]; then echo 'Vista previa detenida y sus datos sintéticos borrados. Producción no se toca.'
+    else echo 'VISTA PREVIA NO DESTRUIDA POR COMPLETO: revisa los avisos anteriores; los datos que no se pudieron detener se conservan.' >&2; fi
+    exit "${rc}" ;;
   *) echo "uso: $0 up|status|down|stop-worker|destroy" >&2; exit 2 ;;
 esac

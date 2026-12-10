@@ -132,31 +132,46 @@ connectWebhookRoutes.post('/stripe', async (c) => {
     const outcome = await apply(c.env, environment, event, normalized.type, normalized.data, hash);
 
     // F4: once the charge is confirmed, record the real fee and net from Stripe's balance
-    // transaction, as its own idempotent event.
-    if (normalized.type === 'payment.succeeded' && outcome === 'processed') {
+    // transaction, as its own idempotent event (<event id>:balance). The confirmation is not done
+    // until that is recorded: any failure answers 500 so Stripe retries, and the database answers
+    // the retry with 'reconciliation_pending' (never 'duplicate') until the balance is recorded,
+    // without applying the confirmation again.
+    if (
+      normalized.type === 'payment.succeeded' &&
+      (outcome === 'processed' || outcome === 'reconciliation_pending')
+    ) {
       const intentId = normalized.data.payment_intent_id;
-      if (typeof intentId === 'string') {
-        const balance = await createStripeConnectAdapter(c.env).retrieveChargeBalance(
-          event.account,
-          intentId,
-        );
-        if (balance) {
-          await apply(
-            c.env,
-            environment,
-            event,
-            'charge.balance',
-            {
-              payment_intent_id: intentId,
-              balance_transaction_id: balance.balanceTransactionId,
-              fee: balance.fee,
-              net: balance.net,
-            },
-            hash,
-            `${event.id}:balance`,
-          );
-        }
+      if (typeof intentId !== 'string' || !intentId) {
+        throw new Error('confirmed charge without payment intent; reconciliation pending');
       }
+      const balance = await createStripeConnectAdapter(c.env).retrieveChargeBalance(
+        event.account,
+        intentId,
+      );
+      if (!balance)
+        throw new Error('balance transaction not available yet; reconciliation pending');
+      const balanceOutcome = await apply(
+        c.env,
+        environment,
+        event,
+        'charge.balance',
+        {
+          payment_intent_id: intentId,
+          balance_transaction_id: balance.balanceTransactionId,
+          fee: balance.fee,
+          net: balance.net,
+        },
+        hash,
+        `${event.id}:balance`,
+      );
+      // 'duplicate': a concurrent retry recorded it first. Anything else leaves it pending.
+      if (balanceOutcome !== 'processed' && balanceOutcome !== 'duplicate') {
+        throw new Error(`balance not recorded (${balanceOutcome}); reconciliation pending`);
+      }
+      return c.json({
+        received: true,
+        outcome: outcome === 'processed' ? outcome : 'reconciliation_recovered',
+      });
     }
     return c.json({ received: true, outcome });
   } catch (error) {

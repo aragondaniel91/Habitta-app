@@ -2,7 +2,7 @@
 -- Founder decisions STR-01..STR-06 (2026-12-09). Provider calls are simulated with the service-role
 -- entry points the Worker uses after verifying signatures; no network and no real provider here.
 begin;
-select plan(52);
+select plan(53);
 
 insert into auth.users(id,instance_id,aud,role,email,encrypted_password,created_at,updated_at) values
 ('c8000000-0000-4000-8000-000000000001','00000000-0000-0000-0000-000000000000','authenticated','authenticated','admin@crp.test','x',now(),now()),
@@ -162,7 +162,7 @@ select is(public.service_apply_provider_event('stripe_connect','sandbox',false,'
   jsonb_build_object('charge_id',(select charge_id from crp_charge),'payment_intent_id','pi_test_1','amount',51.80,'currency','usd','provider_charge_id','ch_test_1')),
   'processed', 'the matching confirmation is applied');
 select is(public.service_apply_provider_event('stripe_connect','sandbox',false,'evt_ok','payment.succeeded','acct_test_A',now(),repeat('d',64), '{}'::jsonb),
-  'duplicate', 'the same provider event twice is applied once');
+  'reconciliation_pending', 'the same provider event twice is applied once; before the real fee is recorded it resumes the reconciliation');
 select is((select status::text from public.payments where id=(select payment_id from crp_pay)), 'submitted',
   'STR-02: the confirmed charge puts the payment in the existing review cycle, not approved');
 select is((select reference from public.payments where id=(select payment_id from crp_pay)), 'pi_test_1',
@@ -176,6 +176,8 @@ select is((select count(*)::int from public.receivable_ledger_entries where paym
 select is(public.service_apply_provider_event('stripe_connect','sandbox',false,'evt_balance','charge.balance','acct_test_A',now(),repeat('e',64),
   jsonb_build_object('charge_id',(select charge_id from crp_charge),'balance_transaction_id','txn_1','fee',1.80,'net',50.00)),
   'processed', 'the real fee and net are recorded from the provider');
+select is(public.service_apply_provider_event('stripe_connect','sandbox',false,'evt_ok','payment.succeeded','acct_test_A',now(),repeat('d',64), '{}'::jsonb),
+  'duplicate', 'once the real fee is recorded, the same provider event is a plain duplicate');
 select is((select reconciliation_difference from public.provider_payment_charges where id=(select charge_id from crp_charge)), 0::numeric,
   'no difference when the real fee matches the estimate');
 select is(public.service_apply_provider_event('stripe_connect','sandbox',false,'evt_payout_transit','payout.created','acct_test_A',now(),repeat('f',64),

@@ -22,7 +22,13 @@ Decisiones aplicadas: CR-D01 a CR-D08 y STR-01 a STR-06, registradas en `docs/PR
 
 ## 2. Qué se implementó
 
-### Base de datos (6 migraciones, `20261210120000` a `20261210120500`)
+### Base de datos (8 migraciones)
+
+Las siete de Commercial Readiness más un correctivo:
+
+- Seis del bloque inicial, `20261210120000` a `20261210120500` (tabla siguiente).
+- `20261211120000_cr_super_admin_v2` (sección 9).
+- `20261211120100_cr_connect_reconciliation_recovery`, correctivo del NO-GO de Codex sobre `09116695` (sección 10).
 
 | Migración | Contenido |
 | --- | --- |
@@ -39,7 +45,7 @@ También: el barrido final del reset HAB-418 cuenta solo filas que siguen apunta
 
 - `stripe-connect-adapter.ts`: Direct Charges con `Stripe-Account`, `Idempotency-Key` y versión de API fijada (`2025-03-31.basil`, configurable). Rechaza claves live fuera de producción y claves test en producción. Creación de cuentas con propiedades `controller`, a la espera de validar Accounts v2 (STR-06).
 - `payment-provider-routes.ts`: alta de la cuenta del condominio, sincronización, desactivación, política de comisión, activación del método, vista previa y checkout del residente, conciliación y alertas. Mensajes de error en español claro.
-- `connect-webhook-routes.ts` (`/connect/webhooks/stripe`): firma con secreto propio; ignora eventos del otro modo; aplica eventos de forma idempotente; registra comisión y neto reales; sigue las liquidaciones.
+- `connect-webhook-routes.ts` (`/connect/webhooks/stripe`): firma con secreto propio; ignora eventos del otro modo; aplica eventos de forma idempotente; registra comisión y neto reales; sigue las liquidaciones. No confirma la recepción de un cobro hasta registrar su comisión real, y un reintento de Stripe reanuda esa conciliación (sección 10).
 - `legal-routes.ts`: textos vigentes públicos y aceptación. Hay dos interruptores: `LEGAL_ACCEPTANCE_MODE` en el Worker (ausente = `off`) y el ajuste en la base.
 - `public-commercial-routes.ts`: formulario de demo con límite por IP y trampa anti-bots.
 - `platform-user-routes.ts`: recuperación de contraseña, suspensión y reactivación, auditadas antes de actuar.
@@ -153,7 +159,7 @@ Solo verificación; no se cambió ninguna configuración.
 Para publicar este candidato hará falta, con autorización expresa:
 
 - Merge.
-- Release, que aplica las 6 migraciones.
+- Release, que aplica las 8 migraciones (las siete de Commercial Readiness y el correctivo `20261211120100`).
 - Secretos `STRIPE_CONNECT_*` solo cuando se active F5.
 - Dejar `LEGAL_ACCEPTANCE_MODE` ausente o en `off` en producción hasta tener textos aprobados.
 
@@ -235,3 +241,47 @@ Mejora integral de admin.mihabitta.com sobre la misma arquitectura, APIs y regla
 - Los ensayos de rollback de C2 y C3 no tocan estos objetos.
 
 **Vista previa:** `bash scripts/preview/preview.sh up` (ver `scripts/preview/LEEME.md`). Incluye datos sintéticos representativos de suscripciones, documentos y pagos, soporte, demostraciones y comunicaciones.
+
+## 10. Correctivo del NO-GO de Codex: recuperación de la conciliación de Stripe Connect
+
+**Dictamen:** NO-GO técnico sobre `09116695` (`mem_9aVzmUxDrVzo`), bloqueante único STR-02/05 F4.
+
+**Causa.**
+- El webhook registraba la confirmación del cobro (`payment.succeeded`) y después, como evento propio `<id>:balance`, la comisión real, el neto y la transacción de saldo de Stripe.
+- Si ese segundo paso fallaba, respondía 500 y Stripe reenviaba el evento.
+- En el reenvío, `service_apply_provider_event` devolvía `duplicate` en cuanto el evento existía, y el Worker solo concilia con `processed`: respondía 200 y la conciliación quedaba pendiente para siempre.
+- Dos defectos del mismo flujo:
+  - Si Stripe aún no devolvía la transacción de saldo, el Worker respondía 200 sin registrarla.
+  - Un `charge.balance` con datos incompletos quedaba registrado como procesado y bloqueaba su propio reintento.
+
+**Corrección** (migración `20261211120100_cr_connect_reconciliation_recovery` y `connect-webhook-routes.ts`):
+- **Base de datos:**
+  - Un reenvío de una confirmación procesada cuyo cargo confirmado aún no tiene transacción de saldo devuelve `reconciliation_pending`, no `duplicate`. Solo si llega del mismo ambiente y la misma cuenta conectada.
+  - No se vuelve a aplicar nada de la confirmación: ni pago, ni envío a revisión, ni evento, ni aplicaciones, ni asientos.
+  - Las entregas del mismo evento se serializan con un bloqueo transaccional (`pg_advisory_xact_lock`), así que los reintentos concurrentes ven lo que registró el primero.
+  - `charge.balance` sin transacción, comisión o neto falla sin quedar registrado, y nunca sobrescribe la transacción de saldo ya registrada (`out_of_order`).
+  - El reenvío de un `charge.balance` rechazado sigue devolviendo `rejected`, nunca `duplicate`, que el Worker toma como registrado.
+  - Misma firma y permisos (solo `service_role`).
+- **Worker:**
+  - Concilia con `processed` y con `reconciliation_pending`.
+  - Responde 500, para que Stripe reintente, si falta el `payment_intent`, si Stripe falla o aún no tiene la transacción de saldo, o si la base no registró el saldo.
+  - Un reenvío que completa la conciliación responde `reconciliation_recovered`.
+- **Sin cambios en:**
+  - La validación de firmas, el modo y el ambiente.
+  - La aprobación humana y las reglas financieras.
+  - La política de comisiones parametrizables.
+
+**Pruebas nuevas.** Cada una falla con el código auditado y pasa con la corrección:
+
+| Prueba | Qué cubre | En `09116695` | Con el correctivo |
+| --- | --- | --- | --- |
+| `supabase/tests/cr_connect_reconciliation_recovery.sql` (pgTAP) | Confirmación y fallo de la comisión; reenvío pendiente; fallo persistente; datos incompletos; aislamiento por cuenta y ambiente; recuperación con comisión, neto, referencia y diferencia; reenvíos tras completar; sin duplicaciones; aprobación humana intacta | 14 de 37 fallan | 37/37 |
+| `supabase/tests/cr_connect_reconciliation_concurrency.sh` (dos sesiones reales; nuevo paso del workflow de Supabase) | La misma confirmación y el mismo saldo entregados a la vez | La segunda entrega falla con clave duplicada | 6/6 casos |
+| `apps/api/src/connect-webhook-reconciliation.test.ts` (Stripe y base simulados) | Los seis escenarios del dictamen en el Worker | 4 de 5 fallan | 5/5 |
+
+**Prueba existente ajustada.** En `cr_payment_provider_connect.sql` se ajustó una aserción y se añadió otra (52 → 53):
+- La aserción que esperaba `duplicate` justo después de la confirmación, sin comisión registrada, codificaba el defecto. Ahora espera `reconciliation_pending`.
+- La nueva exige `duplicate` una vez registrada la comisión.
+
+**Vista previa.** `preview.sh down`, `destroy` y `stop-worker` devuelven un código distinto de cero si queda un puerto ocupado, un proceso de la vista previa sin detener, o si Supabase no se detuvo o deja contenedores en marcha. Siguen sin detener procesos ajenos. `destroy` solo borra los marcadores de datos si Supabase se detuvo.
+
