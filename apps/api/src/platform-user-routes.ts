@@ -99,3 +99,59 @@ platformUserRoutes.post('/users/:userId/reactivate', async (c) => {
   if (!response.ok) return c.json({ error: 'reactivate_failed' }, 502);
   return c.json({ reactivated: true });
 });
+
+/*
+ * Super Admin V2 operations center: which integrations this Worker is configured with. Booleans
+ * and modes only (a key's test/live prefix, never the key). Postgres decides who is a platform
+ * admin; nothing here is cached or stored.
+ */
+const keyMode = (key: string | undefined) => {
+  if (!key) return 'not_configured';
+  if (/^(sk|rk)_test_/.test(key)) return 'test';
+  if (/^(sk|rk)_live_/.test(key)) return 'live';
+  return 'configured';
+};
+
+platformUserRoutes.get('/integrations', async (c) => {
+  const response = await fetch(`${c.env.SUPABASE_URL}/rest/v1/rpc/is_platform_admin`, {
+    method: 'POST',
+    headers: {
+      apikey: c.env.SUPABASE_ANON_KEY,
+      Authorization: `Bearer ${c.get('token')}`,
+      'Content-Type': 'application/json',
+    },
+    body: '{}',
+  });
+  if (!response.ok || (await response.json().catch(() => false)) !== true) {
+    return c.json({ error: 'platform administrator required' }, 403);
+  }
+  const env = c.env;
+  const emailProvider = env.NOTIFICATIONS_EMAIL_PROVIDER ?? 'zeptomail';
+  const emailToken = emailProvider === 'resend' ? env.RESEND_API_KEY : env.ZEPTOMAIL_SEND_TOKEN;
+  return c.json({
+    observedAt: new Date().toISOString(),
+    environment: env.APP_ENV ?? 'development',
+    commit: env.BUILD_COMMIT ?? null,
+    version: env.APP_VERSION ?? null,
+    storage: { paymentProofsBucketBound: Boolean(env.PAYMENT_PROOFS) },
+    queues: {
+      notificationsBound: Boolean(env.NOTIFICATION_QUEUE),
+      integrationsBound: Boolean((env as { INTEGRATION_QUEUE?: unknown }).INTEGRATION_QUEUE),
+    },
+    email: {
+      mode: env.NOTIFICATIONS_EMAIL_MODE ?? 'disabled',
+      provider: emailProvider,
+      credentialConfigured: Boolean(emailToken),
+    },
+    stripeBilling: {
+      provider: env.BILLING_PROVIDER ?? 'mock',
+      keyMode: keyMode(env.STRIPE_SECRET_KEY),
+      webhookSecretConfigured: Boolean(env.STRIPE_WEBHOOK_SECRET),
+    },
+    stripeConnect: {
+      keyMode: keyMode(env.STRIPE_CONNECT_SECRET_KEY),
+      webhookSecretConfigured: Boolean(env.STRIPE_CONNECT_WEBHOOK_SECRET),
+    },
+    legalAcceptanceMode: env.LEGAL_ACCEPTANCE_MODE ?? 'off',
+  });
+});

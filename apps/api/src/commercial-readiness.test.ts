@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { connectWebhookRoutes } from './connect-webhook-routes';
 import { effectiveLegalMode } from './legal-routes';
+import { Hono } from 'hono';
+import { platformUserRoutes } from './platform-user-routes';
 import { isAllowedRequestOrigin } from './security-entry';
 import {
   STRIPE_CONNECT_DEFAULT_API_VERSION,
@@ -328,6 +330,87 @@ describe('CORS stays scoped per path', () => {
       isAllowedRequestOrigin(
         'https://admin.mihabitta.com',
         '/v1/condominiums/x/payment-providers',
+        '',
+        'production',
+      ),
+    ).toBe(false);
+  });
+});
+
+describe('Super Admin operations center (V2)', () => {
+  const app = new Hono<{
+    Bindings: NotificationBindings;
+    Variables: { token: string; userId: string };
+  }>();
+  app.use('*', async (c, next) => {
+    c.set('token', 'operator-jwt');
+    c.set('userId', 'operator');
+    await next();
+  });
+  app.route('/v1/platform', platformUserRoutes);
+  const env = baseEnv({
+    STRIPE_SECRET_KEY: 'sk_live_billing_secret',
+    STRIPE_WEBHOOK_SECRET: 'whsec_billing_secret',
+    STRIPE_CONNECT_SECRET_KEY: 'sk_test_connect_secret',
+    ZEPTOMAIL_SEND_TOKEN: 'zepto-secret',
+    NOTIFICATIONS_EMAIL_MODE: 'live',
+    PAYMENT_PROOFS: {} as NotificationBindings['PAYMENT_PROOFS'],
+  });
+
+  it('refuses anyone Postgres does not recognise as a platform admin', async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(new Response('false', { status: 200 }));
+    const response = await app.request('/v1/platform/integrations', {}, env);
+    expect(response.status).toBe(403);
+    expect(String(fetchSpy.mock.calls[0]?.[0])).toBe(
+      'https://db.test/rest/v1/rpc/is_platform_admin',
+    );
+    fetchSpy.mockRestore();
+  });
+
+  it('reports configuration as booleans and key modes, never a secret value', async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(new Response('true', { status: 200 }));
+    const response = await app.request('/v1/platform/integrations', {}, env);
+    expect(response.status).toBe(200);
+    const raw = await response.text();
+    for (const secret of [
+      'sk_live_billing_secret',
+      'whsec_billing_secret',
+      'sk_test_connect_secret',
+      'zepto-secret',
+    ]) {
+      expect(raw).not.toContain(secret);
+    }
+    const body = JSON.parse(raw);
+    expect(body.stripeBilling).toMatchObject({ keyMode: 'live', webhookSecretConfigured: true });
+    expect(body.stripeConnect).toMatchObject({ keyMode: 'test', webhookSecretConfigured: false });
+    expect(body.email).toMatchObject({ mode: 'live', credentialConfigured: true });
+    expect(body.storage.paymentProofsBucketBound).toBe(true);
+    fetchSpy.mockRestore();
+  });
+
+  it('lets the Super Admin origin read the integration report and /health, and nothing broader', () => {
+    for (const path of ['/v1/platform/integrations', '/health']) {
+      expect(
+        isAllowedRequestOrigin('https://admin.mihabitta.com', path, '', 'production'),
+        path,
+      ).toBe(true);
+    }
+    expect(
+      isAllowedRequestOrigin(
+        'https://admin.mihabitta.com',
+        '/v1/platform/integrations/x',
+        '',
+        'production',
+      ),
+    ).toBe(false);
+    expect(
+      isAllowedRequestOrigin(
+        'https://mihabitta.com',
+        '/v1/platform/integrations',
         '',
         'production',
       ),

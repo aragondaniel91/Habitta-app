@@ -176,3 +176,62 @@ Para publicar este candidato hará falta, con autorización expresa:
 | Importante | Validación de Codex y CI de este PR; Stripe Connect en modo prueba; revisión legal; `www`; envío por correo de los anuncios del Super Admin |
 | Necesario | Duración de la prueba configurable (hoy fija en 30 días); catálogo de planes en varias monedas; aplicar la suspensión de suscripciones en la app; integrar las liquidaciones de Stripe como movimientos de Tesorería tras decidir cómo se contabiliza la comisión; i18n completa de las páginas antiguas de la consola; P6 (medición posterior), P22 (limitaciones aceptadas) y P25 (parcial) |
 | Deseable | Notas internas en la ficha del cliente; tendencias en el dashboard ejecutivo; más proveedores en el Hub; P18/P28 (asistente IA) y P8 cuando se reproduzca |
+
+## 9. Super Admin UX/UI V2
+
+Mejora integral de admin.mihabitta.com sobre la misma arquitectura, APIs y reglas. No cambian precios, contratos, reglas financieras ni permisos.
+
+**Errores de la vista previa:** «Failed to fetch» en Altas y «Worker/API no responde en 127.0.0.1:54321» en Salud.
+
+- **Causa:** el kit de vista previa leía la salida de `supabase status -o env`, que define `API_URL` (la dirección de Supabase), y eso sobrescribía la URL del Worker. La consola y la Web App llamaban a la base de datos como si fuera el Worker. Era un defecto del entorno, no del producto.
+- **Corrección:** el kit vive ahora en `scripts/preview/` y usa nombres propios (`PV_*`). Se detiene si la consola o la Web App no apuntan al Worker, o si el Worker rechaza el origen de la consola.
+
+**Sistema de diseño**
+
+- **Tokens:** `admin-pages.css` toma los valores de app.mihabitta.com. Una prueba de contrato comprueba que coinciden valor por valor.
+- **Tipografía:** Inter y Poppins se sirven desde la propia consola, con licencia OFL, porque la CSP no admite fuentes externas.
+- **Páginas antiguas:** se reajustan reasignando sus tokens, sin tocar sus scripts.
+- **Componentes compartidos** en `admin-core.js`:
+  - Cajón lateral (drawer).
+  - Pestañas ARIA con navegación por flechas.
+  - Tablas que pasan a tarjetas por debajo de 900 px, sin desplazamiento lateral.
+  - Indicadores (KPI).
+  - Estados de carga, vacío con instrucción, y error con reintento.
+  - Confirmación que nombra la acción.
+
+**Idiomas**
+
+- **Páginas nuevas:** español e inglés completos.
+- **Páginas antiguas** (Resumen, Clientes, Altas, Suscripciones, Acciones comerciales): una capa de traducción corrige la mezcla de inglés y español y traduce al inglés. Su texto fuente, que fijan las pruebas de contrato, no cambia.
+
+**Módulos**
+
+- **Panel ejecutivo:** MRR confirmado, clientes, suscripciones, cobrado, pendiente, vencido, soporte y altas. Incluye acciones requeridas con enlace a cada registro, cobros por mes y pruebas por vencer, todo desde `platform_dashboard_summary`.
+- **Facturación:**
+  - Indicadores y filtros en la URL.
+  - Ficha de cada documento con pagos, reversos y anulación.
+  - Emisión en un cajón.
+  - Cobros del mes generados desde las suscripciones (`platform_generate_subscription_invoices`), con vista previa antes de emitir. No duplica documentos y nunca cobra pruebas, cuentas demo o internas, cobro automático del proveedor ni montos en cero.
+  - Aviso explícito de que no son facturas fiscales.
+- **Planes y precios:** comparación por categoría, edición en un cajón y duración de la prueba configurable (`platform_set_trial_days`, entre 7 y 90 días, 30 por defecto). Solo afecta a las pruebas nuevas.
+- **Customer 360:** pestañas Resumen, Organización y condominios, Suscripción, Facturación, Usuarios, Soporte e Historial (`platform_get_customer_workspace`).
+  - Los residentes se cuentan, nunca se listan.
+  - Las operaciones comerciales enlazan a Acciones comerciales con el cliente preseleccionado, sin duplicarlas.
+- **Usuarios:** directorio con filtros por tipo, estado y organización, y ficha individual con accesos y acciones auditadas. Por defecto muestra los equipos de los clientes.
+- **Soporte:**
+  - En app.mihabitta.com hay un botón «Soporte» en la barra superior para los equipos de los clientes.
+  - En la consola, solicitudes de clientes y demostraciones del sitio van en pestañas separadas.
+  - Cada solicitud tiene conversación, notas internas, clasificación, prioridad, asignación y resolución.
+- **Comunicaciones:** pestañas Publicados, Borradores, Plantillas e Historial, con destinatarios, vigencia, vista previa y lecturas. Solo existe el canal de aviso dentro de la app; el correo no se ofrece.
+- **Salud:** centro de operaciones con la fuente de cada dato.
+  - Worker con latencia medida, Supabase Auth, base de datos, R2, colas, correo, cron (observado indirectamente), Stripe Billing, Stripe Connect, respaldos e incidencias.
+  - Lo que la consola no puede ver figura como «No observable aquí».
+  - El nuevo `GET /v1/platform/integrations` solo devuelve indicadores (configurado o no, modo de la clave), nunca secretos.
+- **Configuración:** Empresa, Comercial, Facturación, Cuentas de cobro, Integraciones, Documentos legales, Preferencias, y Seguridad e historial.
+
+**Migración:** `20261211120000_cr_super_admin_v2.sql`.
+
+- Las dos funciones que inician pruebas se recrean idénticas salvo la duración.
+- Los ensayos de rollback de C2 y C3 no tocan estos objetos.
+
+**Vista previa:** `bash scripts/preview/preview.sh up` (ver `scripts/preview/LEEME.md`). Incluye datos sintéticos representativos de suscripciones, documentos y pagos, soporte, demostraciones y comunicaciones.

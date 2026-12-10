@@ -59,6 +59,13 @@ export function SupportRequestsPanel({ condominiumId }: { condominiumId: string 
     setRequests(Array.isArray(data) ? (data as SupportRequest[]) : []);
   }, []);
 
+  // The topbar "Soporte" link lands here: bring the panel into view.
+  useEffect(() => {
+    if (window.location.hash === '#soporte') {
+      document.getElementById('soporte')?.scrollIntoView?.({ block: 'start' });
+    }
+  }, []);
+
   useEffect(() => {
     if (isStaff) void load();
   }, [isStaff, load]);
@@ -105,7 +112,7 @@ export function SupportRequestsPanel({ condominiumId }: { condominiumId: string 
   };
 
   return (
-    <Surface className="settings-panel support-requests-panel">
+    <Surface className="settings-panel support-requests-panel" id="soporte">
       <header>
         <h2>Soporte de Habitta</h2>
         <p>¿Necesitas ayuda con Habitta? Escríbenos y sigue la respuesta desde aquí.</p>

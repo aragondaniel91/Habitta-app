@@ -1,0 +1,252 @@
+#!/usr/bin/env bash
+# Habitta — isolated functional preview of the three platforms (site, Web App, Super Admin) on VM1.
+#
+#   preview.sh up        prepare and start the preview of the CI-validated candidate
+#   preview.sh status    show state and URLs
+#   preview.sh down      stop everything, keep the preview data
+#   preview.sh destroy   stop everything and delete ONLY the preview's synthetic data
+#
+# Isolation: a brand-new local Supabase (Docker, project habitta-preview), no production
+# credential, auth email captured by Mailpit, Worker email disabled, Stripe off unless an explicit
+# sk_test_ key is given. Nothing is published to the Internet.
+#
+# PREVIEW_REF picks the candidate (default origin/feat/commercial-readiness); it is resolved to a
+# commit SHA and that exact commit is archived. Use only a commit whose CI is green.
+set -euo pipefail
+
+REPO="${HABITTA_REPO:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
+PREVIEW_REF="${PREVIEW_REF:-origin/feat/commercial-readiness}"
+HOST="${PREVIEW_HOST:-192.168.59.134}"
+DIR="${PREVIEW_DIR:-$HOME/habitta-preview}"
+KIT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SRC="${DIR}/src"; LOGS="${DIR}/logs"; RUN="${DIR}/run"
+PORT_SITE=4180; PORT_APP=4181; PORT_ADMIN=4182; PORT_API=8787; PORT_SUPA=54321; PORT_MAIL=54324
+SUPABASE_CLI="npx --yes supabase@2.84.2"
+PNPM="npx --yes pnpm@10.12.1"
+# PV_* names on purpose: `supabase status -o env` defines API_URL (the Supabase API), and loading it
+# once overwrote the Worker URL, so the console and the Web App called the database as if it were
+# the Worker ("Failed to fetch", "Worker no responde en 127.0.0.1:54321"). Only the two keys we
+# need are read from that file now.
+PV_SITE_URL="http://${HOST}:${PORT_SITE}"; PV_APP_URL="http://${HOST}:${PORT_APP}"
+PV_ADMIN_URL="http://${HOST}:${PORT_ADMIN}"; PV_API_URL="http://${HOST}:${PORT_API}"
+PV_SUPA_URL="http://${HOST}:${PORT_SUPA}"; PV_MAIL_URL="http://${HOST}:${PORT_MAIL}"
+
+say() { printf '\n== %s\n' "$*"; }
+die() { printf '\nVISTA PREVIA DETENIDA: %s\n' "$*" >&2; exit 1; }
+
+read_keys() {
+  [[ -f "${RUN}/supabase.env" ]] || die "Faltan las claves locales de Supabase (${RUN}/supabase.env)."
+  PV_ANON_KEY="$(sed -n 's/^ANON_KEY="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' "${RUN}/supabase.env")"
+  PV_SERVICE_KEY="$(sed -n 's/^SERVICE_ROLE_KEY="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' "${RUN}/supabase.env")"
+  [[ -n "${PV_ANON_KEY}" && -n "${PV_SERVICE_KEY}" ]] || die "Supabase no devolvió sus claves locales."
+}
+
+stop_processes() {
+  for name in api static; do
+    local pidfile="${RUN}/${name}.pid"
+    if [[ -f "${pidfile}" ]]; then
+      local pid; pid="$(cat "${pidfile}")"
+      kill -- "-${pid}" 2>/dev/null || kill "${pid}" 2>/dev/null || true
+      rm -f "${pidfile}"
+    fi
+  done
+}
+
+resolve_candidate() {
+  git -C "${REPO}" fetch -q origin 2>/dev/null || true
+  CANDIDATE_SHA="$(git -C "${REPO}" rev-parse --verify "${PREVIEW_REF}^{commit}" 2>/dev/null)" \
+    || die "No se encuentra ${PREVIEW_REF}."
+}
+
+preflight() {
+  say "Comprobaciones previas"
+  command -v docker >/dev/null || die "Docker no está instalado."
+  docker info >/dev/null 2>&1 || die "Docker no responde para este usuario (¿pertenece al grupo docker?)."
+  command -v node >/dev/null || die "Node.js no está en el PATH."
+  [[ "$(node -p 'process.versions.node.split(".")[0]')" -ge 20 ]] || die "Se necesita Node.js 20 o superior."
+  command -v python3 >/dev/null || die "python3 no está disponible."
+  if [[ -n "${STRIPE_TEST_SECRET_KEY:-}" && ! "${STRIPE_TEST_SECRET_KEY}" =~ ^(sk|rk)_test_ ]]; then
+    die "STRIPE_TEST_SECRET_KEY no es una clave de modo prueba (sk_test_/rk_test_). No se usa."
+  fi
+  for p in ${PORT_SITE} ${PORT_APP} ${PORT_ADMIN} ${PORT_API}; do
+    if ss -ltnH "sport = :${p}" | grep -q .; then die "El puerto ${p} ya está en uso (¿vista previa en marcha? usa down)."; fi
+  done
+  local others
+  others="$(docker ps --format '{{.Names}}' | grep -E '^supabase_' | grep -v '_habitta-preview$' || true)"
+  [[ -z "${others}" ]] || die "Hay otro Supabase local en marcha (${others//$'\n'/, }). Detenlo antes."
+  resolve_candidate
+  echo "Candidato: ${PREVIEW_REF} → ${CANDIDATE_SHA}"
+}
+
+prepare_source() {
+  say "Copia del candidato ${CANDIDATE_SHA:0:8} en ${SRC}"
+  rm -rf "${SRC}"; mkdir -p "${SRC}" "${LOGS}" "${RUN}"
+  git -C "${REPO}" archive "${CANDIDATE_SHA}" | tar -x -C "${SRC}"
+  echo "${CANDIDATE_SHA}" > "${SRC}/.preview-sha"
+  rm -f "${SRC}/apps/platform-admin/config.example.js"
+
+  # Preview copy only: production addresses -> local services.
+  HOST="${HOST}" SRC="${SRC}" python3 - <<'PY'
+import glob, os, re
+src, host = os.environ["SRC"], os.environ["HOST"]
+site, app, admin, api = (f"http://{host}:{p}" for p in (4180, 4181, 4182, 8787))
+def sub(rel, pairs):
+    path = os.path.join(src, rel); text = open(path).read()
+    for old, new in pairs:
+        if old not in text: raise SystemExit(f"preview rewrite: '{old}' not found in {rel}")
+        text = text.replace(old, new)
+    open(path, "w").write(text)
+prod_api = "https://habitta-api-prod.aragondaniel91.workers.dev"
+dev_api = "https://habitta-api-dev.aragondaniel91.workers.dev"
+sub("apps/site/site.js", [(prod_api, api), ("https://app.mihabitta.com/", app + "/")])
+sub("apps/site/legal.js", [(prod_api, api)])
+sub("apps/platform-admin/admin-core.js", [(prod_api, api), (dev_api, api)])
+sub("apps/platform-admin/onboarding.js", [(prod_api, api), (dev_api, api)])
+sub("apps/web/src/lib/legal.ts", [("https://mihabitta.com/", site + "/")])
+sub("apps/web/src/lib/platform-handoff.ts", [("https://admin.mihabitta.com", admin), ("https://admin-preview.mihabitta.com", admin)])
+for page in glob.glob(os.path.join(src, "apps/site/*.html")) + glob.glob(os.path.join(src, "apps/platform-admin/*.html")):
+    text = open(page).read()
+    if "https://app.mihabitta.com" in text:
+        open(page, "w").write(text.replace("https://app.mihabitta.com", app))
+cfg = os.path.join(src, "supabase/config.toml"); t = open(cfg).read()
+t, n1 = re.subn(r'(?m)^project_id = ".*"$', 'project_id = "habitta-preview"', t)
+t, n2 = re.subn(r'(?m)^site_url = ".*"$', f'site_url = "{app}"', t)
+t, n3 = re.subn(r'(?m)^additional_redirect_urls = \[$', f'additional_redirect_urls = [\n  "{app}/**",', t)
+if (n1, n2, n3) != (1, 1, 1): raise SystemExit("preview rewrite: supabase/config.toml no tiene la forma esperada")
+open(cfg, "w").write(t)
+PY
+}
+
+start_supabase() {
+  say "Base de datos aislada (Supabase local, migraciones del candidato)"
+  (cd "${SRC}" && ${SUPABASE_CLI} start -x studio,imgproxy,vector,logflare) 2>&1 | tee "${LOGS}/supabase-start.log" | tail -n 5
+  (umask 077; cd "${SRC}" && ${SUPABASE_CLI} status -o env > "${RUN}/supabase.env")
+  read_keys
+}
+
+install_and_build() {
+  say "Dependencias (pnpm, versión fijada por el repositorio)"
+  (cd "${SRC}" && ${PNPM} install --frozen-lockfile) > "${LOGS}/install.log" 2>&1 || die "Falló la instalación; ver ${LOGS}/install.log"
+  (cd "${SRC}" && npm ci --prefix e2e --ignore-scripts --no-audit --no-fund) >> "${LOGS}/install.log" 2>&1
+  say "Compilación de la Web App"
+  (cd "${SRC}" && VITE_SUPABASE_URL="${PV_SUPA_URL}" VITE_SUPABASE_ANON_KEY="${PV_ANON_KEY}" \
+     VITE_API_BASE_URL="${PV_API_URL}" VITE_APP_ENV=development ${PNPM} --filter @habitta/web build) \
+     > "${LOGS}/web-build.log" 2>&1 || die "Falló la compilación; ver ${LOGS}/web-build.log"
+  [[ -f "${SRC}/apps/web/dist/index.html" ]] || die "La compilación de la Web App no produjo dist/index.html."
+  cat > "${SRC}/apps/platform-admin/config.js" <<EOF
+window.HABITTA_ADMIN_CONFIG = { supabaseUrl: '${PV_SUPA_URL}', supabaseAnonKey: '${PV_ANON_KEY}', apiBaseUrl: '${PV_API_URL}' };
+EOF
+  # Fail closed: nothing served may point at production, and both clients must point at the Worker.
+  if grep -rIlE 'habitta-api-(prod|dev)\.aragondaniel91|kgsfaahixbcwcmykmhat\.supabase\.co|//(app|admin|admin-preview)\.mihabitta\.com' \
+       "${SRC}/apps/site" "${SRC}/apps/platform-admin" "${SRC}/apps/web/dist" \
+       --exclude='*.md' --exclude='*.test.*' --exclude=_headers --exclude=_redirects; then
+    die "Hay referencias a producción en los archivos servidos (listados arriba)."
+  fi
+  grep -q "apiBaseUrl: '${PV_API_URL}'" "${SRC}/apps/platform-admin/config.js" || die "La consola no apunta al Worker."
+  grep -rqF "${PV_API_URL}" "${SRC}/apps/web/dist/assets" || die "La Web App no apunta al Worker."
+}
+
+seed() {
+  if [[ -f "${RUN}/seeded" ]]; then say "Datos sintéticos ya cargados"; return; fi
+  say "Datos sintéticos y cuentas de prueba por rol"
+  local password; password="$(node -e "process.stdout.write(require('crypto').randomBytes(12).toString('base64url'))")-Hb1"
+  (umask 077; printf '%s\n' "${password}" > "${RUN}/password")
+  (cd "${SRC}" && SUPABASE_URL="http://127.0.0.1:${PORT_SUPA}" SUPABASE_SERVICE_ROLE_KEY="${PV_SERVICE_KEY}" \
+     E2E_FIXTURE_PASSWORD="${password}" npm --prefix e2e run fixture:provision) > "${LOGS}/seed.log" 2>&1 \
+     || die "Falló la carga del fixture; ver ${LOGS}/seed.log"
+  SUPABASE_URL="http://127.0.0.1:${PORT_SUPA}" SUPABASE_SERVICE_ROLE_KEY="${PV_SERVICE_KEY}" SUPABASE_ANON_KEY="${PV_ANON_KEY}" \
+    PREVIEW_PASSWORD="${password}" node "${KIT}/seed-preview.mjs" >> "${LOGS}/seed.log" 2>&1 \
+    || die "Falló la carga de datos de la vista previa; ver ${LOGS}/seed.log"
+  touch "${RUN}/seeded"
+}
+
+start_services() {
+  say "Worker (API) y servidores de las tres plataformas"
+  {
+    echo "SUPABASE_ANON_KEY=${PV_ANON_KEY}"
+    echo "SUPABASE_SERVICE_ROLE_KEY=${PV_SERVICE_KEY}"
+    echo "APP_BASE_URL=${PV_APP_URL}"
+    echo "CORS_ALLOWED_ORIGINS=${PV_SITE_URL},${PV_APP_URL},${PV_ADMIN_URL}"
+    echo "NOTIFICATIONS_EMAIL_MODE=disabled"
+    echo "BILLING_PROVIDER=mock"
+    echo "LEGAL_ACCEPTANCE_MODE=enforced"
+    echo "BUILD_COMMIT=${CANDIDATE_SHA}"
+    if [[ -n "${STRIPE_TEST_SECRET_KEY:-}" ]]; then echo "STRIPE_CONNECT_SECRET_KEY=${STRIPE_TEST_SECRET_KEY}"; fi
+    if [[ -n "${STRIPE_TEST_CONNECT_WEBHOOK_SECRET:-}" ]]; then echo "STRIPE_CONNECT_WEBHOOK_SECRET=${STRIPE_TEST_CONNECT_WEBHOOK_SECRET}"; fi
+  } > "${SRC}/apps/api/.dev.vars"; chmod 600 "${SRC}/apps/api/.dev.vars"
+  (cd "${SRC}" && setsid nohup node "${KIT}/preview-worker.mjs" "${SRC}/apps/api/.dev.vars" 0.0.0.0 "${PORT_API}" \
+     > "${LOGS}/api.log" 2>&1 & echo $! > "${RUN}/api.pid")
+  (setsid nohup node "${KIT}/serve.mjs" \
+     "${SRC}/apps/site:${PORT_SITE}:site" "${SRC}/apps/web/dist:${PORT_APP}:spa" "${SRC}/apps/platform-admin:${PORT_ADMIN}:static" \
+     > "${LOGS}/static.log" 2>&1 & echo $! > "${RUN}/static.pid")
+  for i in $(seq 1 90); do
+    curl -fsS "http://127.0.0.1:${PORT_API}/health" >/dev/null 2>&1 && break
+    [[ "${i}" == 90 ]] && die "El Worker no respondió; ver ${LOGS}/api.log"
+    sleep 2
+  done
+  for p in ${PORT_SITE} ${PORT_APP} ${PORT_ADMIN}; do
+    curl -fsS "http://127.0.0.1:${p}/" >/dev/null || die "El servidor del puerto ${p} no responde; ver ${LOGS}/static.log"
+  done
+  # The Worker must accept the console's origin, or Altas and Salud fail in the browser.
+  curl -fsS -o /dev/null -H "Origin: ${PV_ADMIN_URL}" "http://127.0.0.1:${PORT_API}/health" \
+    || die "El Worker rechaza el origen de la consola; ver ${LOGS}/api.log"
+}
+
+access_card() {
+  local password; password="$(cat "${RUN}/password" 2>/dev/null || echo '(ver run/password)')"
+  cat > "${DIR}/ACCESO.txt" <<EOF
+HABITTA — VISTA PREVIA AISLADA (candidato ${CANDIDATE_SHA:0:8}, datos sintéticos)
+
+  Sitio comercial   ${PV_SITE_URL}/
+  Web App           ${PV_APP_URL}/
+  Super Admin       ${PV_ADMIN_URL}/
+  Correo capturado  ${PV_MAIL_URL}/      (ningún correo sale a Internet)
+  Worker (salud)    ${PV_API_URL}/health
+
+Contraseña de TODAS las cuentas: ${password}
+
+  Super Admin                       habitta-preview-superadmin@example.invalid   -> Super Admin
+  Propietario de organización       habitta-e2e-multi-owner@example.invalid      -> Web App
+  Administrador de condominio       habitta-e2e-admin@example.invalid            -> Web App
+  Revisor de pagos                  habitta-e2e-reviewer@example.invalid         -> Web App
+  Propietario residente (A-101)     habitta-e2e-payer@example.invalid            -> Web App
+  Familiar (A-102)                  habitta-e2e-family@example.invalid           -> Web App
+  Ocupante autorizado (A-102)       habitta-e2e-authorized@example.invalid       -> Web App
+  Administrador de otra organización habitta-e2e-cross-org@example.invalid       -> Web App (aislamiento)
+
+Stripe: ${STRIPE_TEST_SECRET_KEY:+modo prueba con la clave indicada}${STRIPE_TEST_SECRET_KEY:-apagado (sin clave de prueba): el panel de pagos con tarjeta lo muestra como no disponible}
+EOF
+  chmod 600 "${DIR}/ACCESO.txt"
+  echo; cat "${DIR}/ACCESO.txt"
+}
+
+case "${1:-}" in
+  up)
+    preflight
+    mkdir -p "${DIR}/kit" "${LOGS}" "${RUN}"
+    [[ "${KIT}" == "${DIR}/kit" ]] || cp "${KIT}"/preview.sh "${KIT}"/*.mjs "${KIT}"/LEEME.md "${DIR}/kit/" 2>/dev/null || true
+    if [[ -f "${SRC}/.preview-sha" && "$(cat "${SRC}/.preview-sha")" == "${CANDIDATE_SHA}" && -f "${RUN}/seeded" ]]; then
+      say "Reanudando la vista previa existente"
+      (cd "${SRC}" && ${SUPABASE_CLI} start -x studio,imgproxy,vector,logflare) > "${LOGS}/supabase-start.log" 2>&1
+      read_keys
+    else
+      if [[ -d "${SRC}/supabase" ]]; then
+        say "Candidato nuevo: se reemplaza la base sintética de la vista previa anterior"
+        (cd "${SRC}" && ${SUPABASE_CLI} stop --no-backup) >/dev/null 2>&1 || true
+        rm -f "${RUN}/seeded" "${RUN}/supabase.env" "${RUN}/password"
+      fi
+      prepare_source; start_supabase; install_and_build; seed
+    fi
+    start_services; access_card ;;
+  status)
+    docker ps --format '{{.Names}}\t{{.Status}}' | grep '_habitta-preview' || echo 'Supabase de vista previa detenido.'
+    for n in api static; do [[ -f "${RUN}/${n}.pid" ]] && kill -0 "$(cat "${RUN}/${n}.pid")" 2>/dev/null && echo "${n}: en marcha" || echo "${n}: detenido"; done
+    [[ -f "${DIR}/ACCESO.txt" ]] && cat "${DIR}/ACCESO.txt" ;;
+  down)
+    stop_processes; (cd "${SRC}" && ${SUPABASE_CLI} stop) || true; echo 'Vista previa detenida; los datos se conservan.' ;;
+  destroy)
+    stop_processes; (cd "${SRC}" && ${SUPABASE_CLI} stop --no-backup) || true
+    rm -f "${RUN}/seeded" "${RUN}/supabase.env" "${RUN}/password" "${DIR}/ACCESO.txt"
+    echo 'Vista previa detenida y sus datos sintéticos borrados. Producción no se toca.' ;;
+  *) echo "uso: $0 up|status|down|destroy" >&2; exit 2 ;;
+esac

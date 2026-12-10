@@ -310,6 +310,17 @@ export function AppShell({
           </div>
 
           <div className="topbar__actions">
+            {canManage(roles) ? (
+              <a
+                className="button topbar-support-link"
+                data-size="sm"
+                data-variant="secondary"
+                href="/app/settings?tab=condominio#soporte"
+                title="Soporte de Habitta: crea una solicitud o revisa tus tickets"
+              >
+                Soporte
+              </a>
+            ) : null}
             <NotificationBell session={session} onOpen={onOpenNotifications} />
             <div className="profile-menu" ref={profileMenuRef}>
               <button

@@ -34,6 +34,7 @@ const PUBLIC_SITE_PATHS = new Set([
   '/public/v1/demo-requests',
 ]);
 const PLATFORM_USERS_API_PATH = '/v1/platform/users/';
+const PLATFORM_INTEGRATIONS_API_PATH = '/v1/platform/integrations';
 const PLATFORM_ADMIN_ORIGIN = 'https://admin.mihabitta.com';
 const PLATFORM_ADMIN_PREVIEW_ORIGIN = 'https://admin-preview.mihabitta.com';
 const CUSTOMER_ONBOARDING_API_PATH = '/v1/platform/customer-invitations';
@@ -63,12 +64,16 @@ export const isAllowedRequestOrigin = (
     return true;
   }
 
-  // Platform Admin needs the Worker only for the prospect/customer invitation lifecycle because
-  // that route sends email server-side. Every other Platform Admin read/write remains on hardened
+  // Platform Admin needs the Worker only for the prospect/customer invitation lifecycle (it sends
+  // email server-side), account support actions, and the operations center (the integration
+  // report and the public /health). Every other Platform Admin read/write remains on hardened
   // Postgres RPCs. Keep this exception path-scoped instead of widening the production application
   // CORS allowlist to the whole owner console.
   if (
-    (path.startsWith(CUSTOMER_ONBOARDING_API_PATH) || path.startsWith(PLATFORM_USERS_API_PATH)) &&
+    (path.startsWith(CUSTOMER_ONBOARDING_API_PATH) ||
+      path.startsWith(PLATFORM_USERS_API_PATH) ||
+      path === PLATFORM_INTEGRATIONS_API_PATH ||
+      path === '/health') &&
     ((production && normalized === PLATFORM_ADMIN_ORIGIN) ||
       (!production && normalized === PLATFORM_ADMIN_PREVIEW_ORIGIN))
   ) {
