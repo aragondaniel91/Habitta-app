@@ -148,6 +148,8 @@ connectWebhookRoutes.post('/stripe', async (c) => {
         event.account,
         intentId,
       );
+      // null: Stripe has no balance transaction yet. Unusable data throws in the adapter
+      // (StripeConnectDataError) before any conversion. Either way nothing is recorded.
       if (!balance)
         throw new Error('balance transaction not available yet; reconciliation pending');
       const balanceOutcome = await apply(
@@ -158,6 +160,9 @@ connectWebhookRoutes.post('/stripe', async (c) => {
         {
           payment_intent_id: intentId,
           balance_transaction_id: balance.balanceTransactionId,
+          // Gross and currency let the database check the same contract on its side.
+          currency: balance.currency,
+          amount: balance.amount,
           fee: balance.fee,
           net: balance.net,
         },

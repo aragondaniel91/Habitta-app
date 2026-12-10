@@ -23,7 +23,7 @@ const env = {
   APP_BASE_URL: 'https://app.test',
   STRIPE_CONNECT_SECRET_KEY: 'sk_test_1',
   STRIPE_CONNECT_WEBHOOK_SECRET: 'whsec_connect',
-} as unknown as NotificationBindings;
+} as NotificationBindings;
 
 const sign = async (secret: string, body: string) => {
   const timestamp = Math.floor(Date.now() / 1000);
@@ -129,8 +129,18 @@ const install = (stripe: () => 'fail' | 'missing' | 'ok') => {
           currency: 'usd',
           latest_charge: {
             id: 'ch_1',
+            amount: 5180,
             balance_transaction:
-              answer === 'missing' ? null : { id: 'txn_1', fee: 210, net: 4970, currency: 'usd' },
+              answer === 'missing'
+                ? null
+                : {
+                    id: 'txn_1',
+                    type: 'charge',
+                    amount: 5180,
+                    fee: 210,
+                    net: 4970,
+                    currency: 'usd',
+                  },
           },
         }),
         { status: 200 },

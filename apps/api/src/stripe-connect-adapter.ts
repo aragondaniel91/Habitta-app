@@ -21,6 +21,8 @@ const STRIPE_API_BASE = 'https://api.stripe.com/v1';
 export type PaymentProviderEnvironment = 'sandbox' | 'production';
 
 export class StripeConnectUnavailableError extends Error {}
+/** Provider data that breaks its contract: nothing is converted or recorded, the caller retries. */
+export class StripeConnectDataError extends Error {}
 export class StripeConnectRequestError extends Error {
   constructor(
     message: string,
@@ -65,9 +67,85 @@ export const toMinorUnits = (amount: number | string, currency: string) => {
   return Number(BigInt(whole + padded));
 };
 
+const isMinorAmount = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isSafeInteger(value);
+
+/**
+ * Integer minor units -> exact decimal string. Anything that is not a safe integer (null,
+ * undefined, a string, NaN, Infinity, a fraction) is refused instead of becoming "0.00" or "NaN".
+ * Built from the digits, not by floating-point division, so large amounts stay exact.
+ */
 export const fromMinorUnits = (minor: number, currency: string) => {
+  if (!isMinorAmount(minor)) throw new StripeConnectDataError('invalid_minor_amount');
   const digits = currencyMinorUnits(currency);
-  return digits === 0 ? minor.toFixed(0) : (minor / 10 ** digits).toFixed(digits);
+  const sign = minor < 0 ? '-' : '';
+  const text = String(Math.abs(minor));
+  if (digits === 0) return sign + text;
+  const padded = text.padStart(digits + 1, '0');
+  return `${sign}${padded.slice(0, -digits)}.${padded.slice(-digits)}`;
+};
+
+export type ChargeBalance = {
+  chargeId: string;
+  balanceTransactionId: string;
+  /** Currency of the balance transaction, equal to the charge currency (uppercase). */
+  currency: string;
+  /** Gross, fee and net as exact decimal strings in that currency. */
+  amount: string;
+  fee: string;
+  net: string;
+};
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+const CURRENCY = /^[A-Za-z]{3}$/;
+const BALANCE_TRANSACTION_ID = /^txn_[A-Za-z0-9_]{1,250}$/;
+
+/**
+ * F4 data contract for a payment intent expanded with latest_charge.balance_transaction, checked
+ * on Stripe's raw values before any money conversion. Returns null while Stripe has no balance
+ * transaction yet; throws StripeConnectDataError when the data is present but unusable. In both
+ * cases the reconciliation stays pending and the webhook answers 500 so Stripe retries.
+ *
+ * Stripe's contract for the balance transaction of a charge: integer minor units, a positive
+ * amount, a fee that is zero or positive (zero is legitimate), net = amount - fee (net may be
+ * negative if the fee exceeds the amount), type charge or payment. Reconciliation compares in the
+ * charge currency, so a balance transaction settled in another currency cannot be reconciled here.
+ */
+export const parseChargeBalance = (intent: unknown): ChargeBalance | null => {
+  if (!isRecord(intent) || typeof intent.currency !== 'string' || !CURRENCY.test(intent.currency))
+    throw new StripeConnectDataError('payment_intent_currency');
+  const charge = intent.latest_charge;
+  if (charge === null || charge === undefined) return null;
+  if (!isRecord(charge) || typeof charge.id !== 'string' || !charge.id.trim())
+    throw new StripeConnectDataError('latest_charge');
+  const transaction = charge.balance_transaction;
+  if (transaction === null || transaction === undefined) return null;
+  if (!isRecord(transaction)) throw new StripeConnectDataError('balance_transaction_not_expanded');
+  if (typeof transaction.id !== 'string' || !BALANCE_TRANSACTION_ID.test(transaction.id))
+    throw new StripeConnectDataError('balance_transaction_id');
+  if (transaction.type !== 'charge' && transaction.type !== 'payment')
+    throw new StripeConnectDataError('balance_transaction_type');
+  if (typeof transaction.currency !== 'string' || !CURRENCY.test(transaction.currency))
+    throw new StripeConnectDataError('balance_transaction_currency');
+  const currency = transaction.currency.toUpperCase();
+  if (currency !== intent.currency.toUpperCase())
+    throw new StripeConnectDataError('currency_mismatch');
+  const { amount, fee, net } = transaction;
+  if (!isMinorAmount(amount) || !isMinorAmount(fee) || !isMinorAmount(net))
+    throw new StripeConnectDataError('balance_transaction_amounts');
+  if (amount <= 0 || fee < 0 || net !== amount - fee)
+    throw new StripeConnectDataError('balance_transaction_inconsistent');
+  if (!isMinorAmount(charge.amount) || charge.amount !== amount)
+    throw new StripeConnectDataError('charge_amount_mismatch');
+  return {
+    chargeId: charge.id,
+    balanceTransactionId: transaction.id,
+    currency,
+    amount: fromMinorUnits(amount, currency),
+    fee: fromMinorUnits(fee, currency),
+    net: fromMinorUnits(net, currency),
+  };
 };
 
 /** The environment this Worker may operate. Production stays production; everything else sandbox. */
@@ -271,28 +349,16 @@ export const createStripeConnectAdapter = (env: ConnectBindings, fetchImpl: Fetc
     },
 
     /** Real fee and net for a payment, from its balance transaction (F4). */
-    async retrieveChargeBalance(accountId: string, paymentIntentId: string) {
-      const intent = await request<{
-        currency: string;
-        latest_charge?: {
-          id: string;
-          balance_transaction?: { id: string; fee: number; net: number; currency: string } | null;
-        } | null;
-      }>(
+    async retrieveChargeBalance(
+      accountId: string,
+      paymentIntentId: string,
+    ): Promise<ChargeBalance | null> {
+      const intent = await request<unknown>(
         'GET',
         `/payment_intents/${encodeURIComponent(paymentIntentId)}?expand[]=latest_charge.balance_transaction`,
         { account: accountId },
       );
-      const transaction = intent.latest_charge?.balance_transaction;
-      if (!transaction) return null;
-      return {
-        chargeId: intent.latest_charge?.id ?? null,
-        balanceTransactionId: transaction.id,
-        // Fee and net are in the settlement currency of the account balance.
-        currency: transaction.currency.toUpperCase(),
-        fee: fromMinorUnits(transaction.fee, transaction.currency),
-        net: fromMinorUnits(transaction.net, transaction.currency),
-      };
+      return parseChargeBalance(intent);
     },
 
     async listPayoutBalanceTransactions(accountId: string, payoutId: string) {

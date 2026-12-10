@@ -132,7 +132,7 @@ PAYMENT="$(scalar "select id from public.payments where idempotency_key = 'crr-c
 CONFIRM="public.service_apply_provider_event('stripe_connect', 'sandbox', false, '${EVENT}', 'payment.succeeded', '${ACCOUNT}', now(), repeat('c', 64),
   jsonb_build_object('charge_id', '${CHARGE}', 'payment_intent_id', 'pi_rec_conc', 'amount', 51.80, 'currency', 'usd'))"
 BALANCE="public.service_apply_provider_event('stripe_connect', 'sandbox', false, '${EVENT}:balance', 'charge.balance', '${ACCOUNT}', now(), repeat('c', 64),
-  jsonb_build_object('payment_intent_id', 'pi_rec_conc', 'balance_transaction_id', 'txn_rec_conc', 'fee', 2.10, 'net', 49.70))"
+  jsonb_build_object('currency', 'USD', 'amount', '51.80', 'payment_intent_id', 'pi_rec_conc', 'balance_transaction_id', 'txn_rec_conc', 'fee', '2.10', 'net', '49.70'))"
 
 # ------------------------------------------------- case 1: the same confirmation delivered twice
 start_session A1 "${CONFIRM}" 3

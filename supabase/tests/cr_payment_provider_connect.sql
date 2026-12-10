@@ -174,7 +174,7 @@ select is((select count(*)::int from public.receivable_ledger_entries where paym
 
 -- F4: real fee from the provider, recorded next to the estimate.
 select is(public.service_apply_provider_event('stripe_connect','sandbox',false,'evt_balance','charge.balance','acct_test_A',now(),repeat('e',64),
-  jsonb_build_object('charge_id',(select charge_id from crp_charge),'balance_transaction_id','txn_1','fee',1.80,'net',50.00)),
+  jsonb_build_object('currency','USD','amount','51.80','charge_id',(select charge_id from crp_charge),'balance_transaction_id','txn_1','fee','1.80','net','50.00')),
   'processed', 'the real fee and net are recorded from the provider');
 select is(public.service_apply_provider_event('stripe_connect','sandbox',false,'evt_ok','payment.succeeded','acct_test_A',now(),repeat('d',64), '{}'::jsonb),
   'duplicate', 'once the real fee is recorded, the same provider event is a plain duplicate');

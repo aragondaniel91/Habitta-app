@@ -22,13 +22,14 @@ Decisiones aplicadas: CR-D01 a CR-D08 y STR-01 a STR-06, registradas en `docs/PR
 
 ## 2. Qué se implementó
 
-### Base de datos (8 migraciones)
+### Base de datos (9 migraciones)
 
-Las siete de Commercial Readiness más un correctivo:
+Las siete de Commercial Readiness más dos correctivos de Stripe Connect:
 
 - Seis del bloque inicial, `20261210120000` a `20261210120500` (tabla siguiente).
 - `20261211120000_cr_super_admin_v2` (sección 9).
 - `20261211120100_cr_connect_reconciliation_recovery`, correctivo del NO-GO de Codex sobre `09116695` (sección 10).
+- `20261211120200_cr_connect_balance_contract`, correctivo del NO-GO de Codex sobre `326d7f50` (sección 11).
 
 | Migración | Contenido |
 | --- | --- |
@@ -45,7 +46,7 @@ También: el barrido final del reset HAB-418 cuenta solo filas que siguen apunta
 
 - `stripe-connect-adapter.ts`: Direct Charges con `Stripe-Account`, `Idempotency-Key` y versión de API fijada (`2025-03-31.basil`, configurable). Rechaza claves live fuera de producción y claves test en producción. Creación de cuentas con propiedades `controller`, a la espera de validar Accounts v2 (STR-06).
 - `payment-provider-routes.ts`: alta de la cuenta del condominio, sincronización, desactivación, política de comisión, activación del método, vista previa y checkout del residente, conciliación y alertas. Mensajes de error en español claro.
-- `connect-webhook-routes.ts` (`/connect/webhooks/stripe`): firma con secreto propio; ignora eventos del otro modo; aplica eventos de forma idempotente; registra comisión y neto reales; sigue las liquidaciones. No confirma la recepción de un cobro hasta registrar su comisión real, y un reintento de Stripe reanuda esa conciliación (sección 10).
+- `connect-webhook-routes.ts` (`/connect/webhooks/stripe`): firma con secreto propio; ignora eventos del otro modo; aplica eventos de forma idempotente; registra comisión y neto reales; sigue las liquidaciones. No confirma la recepción de un cobro hasta registrar su comisión real, y un reintento de Stripe reanuda esa conciliación (sección 10). Valida los datos de la transacción de saldo de Stripe antes de convertirlos (sección 11).
 - `legal-routes.ts`: textos vigentes públicos y aceptación. Hay dos interruptores: `LEGAL_ACCEPTANCE_MODE` en el Worker (ausente = `off`) y el ajuste en la base.
 - `public-commercial-routes.ts`: formulario de demo con límite por IP y trampa anti-bots.
 - `platform-user-routes.ts`: recuperación de contraseña, suspensión y reactivación, auditadas antes de actuar.
@@ -159,7 +160,7 @@ Solo verificación; no se cambió ninguna configuración.
 Para publicar este candidato hará falta, con autorización expresa:
 
 - Merge.
-- Release, que aplica las 8 migraciones (las siete de Commercial Readiness y el correctivo `20261211120100`).
+- Release, que aplica las 9 migraciones (las siete de Commercial Readiness y los correctivos `20261211120100` y `20261211120200`).
 - Secretos `STRIPE_CONNECT_*` solo cuando se active F5.
 - Dejar `LEGAL_ACCEPTANCE_MODE` ausente o en `off` en producción hasta tener textos aprobados.
 
@@ -284,4 +285,54 @@ Mejora integral de admin.mihabitta.com sobre la misma arquitectura, APIs y regla
 - La nueva exige `duplicate` una vez registrada la comisión.
 
 **Vista previa.** `preview.sh down`, `destroy` y `stop-worker` devuelven un código distinto de cero si queda un puerto ocupado, un proceso de la vista previa sin detener, o si Supabase no se detuvo o deja contenedores en marcha. Siguen sin detener procesos ajenos. `destroy` solo borra los marcadores de datos si Supabase se detuvo.
+
+## 11. Correctivo del NO-GO de Codex: contrato de datos de la transacción de saldo
+
+**Dictamen:** NO-GO técnico sobre `326d7f50` (`mem_nbK9DxreHzvx`). Codex confirmó la recuperación, la concurrencia, la idempotencia, el aislamiento y los movimientos del correctivo anterior; esos mecanismos no se tocan.
+
+**Causa.**
+- `retrieveChargeBalance` convertía la comisión y el neto de Stripe sin validarlos antes: `null` pasaba a `"0.00"` y un campo ausente a `"NaN"`.
+- `service_apply_provider_event` solo rechazaba nulos de SQL, así que guardaba `'NaN'`, `'Infinity'` o importes incoherentes como conciliación definitiva.
+- Un reenvío posterior con datos correctos recibía `duplicate` y ya no corregía nada.
+- Comprobado de extremo a extremo con PostgreSQL real sobre `326d7f50`:
+  - Una comisión `null` de Stripe quedó guardada como `0.00` y el webhook respondió 200.
+  - El reenvío con la comisión real (2.10) recibió `duplicate`.
+
+**Contrato de datos** (el de Stripe para la transacción de saldo de un cobro, sin restricciones propias):
+- Identificador `txn_…`.
+- Tipo `charge` o `payment`.
+- Importes en unidades mínimas enteras y seguras, con un bruto positivo igual al del cargo.
+- Comisión cero o positiva; la comisión cero es legítima.
+- `net = amount - fee`. El neto puede ser negativo si la comisión supera el bruto.
+- Moneda igual a la del cobro: la conciliación compara en esa moneda, así que una liquidación en otra moneda no se puede conciliar aquí.
+- Nada desconocido se sustituye por cero.
+
+**Corrección.**
+- **Adaptador (`stripe-connect-adapter.ts`):**
+  - `parseChargeBalance` valida los valores originales de Stripe antes de cualquier conversión. Devuelve `null` mientras Stripe no tenga la transacción y lanza `StripeConnectDataError` si los datos existen pero no cumplen el contrato.
+  - `fromMinorUnits` solo acepta enteros seguros (nunca `"0.00"` ni `"NaN"` inventados) y calcula con los dígitos, sin división en coma flotante.
+- **Worker:** envía también el bruto y la moneda. Ante datos incompletos o inválidos responde 500 y no registra nada, así que la conciliación sigue pendiente y Stripe reintenta.
+- **Base de datos** (migración `20261211120200_cr_connect_balance_contract`): el RPC aplica el mismo contrato por su cuenta.
+  - Solo admite cadenas decimales simples: ni `NaN`, ni `Infinity`, ni exponentes, ni vacíos, booleanos o `null` de JSON.
+  - Los importes deben caber en `numeric(18, 2)` y no ser más finos que la moneda.
+  - Comprueba la moneda y el bruto del cargo, la comisión cero o positiva y la coherencia del neto.
+  - Si algo no cumple, lanza un error sin registrar el evento.
+  - La migración es necesaria: la prueba nueva demuestra que el RPC anterior guardaba `'NaN'` como conciliación definitiva.
+- **Sin cambios en:** firmas, recuperación, bloqueo por evento, aislamiento, aprobación humana, reglas financieras y política de comisiones. La conciliación ya registrada sigue protegida frente a sobrescrituras (`out_of_order`).
+
+**Pruebas.**
+
+| Prueba | Qué cubre | En `326d7f50` | Con el correctivo |
+| --- | --- | --- | --- |
+| `apps/api/src/connect-balance-contract.test.ts`: adaptador real con respuestas HTTP de Stripe simuladas | Nulos, ausentes, tipos, `NaN` e infinitos (incluido `1e400` en el JSON), fuera de rango, identificadores, monedas, precisión, comisión cero, neto negativo coherente; webhook con respuesta incompleta y rechazo, reenvío completo, conciliación una sola vez | La regresión del webhook falla en 8 de 10 casos (los 2 que pasan son de control) | 49/49 |
+| `supabase/tests/cr_connect_balance_contract.sql` (pgTAP) | Defensa del RPC con 20 entradas inválidas; nada persistido; conciliación pendiente; comisión cero legítima; una sola conciliación; sin sobrescritura; sin duplicación de pagos ni movimientos; aprobación humana | El primer dato inválido (`NaN`) se guarda como definitivo (30 de 40 fallan) | 40/40 |
+
+**Pruebas existentes ajustadas.** Los datos simulados de Stripe y las llamadas `charge.balance` de `cr_payment_provider_connect`, `cr_connect_reconciliation_recovery`, `cr_connect_reconciliation_concurrency.sh` y `connect-webhook-reconciliation.test.ts` usan ahora el formato completo que envían Stripe y el Worker: bruto, moneda, tipo, e importes en cadena decimal. Se mantienen los mismos valores y las mismas aserciones.
+
+**Evidencia adicional (local, no versionada).** Ruta real del Worker y adaptador real, con Stripe simulado por HTTP, contra el RPC real en PostgreSQL con las 224 migraciones:
+- Comisión `null`: 500, nada persistido, el pago en revisión y nada en el ledger.
+- Reenvío completo: 200 `reconciliation_recovered`, con 2.10 / 49.70 / `txn_bal_1` registrados una sola vez.
+- Nuevo reenvío: 200 `duplicate`, sin cambios.
+
+**Vista previa.** Si falla `docker ps` o `ss`, `down`, `destroy` y `stop-worker` lo tratan como «no verificable» y terminan con error, nunca como «sin contenedores» o «puerto libre». Siguen sin detener procesos ajenos.
 

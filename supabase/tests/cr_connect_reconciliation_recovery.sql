@@ -88,10 +88,10 @@ select ok((select provider_balance_transaction_id is null and actual_provider_fe
 
 -- Incomplete balance data is an error, not a recorded event (a retry can still complete it).
 select throws_ok($$ select public.service_apply_provider_event('stripe_connect','sandbox',false,'evt_rec:balance','charge.balance','acct_rec_A',now(),repeat('a',64),
-  jsonb_build_object('payment_intent_id','pi_rec_1','balance_transaction_id','txn_rec_1','net',49.70)) $$,
+  jsonb_build_object('currency','USD','amount','51.80','payment_intent_id','pi_rec_1','balance_transaction_id','txn_rec_1','net','49.70')) $$,
   '22023', null, 'a balance without the fee is refused');
 select throws_ok($$ select public.service_apply_provider_event('stripe_connect','sandbox',false,'evt_rec:balance','charge.balance','acct_rec_A',now(),repeat('a',64),
-  jsonb_build_object('payment_intent_id','pi_rec_1','fee',2.10,'net',49.70)) $$,
+  jsonb_build_object('currency','USD','amount','51.80','payment_intent_id','pi_rec_1','fee','2.10','net','49.70')) $$,
   '22023', null, 'a balance without its transaction id is refused');
 select is((select count(*)::int from public.payment_provider_events where provider_event_id='evt_rec:balance'), 0,
   'a refused balance leaves no event behind');
@@ -104,17 +104,17 @@ select is(public.service_apply_provider_event('stripe_connect','sandbox',false,'
 select is(public.service_apply_provider_event('stripe_connect','production',true,'evt_rec','payment.succeeded','acct_rec_A',now(),repeat('a',64), '{}'::jsonb),
   'duplicate', 'the same event id in another environment resumes nothing');
 select is(public.service_apply_provider_event('stripe_connect','sandbox',false,'evt_foreign:balance','charge.balance','acct_rec_B',now(),repeat('a',64),
-  jsonb_build_object('payment_intent_id','pi_rec_1','balance_transaction_id','txn_other','fee',9.99,'net',41.81)),
+  jsonb_build_object('currency','USD','amount','51.80','payment_intent_id','pi_rec_1','balance_transaction_id','txn_other','fee','9.99','net','41.81')),
   'rejected', 'a balance from another account never reaches this charge');
 select ok((select provider_balance_transaction_id is null from public.provider_payment_charges where id=(select charge_id from crr_charge)),
   'the charge is untouched by the foreign balance');
 select is(public.service_apply_provider_event('stripe_connect','sandbox',false,'evt_foreign:balance','charge.balance','acct_rec_B',now(),repeat('a',64),
-  jsonb_build_object('payment_intent_id','pi_rec_1','balance_transaction_id','txn_other','fee',9.99,'net',41.81)),
+  jsonb_build_object('currency','USD','amount','51.80','payment_intent_id','pi_rec_1','balance_transaction_id','txn_other','fee','9.99','net','41.81')),
   'rejected', 'the resend of a refused balance stays refused, never a duplicate taken as recorded');
 
 -- 2. Recovery: the balance step finally succeeds (real fee 2.10 against the 1.80 estimated).
 select is(public.service_apply_provider_event('stripe_connect','sandbox',false,'evt_rec:balance','charge.balance','acct_rec_A',now(),repeat('a',64),
-  jsonb_build_object('payment_intent_id','pi_rec_1','balance_transaction_id','txn_rec_1','fee',2.10,'net',49.70)),
+  jsonb_build_object('currency','USD','amount','51.80','payment_intent_id','pi_rec_1','balance_transaction_id','txn_rec_1','fee','2.10','net','49.70')),
   'processed', 'the real fee, net and balance transaction are recorded on retry');
 select is((select provider_balance_transaction_id from public.provider_payment_charges where id=(select charge_id from crr_charge)), 'txn_rec_1',
   'the balance transaction reference is recorded');
@@ -129,10 +129,10 @@ select is((select reconciliation_difference from public.provider_payment_charges
 select is(public.service_apply_provider_event('stripe_connect','sandbox',false,'evt_rec','payment.succeeded','acct_rec_A',now(),repeat('a',64), '{}'::jsonb),
   'duplicate', 'once reconciled, the confirmation is a duplicate');
 select is(public.service_apply_provider_event('stripe_connect','sandbox',false,'evt_rec:balance','charge.balance','acct_rec_A',now(),repeat('a',64),
-  jsonb_build_object('payment_intent_id','pi_rec_1','balance_transaction_id','txn_rec_1','fee',2.10,'net',49.70)),
+  jsonb_build_object('currency','USD','amount','51.80','payment_intent_id','pi_rec_1','balance_transaction_id','txn_rec_1','fee','2.10','net','49.70')),
   'duplicate', 'the balance event is applied once');
 select is(public.service_apply_provider_event('stripe_connect','sandbox',false,'evt_rec_late:balance','charge.balance','acct_rec_A',now(),repeat('a',64),
-  jsonb_build_object('payment_intent_id','pi_rec_1','balance_transaction_id','txn_rec_2','fee',5.00,'net',46.80)),
+  jsonb_build_object('currency','USD','amount','51.80','payment_intent_id','pi_rec_1','balance_transaction_id','txn_rec_2','fee','5.00','net','46.80')),
   'out_of_order', 'a different balance transaction never overwrites the recorded one');
 select ok((select provider_balance_transaction_id = 'txn_rec_1' and actual_provider_fee = 2.10 and net_amount = 49.70
   from public.provider_payment_charges where id=(select charge_id from crr_charge)),

@@ -60,9 +60,6 @@ preview_pids() {
   return 0
 }
 
-port_listeners() {
-  { ss -ltnpH "sport = :$1" 2>/dev/null | grep -o 'pid=[0-9]*' | cut -d= -f2 | sort -u; } || true
-}
 
 # Stops the preview's processes and verifies that its ports are free: TERM to the recorded
 # process groups, then TERM/KILL to whatever still carries the marker (wrangler's workerd can
@@ -97,16 +94,26 @@ stop_processes() {
     echo "AVISO: procesos de la vista previa que no se pudieron detener: ${left//$'\n'/ }." >&2
     busy=1
   fi
+  local listing pids
   for port in ${PORT_API} ${PORT_SITE} ${PORT_APP} ${PORT_ADMIN}; do
+    # If ss itself fails the port cannot be verified: that is not "free".
+    if ! listing="$(ss -ltnpH "sport = :${port}" 2>&1)"; then
+      echo "AVISO: no se pudo verificar el puerto ${port} (ss falló: ${listing//$'\n'/ })." >&2
+      busy=1
+      continue
+    fi
+    [[ -z "${listing}" ]] && continue
     foreign=""
-    for pid in $(port_listeners "${port}"); do is_preview_process "${pid}" || foreign+=" ${pid}"; done
+    pids="$(grep -o 'pid=[0-9]*' <<<"${listing}" | cut -d= -f2 | sort -u || true)"
+    for pid in ${pids}; do is_preview_process "${pid}" || foreign+=" ${pid}"; done
     if [[ -n "${foreign}" ]]; then
       echo "AVISO: el puerto ${port} lo usa otro proceso (pid${foreign}) que no es de la vista previa; no se detiene." >&2
-      busy=1
-    elif ss -ltnH "sport = :${port}" | grep -q .; then
+    elif [[ -z "${pids}" ]]; then
       echo "AVISO: el puerto ${port} sigue ocupado por un proceso que este usuario no puede identificar." >&2
-      busy=1
+    else
+      echo "AVISO: el puerto ${port} sigue ocupado por la vista previa (pid ${pids//$'\n'/ })." >&2
     fi
+    busy=1
   done
   if [[ "${busy}" != 0 ]]; then return 1; fi
   echo "Worker y servidores de la vista previa detenidos; puertos ${PORT_API}, ${PORT_SITE}-${PORT_ADMIN} libres."
@@ -124,7 +131,13 @@ stop_supabase() {
     echo 'AVISO: no se pudo detener el Supabase de la vista previa (ver el mensaje anterior).' >&2
     return 1
   fi
-  left="$(docker ps --format '{{.Names}}' 2>/dev/null | grep '_habitta-preview$' || true)"
+  # If docker ps fails the stop cannot be verified: that is not "no containers".
+  local listing
+  if ! listing="$(docker ps --format '{{.Names}}' 2>&1)"; then
+    echo "AVISO: no se pudo verificar la parada de Supabase (docker ps falló: ${listing//$'\n'/ })." >&2
+    return 1
+  fi
+  left="$(grep '_habitta-preview$' <<<"${listing}" || true)"
   if [[ -n "${left}" ]]; then
     echo "AVISO: contenedores de la vista previa aún en marcha: ${left//$'\n'/, }." >&2
     return 1
