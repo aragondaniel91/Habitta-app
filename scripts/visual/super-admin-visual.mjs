@@ -58,6 +58,14 @@ const customers = [
   ['Villas del Este', 'Villas del Este', 'profesional', 'active', 48],
   ['Condominio Mirador', 'Mirador I', 'esencial', 'active', 36],
   ['Residencias La Castellana', 'Castellana Plaza', 'profesional', 'trialing', 150],
+  // Long names on purpose: selects must never grow past their field (founder review, CR).
+  [
+    'Asociación Civil de Propietarios del Conjunto Residencial Parque Central Torre Tajamar',
+    'Conjunto Residencial Parque Central Torre Tajamar — Edificio Anauco Suites Norte',
+    'comunidad',
+    'active',
+    96,
+  ],
 ].map(([org, condo, plan, status, units], index) => ({
   organization_id: `00000000-0000-4000-8000-00000000000${index + 1}`,
   organization_name: org,
@@ -710,6 +718,27 @@ async function measure(page) {
         if (x > 2 && y > 2) overlaps.push(`${a.className} × ${b.className}`);
       }
     }
+    // Form fields and their controls: a field must not cover its neighbour and a control
+    // (typically a select with a long option) must not grow past its own field.
+    const fields = [
+      ...scope.querySelectorAll('.field, .admin-form label, .field-label, .dialog-fields label'),
+    ].filter((node) => node.getBoundingClientRect().width > 0 && !node.closest('[hidden]'));
+    for (let i = 0; i < fields.length; i += 1) {
+      const ra = fields[i].getBoundingClientRect();
+      for (const control of fields[i].querySelectorAll('input, select, textarea')) {
+        const rc = control.getBoundingClientRect();
+        if (rc.width > 0 && (rc.right > ra.right + 1 || rc.left < ra.left - 1))
+          overlaps.push(`${control.tagName.toLowerCase()}[${control.name}] ⊄ field`);
+      }
+      for (let j = i + 1; j < fields.length; j += 1) {
+        if (fields[i].contains(fields[j]) || fields[j].contains(fields[i])) continue;
+        const rb = fields[j].getBoundingClientRect();
+        const x = Math.min(ra.right, rb.right) - Math.max(ra.left, rb.left);
+        const y = Math.min(ra.bottom, rb.bottom) - Math.max(ra.top, rb.top);
+        if (x > 1 && y > 1)
+          overlaps.push(`field × field (${fields[i].textContent.trim().slice(0, 20)})`);
+      }
+    }
     const dialogOpen = Boolean(document.querySelector('dialog[open]'));
     const clipped = [
       ...document.querySelectorAll(dialogOpen ? 'dialog[open] *' : '.platform-content *'),
@@ -766,6 +795,7 @@ const pages = [
 // Modals opened by clicking a visible control: [name, page, button text].
 const modals = [
   ['billing-issue', '/billing.html', 'Emitir documento', 'Issue document'],
+  ['billing-issue-long', '/billing.html', 'Emitir documento', 'Issue document'],
   ['billing-detail', '/billing.html', 'HB-2026-00003'],
   ['plans-edit', '/plans.html', 'Editar plan', 'Edit plan'],
   ['users-detail', '/users.html', 'owner0@'],
@@ -818,6 +848,18 @@ for (const language of languages) {
         const target = page.getByText(click, { exact: false }).first();
         await target.click();
         await page.waitForTimeout(300);
+        // The longest customer and condominium selected: the founder's case in review.
+        if (name.endsWith('-long')) {
+          const dialog = page.locator('dialog[open]');
+          const customer = dialog.locator('select[name=organization]');
+          const longest = await customer.evaluate(
+            (node) => [...node.options].sort((a, b) => b.text.length - a.text.length)[0].value,
+          );
+          await customer.selectOption(longest);
+          const condo = dialog.locator('select[name=condominium]');
+          await condo.selectOption({ index: (await condo.locator('option').count()) - 1 });
+          await page.waitForTimeout(150);
+        }
       }
       const metrics = await measure(page);
       const file = `${language}-${width}x${height}-${name}.png`;

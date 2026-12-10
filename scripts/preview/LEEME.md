@@ -67,4 +67,5 @@ ssh -L 4180:localhost:4180 -L 4181:localhost:4181 -L 4182:localhost:4182 -L 8787
 ## Detener
 
 - `preview.sh down` detiene la vista previa y conserva los datos.
+- `preview.sh stop-worker` detiene solo el Worker (puerto 8787) y los servidores de la vista previa, sin tocar Supabase. Tanto `down` como `stop-worker` identifican los procesos por la marca `HABITTA_PREVIEW_DIR` que heredan al arrancar, comprueban que los puertos quedan libres y nunca detienen un proceso ajeno: si otro programa ocupa el 8787 lo avisan con su pid.
 - `preview.sh destroy` borra solo los datos sintéticos de la vista previa.

@@ -4,6 +4,7 @@
 #   preview.sh up        prepare and start the preview of the CI-validated candidate
 #   preview.sh status    show state and URLs
 #   preview.sh down      stop everything, keep the preview data
+#   preview.sh stop-worker  stop only the preview's Worker and static servers (frees 8787)
 #   preview.sh destroy   stop everything and delete ONLY the preview's synthetic data
 #
 # Isolation: a brand-new local Supabase (Docker, project habitta-preview), no production
@@ -41,15 +42,69 @@ read_keys() {
   [[ -n "${PV_ANON_KEY}" && -n "${PV_SERVICE_KEY}" ]] || die "Supabase no devolvió sus claves locales."
 }
 
+# Every process the preview starts (node, wrangler, workerd, the static servers) inherits this
+# marker, so `down` can tell them apart from any other Worker or server on the machine and never
+# stops one that is not the preview's.
+PV_MARK="HABITTA_PREVIEW_DIR=${DIR}"
+
+is_preview_process() {
+  local pid="$1"
+  [[ -r "/proc/${pid}/environ" ]] && tr '\0' '\n' < "/proc/${pid}/environ" 2>/dev/null | grep -qxF "${PV_MARK}"
+}
+
+preview_pids() {
+  local pid
+  for pid in $(ls /proc | grep -E '^[0-9]+$'); do
+    if is_preview_process "${pid}"; then echo "${pid}"; fi
+  done
+  return 0
+}
+
+port_listeners() {
+  { ss -ltnpH "sport = :$1" 2>/dev/null | grep -o 'pid=[0-9]*' | cut -d= -f2 | sort -u; } || true
+}
+
+# Stops the preview's processes and verifies that its ports are free: TERM to the recorded
+# process groups, then TERM/KILL to whatever still carries the marker (wrangler's workerd can
+# outlive its parent), and finally checks 8787 and the static ports. A port held by a process
+# without the marker is reported, never killed.
 stop_processes() {
+  local name pidfile pid
   for name in api static; do
-    local pidfile="${RUN}/${name}.pid"
+    pidfile="${RUN}/${name}.pid"
     if [[ -f "${pidfile}" ]]; then
-      local pid; pid="$(cat "${pidfile}")"
-      kill -- "-${pid}" 2>/dev/null || kill "${pid}" 2>/dev/null || true
+      pid="$(cat "${pidfile}")"
+      if [[ "${pid}" =~ ^[0-9]+$ ]] && is_preview_process "${pid}"; then
+        kill -TERM -- "-${pid}" 2>/dev/null || kill -TERM "${pid}" 2>/dev/null || true
+      fi
       rm -f "${pidfile}"
     fi
   done
+  local left i
+  for i in $(seq 1 20); do
+    left="$(preview_pids)"; [[ -z "${left}" ]] && break
+    [[ "${i}" == 10 ]] && kill -TERM ${left} 2>/dev/null
+    sleep 0.5
+  done
+  left="$(preview_pids)"
+  if [[ -n "${left}" ]]; then
+    kill -KILL ${left} 2>/dev/null || true
+    sleep 0.5
+  fi
+  local port busy=0 foreign
+  for port in ${PORT_API} ${PORT_SITE} ${PORT_APP} ${PORT_ADMIN}; do
+    foreign=""
+    for pid in $(port_listeners "${port}"); do is_preview_process "${pid}" || foreign+=" ${pid}"; done
+    if [[ -n "${foreign}" ]]; then
+      echo "AVISO: el puerto ${port} lo usa otro proceso (pid${foreign}) que no es de la vista previa; no se detiene." >&2
+      busy=1
+    elif ss -ltnH "sport = :${port}" | grep -q .; then
+      echo "AVISO: el puerto ${port} sigue ocupado por un proceso que este usuario no puede identificar." >&2
+      busy=1
+    fi
+  done
+  [[ "${busy}" == 0 ]] && echo "Worker y servidores de la vista previa detenidos; puertos ${PORT_API}, ${PORT_SITE}-${PORT_ADMIN} libres."
+  return 0
 }
 
 resolve_candidate() {
@@ -174,9 +229,9 @@ start_services() {
     if [[ -n "${STRIPE_TEST_SECRET_KEY:-}" ]]; then echo "STRIPE_CONNECT_SECRET_KEY=${STRIPE_TEST_SECRET_KEY}"; fi
     if [[ -n "${STRIPE_TEST_CONNECT_WEBHOOK_SECRET:-}" ]]; then echo "STRIPE_CONNECT_WEBHOOK_SECRET=${STRIPE_TEST_CONNECT_WEBHOOK_SECRET}"; fi
   } > "${SRC}/apps/api/.dev.vars"; chmod 600 "${SRC}/apps/api/.dev.vars"
-  (cd "${SRC}" && setsid nohup node "${KIT}/preview-worker.mjs" "${SRC}/apps/api/.dev.vars" 0.0.0.0 "${PORT_API}" \
+  (cd "${SRC}" && env "${PV_MARK}" setsid nohup node "${KIT}/preview-worker.mjs" "${SRC}/apps/api/.dev.vars" 0.0.0.0 "${PORT_API}" \
      > "${LOGS}/api.log" 2>&1 & echo $! > "${RUN}/api.pid")
-  (setsid nohup node "${KIT}/serve.mjs" \
+  (env "${PV_MARK}" setsid nohup node "${KIT}/serve.mjs" \
      "${SRC}/apps/site:${PORT_SITE}:site" "${SRC}/apps/web/dist:${PORT_APP}:spa" "${SRC}/apps/platform-admin:${PORT_ADMIN}:static" \
      > "${LOGS}/static.log" 2>&1 & echo $! > "${RUN}/static.pid")
   for i in $(seq 1 90); do
@@ -244,9 +299,11 @@ case "${1:-}" in
     [[ -f "${DIR}/ACCESO.txt" ]] && cat "${DIR}/ACCESO.txt" ;;
   down)
     stop_processes; (cd "${SRC}" && ${SUPABASE_CLI} stop) || true; echo 'Vista previa detenida; los datos se conservan.' ;;
+  stop-worker)
+    stop_processes ;;
   destroy)
     stop_processes; (cd "${SRC}" && ${SUPABASE_CLI} stop --no-backup) || true
     rm -f "${RUN}/seeded" "${RUN}/supabase.env" "${RUN}/password" "${DIR}/ACCESO.txt"
     echo 'Vista previa detenida y sus datos sintéticos borrados. Producción no se toca.' ;;
-  *) echo "uso: $0 up|status|down|destroy" >&2; exit 2 ;;
+  *) echo "uso: $0 up|status|down|stop-worker|destroy" >&2; exit 2 ;;
 esac
