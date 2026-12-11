@@ -52,6 +52,9 @@ import { receivablesC2Routes } from './receivables-c2-routes';
 import { unitsDirectoryRoutes } from './units-directory-routes';
 import { c3RolesRoutes } from './c3-roles-routes';
 import { tenancyRoutes } from './tenancy-routes';
+import { paymentProviderRoutes } from './payment-provider-routes';
+import { legalRoutes } from './legal-routes';
+import { platformUserRoutes } from './platform-user-routes';
 import { withinRateLimit } from './http-security';
 import { attachPaymentActorNames } from './payment-actor-names';
 import { attachPaymentChargeConceptNames } from './payment-charge-concepts';
@@ -93,6 +96,8 @@ app.use('/v1/*', async (c, n) => {
 app.route('/', tenancyRoutes);
 app.route('/v1/condominiums', adminInvitationRoutes);
 app.route('/v1/platform', customerInvitationRoutes);
+app.route('/v1/platform', platformUserRoutes);
+app.route('/v1/legal', legalRoutes);
 app.route('/v1/condominiums', operationsRoutes);
 app.route('/v1/condominiums', importRoutes);
 app.route('/v1/condominiums', privateDocumentRoutes);
@@ -104,6 +109,8 @@ app.route('/v1/condominiums', recurringDuesRoutes);
 app.route('/v1/condominiums', receivablesC2Routes);
 app.route('/v1/condominiums', unitsDirectoryRoutes);
 app.route('/v1/condominiums', c3RolesRoutes);
+// Commercial Readiness CR-P: condominium payment providers (Stripe Connect direct charges).
+app.route('/v1/condominiums', paymentProviderRoutes);
 registerPaymentAgreementRoutes(app.basePath('/v1/condominiums'));
 const rest = (
   c: Context<{ Bindings: Bindings; Variables: Variables }>,

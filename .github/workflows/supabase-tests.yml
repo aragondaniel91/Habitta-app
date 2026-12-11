@@ -153,6 +153,25 @@ jobs:
             bash scripts/pre-launch-production-reset.sh 2>&1 | tee reset-rehearsal.log
           grep -q 'All verifications passed.' reset-rehearsal.log
 
+      # Commercial Readiness (Codex NO-GO on 09116695, F4): the same Stripe Connect event delivered
+      # twice at once, with two real sessions. Runs last, on synthetic data of its own.
+      - name: Run Stripe Connect reconciliation concurrency with two real sessions
+        if: ${{ !cancelled() && steps.scope.outputs.relevant == 'true' }}
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: '54322'
+          PGUSER: postgres
+          PGPASSWORD: postgres
+          PGDATABASE: postgres
+        run: |
+          set -o pipefail
+          if bash supabase/tests/cr_connect_reconciliation_concurrency.sh 2>&1 | tee cr-reconciliation-concurrency.log; then
+            echo "::notice title=cr-reconciliation-concurrency.log::$(grep -E '^ok|CR ' cr-reconciliation-concurrency.log | sed ':a;N;$!ba;s/\n/%0A/g')"
+          else
+            echo "::error title=cr-reconciliation-concurrency.log::$(tail -n 60 cr-reconciliation-concurrency.log | sed ':a;N;$!ba;s/\n/%0A/g')"
+            exit 1
+          fi
+
       - name: Upload Supabase logs
         if: always() && steps.scope.outputs.relevant == 'true'
         uses: actions/upload-artifact@v4
@@ -168,6 +187,7 @@ jobs:
             c3-rollback-success.log
             c3-rollback-refusal.log
             reset-rehearsal.log
+            cr-reconciliation-concurrency.log
           if-no-files-found: ignore
 
       - name: Stop local Supabase services

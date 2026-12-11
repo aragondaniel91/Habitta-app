@@ -15,6 +15,12 @@ export type NotificationBindings = {
   BILLING_PROVIDER?: string;
   STRIPE_SECRET_KEY?: string;
   STRIPE_WEBHOOK_SECRET?: string;
+  /** Habitta Connect (condominium payments), separate from SaaS billing (STR-05). */
+  STRIPE_CONNECT_SECRET_KEY?: string;
+  STRIPE_CONNECT_WEBHOOK_SECRET?: string;
+  STRIPE_CONNECT_API_VERSION?: string;
+  /** CR-B: absent means 'off'. Production ships without it. */
+  LEGAL_ACCEPTANCE_MODE?: string;
   PAYMENT_PROOFS: R2Bucket;
   NOTIFICATION_QUEUE: Queue<NotificationQueueMessage>;
   /**

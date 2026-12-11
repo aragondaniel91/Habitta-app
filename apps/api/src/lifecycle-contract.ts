@@ -486,6 +486,44 @@ export const LIFECYCLE_CONTRACT: readonly LifecycleEntity[] = [
     create: '/v1/condominiums/:id/request-categories',
     classification: 'configuration',
     correction: '/v1/condominiums/:id/request-categories/:categoryId',
+  }, // Commercial Readiness (CR-B, CR-D, CR-P).
+  {
+    module: 'payments',
+    entity: 'payment provider connection',
+    create: '/:id/payment-providers/stripe/onboarding',
+    classification: 'lifecycle',
+    // Disabling or replacing keeps the connection and its charges as history (STR-01).
+    correction: '/:id/payment-providers/:connectionId/disable',
+  },
+  {
+    module: 'payments',
+    entity: 'provider card payment method',
+    create: '/:id/payment-providers/:connectionId/payment-methods',
+    classification: 'configuration',
+    correction: '/:id/payment-providers/:connectionId/disable',
+  },
+  {
+    module: 'payments',
+    entity: 'provider charge',
+    create: '/:id/payments/:paymentId/provider-checkout',
+    classification: 'history',
+    // A confirmed charge is corrected by the provider refund plus the existing audited reversal.
+    correction: '/v1/condominiums/:id/payments/:paymentId/reverse',
+  },
+  {
+    module: 'platform',
+    entity: 'legal acceptance',
+    create: '/acceptances',
+    classification: 'history',
+    // Evidence is never edited; a new document version asks for a new acceptance.
+    correction: 'supersede:accept_legal_documents',
+  },
+  {
+    module: 'platform',
+    entity: 'website demo request',
+    create: '/v1/demo-requests',
+    classification: 'lifecycle',
+    correction: 'rpc:platform_update_support_request',
   },
 ];
 

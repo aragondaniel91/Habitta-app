@@ -60,22 +60,7 @@ DB_URL='postgresql://postgres:postgres@127.0.0.1:54322/postgres'
 # Every local service the suite uses answers, or the run stops here with the one that did not.
 # This waits for readiness after a container restart; it never repeats a reset or a test.
 wait_for_services() {
-  local name url key
-  for check in \
-    "rest|${E2E_SUPABASE_URL}/rest/v1/|${E2E_SUPABASE_ANON_KEY}" \
-    "auth|${E2E_SUPABASE_URL}/auth/v1/health|${E2E_SUPABASE_ANON_KEY}" \
-    "storage|${E2E_SUPABASE_URL}/storage/v1/bucket|${SUPABASE_SERVICE_ROLE_KEY}"; do
-    IFS='|' read -r name url key <<< "${check}"
-    for _ in $(seq 1 90); do
-      if curl -fsS -o /dev/null --max-time 5 -H "apikey: ${key}" -H "Authorization: Bearer ${key}" "${url}"; then
-        echo "local ${name} ready"
-        continue 2
-      fi
-      sleep 2
-    done
-    echo "::error title=Base suite::local ${name} not ready after 180 s (${url})"
-    exit 1
-  done
+  bash "${HEAD_ROOT}/e2e/scripts/wait-for-local-supabase.sh" 'Base suite'
 }
 
 # The applied migrations must be exactly this branch's files: the base code runs on the new

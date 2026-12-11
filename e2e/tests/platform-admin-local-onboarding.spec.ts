@@ -189,7 +189,7 @@ test('renders Customer 360 and Comercial content with their cross-navigation lin
   await expect(page.getByText('Customer 360', { exact: true })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Condominio Aurora' })).toBeVisible();
   await expect(page.getByText('Aurora Central', { exact: true })).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Onboarding' })).toHaveAttribute(
+  await expect(page.getByRole('link', { name: 'Altas' })).toHaveAttribute(
     'href',
     '/onboarding.html',
   );

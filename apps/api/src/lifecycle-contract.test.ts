@@ -38,6 +38,13 @@ const webSources = readdirSync(webDirectory, { recursive: true, encoding: 'utf8'
   })
   .join('\n');
 
+// The Super Admin console (apps/platform-admin) also calls Supabase functions directly.
+const platformAdminDirectory = fileURLToPath(new URL('../../platform-admin/', import.meta.url));
+const platformAdminSources = readdirSync(platformAdminDirectory)
+  .filter((name) => name.endsWith('.js') && !name.includes('.test.'))
+  .map((name) => readFileSync(`${platformAdminDirectory}${name}`, 'utf8'))
+  .join('\n');
+
 const functionExists = (name: string) =>
   new RegExp(`create (or replace )?function public\\.${name}\\b`).test(migrations);
 
@@ -45,7 +52,10 @@ const functionExists = (name: string) =>
 const correctionIsReachable = (correction: string) => {
   if (correction.startsWith('rpc:')) {
     const name = correction.slice(4);
-    return functionExists(name) && webSources.includes(`'${name}'`);
+    return (
+      functionExists(name) &&
+      (webSources.includes(`'${name}'`) || platformAdminSources.includes(`'${name}'`))
+    );
   }
   if (correction.startsWith('supersede:')) return functionExists(correction.slice(10));
   return routeExists(correction, ['patch', 'put', 'post']);
@@ -58,6 +68,12 @@ const correctionIsReachable = (correction: string) => {
  */
 const ACTION_SUFFIXES = [
   'accept',
+  // Commercial Readiness actions on existing records, not creates.
+  'disable',
+  'reactivate',
+  'recovery',
+  'suspend',
+  'sync',
   'account',
   'acknowledge',
   'action-items',
