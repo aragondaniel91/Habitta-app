@@ -25,6 +25,15 @@ Rama `feat/website-marketing`, basada en el candidato validado `bf3189516c919571
   bucket `website-assets` (PNG/JPG/WebP, 2 MB, escritura solo de administradores de plataforma).
 - Cada guardado, publicación, programación, cancelación, restauración y cambio de promoción queda en
   `platform_admin_audit_events` con su autor.
+- Un único cálculo monetario: `habitta_internal.commercial_offer_period_amount` aplica el descuento
+  (porcentual con redondeo decimal a centavos, o fijo sin bajar de cero). Lo usan el checkout, y por
+  tanto el consentimiento, y el catálogo público, que publica el precio promocional de cada plan y
+  periodo elegible. El sitio muestra ese importe y nunca lo calcula.
+- Si la promoción cambia entre lo mostrado y la confirmación, el consentimiento con la huella
+  anterior se rechaza y la app vuelve a mostrar el importe actualizado antes de pedir otra vez la
+  aceptación (mecanismo HAB-435, sin cambios).
+- El contenido sin `locales.es` como objeto (ausente, nulo o de otro tipo) se rechaza al guardar,
+  publicar, programar y restaurar. El inglés sigue siendo opcional.
 - Una promoción ya canjeada fija su código, descuento y duración. Crear, editar o desactivar una
   promoción nunca cambia contratos ni precios existentes (`subscription_terms` y los ajustes ya
   registrados no se tocan).
@@ -56,11 +65,41 @@ migración en cualquier entorno la aplica en producción, incluido el bucket pú
 `website-assets`. Es aditiva (sin borrados ni cambios de datos existentes), pero requiere la misma
 autorización que un despliegue a producción.
 
-1. Migración `20261212120000_wm_website_marketing.sql` (crea el bucket `website-assets`).
+1. Migraciones `20261212120000_wm_website_marketing.sql` (crea el bucket `website-assets`) y
+   `20261212130000_wm_monetary_cms_integrity.sql` (cálculo monetario único e integridad del CMS).
 2. Worker (`/public/v1/website` y campaña en `/public/v1/demo-requests`).
 3. Super Admin (`website.html`) y sitio (`site.js`, `site-i18n.js`, CSP).
 4. Web app (código promocional desde el enlace del sitio y duración de prueba en vivo).
 
 El sitio es compatible hacia atrás: sin el endpoint nuevo usa `/public/v1/plans` y su texto estático.
+
+## Correctivo tras la revisión de Codex (`mem_MfMjyFYFtCoT`, sobre `5606c0ab`)
+
+1. **Consistencia monetaria.** Con USD 4.52 y 12.5 % el sitio anunciaba 3.95 (redondeo en coma
+   flotante) y el checkout registraba 3.96 (redondeo decimal). Ahora ambos salen de la misma función
+   SQL. La fórmula del checkout no cambia, así que ningún importe, huella de términos ni contrato
+   existente se altera. Reproducido sobre `5606c0ab` con
+   `apps/web/src/wm-site-promotional-price.dom.test.ts` (muestra 3.95) y corregido en este candidato.
+2. **Integridad del CMS.** El validador comparaba `jsonb_typeof(...) <> 'object'`, que es NULL cuando
+   falta `locales` o `locales.es`, y omitía la comprobación. Ahora usa `is distinct from`.
+
+La migración correctiva es nueva; `20261212120000` no se modifica. Pruebas:
+`supabase/tests/wm_monetary_cms_integrity.sql` (redondeo, descuentos decimales y fijos, importe cero,
+igualdad exacta sitio/checkout, cambio de condiciones antes del consentimiento y estructuras de
+contenido incompletas o de tipo incorrecto en los cuatro caminos de escritura).
+
+## Estado de aceptación
+
+- Aceptación visual: comunicada por el fundador tras revisar la vista previa aislada de `df027d6f`.
+- CI sobre `5606c0ab`: cuatro workflows y seis jobs en verde (reportado por el fundador).
+- Este correctivo requiere CI nuevo y la revalidación focalizada de Codex.
+
+## Limitaciones operativas
+
+- La vista previa aislada (`scripts/preview`) solo acepta imágenes subidas con `PREVIEW_HOST=localhost`
+  (túnel SSH): la base rechaza direcciones `http://` que no sean locales.
+- La contratación de la vista previa usa el proveedor de cobro simulado; Stripe está apagado.
+- El ajuste manual de ofertas desde Super Admin (`platform_apply_commercial_offer`, HAB-424) conserva
+  su propia fórmula, idéntica a la compartida; no forma parte del sitio ni del checkout.
 
 Los documentos legales definitivos y Stripe real siguen desactivados; este trabajo no los toca.

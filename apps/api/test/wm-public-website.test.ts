@@ -38,6 +38,7 @@ const catalog = {
       eligible_billing_periods: ['monthly'],
       label_es: '20% los primeros 3 meses',
       label_en: null,
+      prices: [{ plan_code: 'esencial', billing_period: 'monthly', amount: 23.2 }],
     },
   ],
 };
@@ -128,6 +129,21 @@ describe('Website & Marketing public website API', () => {
       get_published_website_content_v1: () => json(live),
     });
     expect((await request('/public/v1/website')).status).toBe(503);
+
+    // The promotional price is the database's; a promotion without it, or with an impossible
+    // amount, is never passed on for the site to compute or show.
+    const [promotion] = catalog.promotions;
+    for (const prices of [
+      undefined,
+      [{ plan_code: 'esencial', billing_period: 'monthly', amount: -1 }],
+    ]) {
+      stubRpc({
+        get_public_commercial_catalog_v1: () =>
+          json({ ...catalog, promotions: [{ ...promotion, prices }] }),
+        get_published_website_content_v1: () => json(live),
+      });
+      expect((await request('/public/v1/website')).status).toBe(503);
+    }
   });
 
   it('admits the website origin on this read only', () => {

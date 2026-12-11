@@ -41,6 +41,14 @@ const promotionSchema = z.object({
   eligible_billing_periods: z.array(z.enum(['monthly', 'annual'])).nullable(),
   label_es: z.string().min(1),
   label_en: z.string().nullable(),
+  // Computed by the database with the checkout's own discount function.
+  prices: z.array(
+    z.object({
+      plan_code: z.string().min(1),
+      billing_period: z.enum(['monthly', 'annual']),
+      amount: z.number().nonnegative(),
+    }),
+  ),
 });
 
 const catalogSchema = z.object({

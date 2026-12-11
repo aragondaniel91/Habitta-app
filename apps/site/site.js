@@ -591,10 +591,15 @@ const promotionFor = (plan, period) =>
             promotion.eligible_billing_periods.includes(period)),
       ) ?? null);
 
-const discounted = (price, promotion) =>
-  promotion.kind === 'percentage'
-    ? Math.round(price * (1 - promotion.percentage_off / 100) * 100) / 100
-    : Math.max(Math.round((price - promotion.fixed_amount) * 100) / 100, 0);
+// The promotional price comes from the catalogue, computed by the same database function the
+// checkout uses. The site never derives an amount itself (binary floating point once showed
+// USD 3.95 where the checkout charged 3.96), and shows no price it was not given.
+const promotionalAmount = (plan, period, promotion) => {
+  const entry = (promotion.prices ?? []).find(
+    (price) => price.plan_code === plan.code && price.billing_period === period,
+  );
+  return typeof entry?.amount === 'number' ? entry.amount : null;
+};
 
 const buildPricingControls = () => {
   if (!pricingSection || !pricingGrid) return null;
@@ -711,7 +716,8 @@ const renderPlan = (plan, period) => {
   article.append(priceRow);
 
   const promotion = promotionFor(plan, period);
-  if (promotion) {
+  const promotionPrice = promotion ? promotionalAmount(plan, period, promotion) : null;
+  if (promotion && promotionPrice !== null) {
     const box = document.createElement('div');
     box.className = 'plan-promotion';
     const label =
@@ -725,7 +731,7 @@ const renderPlan = (plan, period) => {
       box,
       'p',
       'plan-promotion-price',
-      ui().promoLine(promotion.code, formatUsd(discounted(price, promotion)), unit, span),
+      ui().promoLine(promotion.code, formatUsd(promotionPrice), unit, span),
     );
     article.append(box);
   }
