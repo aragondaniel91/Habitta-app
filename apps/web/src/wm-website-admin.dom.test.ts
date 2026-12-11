@@ -280,6 +280,23 @@ describe('Website y marketing', () => {
     expect(text()).toContain('Versión v2 publicada.');
   });
 
+  it('warns before publishing now that a pending schedule will replace it later', async () => {
+    const scheduled = {
+      ...liveVersion,
+      id: 'v9',
+      version_number: 9,
+      status: 'scheduled',
+      published_at: '2099-01-01T10:00:00Z',
+    };
+    overview = { ...overview, scheduled: [scheduled], history: [scheduled, liveVersion] };
+    await loadPage();
+    button('Publicar…').click();
+    await settle();
+    expect(document.querySelector('dialog[open]')?.textContent).toContain(
+      'Hay publicaciones programadas (v9',
+    );
+  });
+
   it('schedules a publication for a future date', async () => {
     await loadPage();
     button('Publicar…').click();

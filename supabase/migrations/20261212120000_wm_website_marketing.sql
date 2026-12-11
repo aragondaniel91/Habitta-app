@@ -182,7 +182,9 @@ begin
     raise exception using errcode = '22023', message = 'promotion value is out of range';
   end if;
   -- Contracts are in USD; a fixed discount in another currency could never be redeemed.
-  if normalized_kind = 'fixed' and offer_currency <> 'USD' then
+  if normalized_kind = 'fixed' and offer_currency <> 'USD'
+     and not exists (select 1 from public.commercial_offers o
+                     where o.id = offer_id and o.kind = 'fixed' and o.currency = offer_currency) then
     raise exception using errcode = '22023', message = 'fixed promotions must use the contract currency USD';
   end if;
   if plan_codes is not null and exists (
@@ -672,9 +674,12 @@ begin
       exit;
     end if;
   end loop;
-  for value in select v from pg_catalog.jsonb_path_query(p_content, 'lax $.**.href') v loop
+  -- Every link key (href, link_href). An empty link keeps the site's original target.
+  for value in select v from pg_catalog.jsonb_path_query(p_content, 'lax $.**.href') v
+               union all
+               select v from pg_catalog.jsonb_path_query(p_content, 'lax $.**.link_href') v loop
     if pg_catalog.jsonb_typeof(value) <> 'string'
-       or (value #>> '{}') !~ '^(https://[^\s"<>\\]+|/[^\s"<>\\]*|#[A-Za-z0-9_-]*|mailto:[^\s"<>\\]+|tel:\+?[0-9 ()-]{5,30})$' then
+       or (value #>> '{}') <> '' and (value #>> '{}') !~ '^(https://[^\s"<>\\]+|/[^\s"<>\\]*|#[A-Za-z0-9_-]*|mailto:[^\s"<>\\]+|tel:\+?[0-9 ()-]{5,30})$' then
       problems := array_append(problems, format('link not allowed: %s', left(value #>> '{}', 80)));
     end if;
   end loop;

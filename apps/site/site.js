@@ -215,6 +215,15 @@ const MANAGED = {
   contact: '#contacto',
 };
 const snapshots = new Map();
+// Static mail links outside the managed sections: remember their original target so a content or
+// language change can always start from it.
+const salesLinks = [...document.querySelectorAll('a[href^="mailto:hola@mihabitta.com"]')].map(
+  (link) => ({
+    link,
+    href: link.getAttribute('href'),
+    text: link.textContent,
+  }),
+);
 for (const [key, selector] of Object.entries(MANAGED)) {
   const element = document.querySelector(selector);
   if (element) snapshots.set(key, { element, html: element.innerHTML });
@@ -297,6 +306,11 @@ function restoreManaged() {
   document.querySelector('.product-composition')?.removeAttribute('hidden');
   document.querySelector('.site-banner')?.remove();
   document.querySelector('.contact-phone')?.remove();
+  for (const { link, href: original, text: label } of salesLinks) {
+    if (!link.isConnected) continue;
+    link.setAttribute('href', original);
+    link.textContent = label;
+  }
 }
 
 function applyContent(locale) {
@@ -566,12 +580,16 @@ const selfServiceSignupUrl = (planCode, period, promotionCode) => {
   return url.toString();
 };
 
+// Promotions are redeemed at the self-service checkout, so only plans contracted that way show one.
 const promotionFor = (plan, period) =>
-  (site.catalog?.promotions ?? []).find(
-    (promotion) =>
-      (!promotion.eligible_plan_codes || promotion.eligible_plan_codes.includes(plan.code)) &&
-      (!promotion.eligible_billing_periods || promotion.eligible_billing_periods.includes(period)),
-  ) ?? null;
+  !isSelfService(plan)
+    ? null
+    : ((site.catalog?.promotions ?? []).find(
+        (promotion) =>
+          (!promotion.eligible_plan_codes || promotion.eligible_plan_codes.includes(plan.code)) &&
+          (!promotion.eligible_billing_periods ||
+            promotion.eligible_billing_periods.includes(period)),
+      ) ?? null);
 
 const discounted = (price, promotion) =>
   promotion.kind === 'percentage'
@@ -866,6 +884,12 @@ function renderSite(lang) {
   applyContent(site.content?.locales?.[lang] ?? null);
   renderLanguageToggle();
   localizePricingControls(pricingControls);
+  // The static FAQ states the trial length; keep it equal to the configured one.
+  if (site.catalog?.trialDays) {
+    document.querySelectorAll('[data-trial-days]').forEach((element) => {
+      element.textContent = String(site.catalog.trialDays);
+    });
+  }
   if (site.catalog?.plans) renderCatalog();
   else if (pricingControls?.status.classList.contains('is-error'))
     renderCatalogUnavailable(pricingControls.status);

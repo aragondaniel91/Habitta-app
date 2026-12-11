@@ -158,6 +158,29 @@ describe('Website & Marketing public website API', () => {
       body: JSON.stringify({ name: 'Ana Pérez', email: 'ana@example.com', campaign: '<b>x</b>' }),
     });
     expect(response.status).toBe(200);
-    expect(bodies[0]).toMatchObject({ p_contact_email: 'ana@example.com', p_campaign: null });
+    expect(bodies[0]).toMatchObject({ p_contact_email: 'ana@example.com' });
+    expect(bodies[0]).not.toHaveProperty('p_campaign');
+
+    const long = await request('/public/v1/demo-requests', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Luis Pérez',
+        email: 'luis@example.com',
+        campaign: 'x'.repeat(300),
+      }),
+    });
+    expect(long.status).toBe(200);
+    const tagged = await request('/public/v1/demo-requests', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Eva Pérez',
+        email: 'eva@example.com',
+        campaign: 'verano-2027',
+      }),
+    });
+    expect(tagged.status).toBe(200);
+    expect(bodies[2]).toMatchObject({ p_campaign: 'verano-2027' });
   });
 });

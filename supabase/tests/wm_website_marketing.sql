@@ -1,7 +1,7 @@
 -- Website & Marketing: promotions (HAB-424 offers with eligibility, editing and activation),
 -- the versioned website CMS (draft, publication, schedule, history, restore) and the public reads.
 begin;
-select plan(57);
+select plan(60);
 
 insert into auth.users(id,instance_id,aud,role,email,encrypted_password,created_at,updated_at) values
 ('5e000000-0000-4000-8000-000000000001','00000000-0000-0000-0000-000000000000','authenticated','authenticated','platform@wm.test','x',now(),now()),
@@ -75,6 +75,12 @@ select throws_ok($$ select public.platform_save_promotion_v1('{"code":"WMWEB","k
   '22023', null, 'a promotion shown on the website needs a label');
 select throws_ok($$ select public.platform_save_promotion_v1('{"code":"WMPCT","kind":"percentage","value":120}') $$,
   '22023', 'promotion value is out of range', 'a percentage above 100 is refused');
+reset role;
+insert into public.commercial_offers(id,code,kind,fixed_amount,currency,duration_months,created_by)
+values ('5e400000-0000-4000-8000-000000000001','WMLEGADOMXN','fixed',100,'MXN',1,'5e000000-0000-4000-8000-000000000001');
+set local role authenticated;
+select is(public.platform_save_promotion_v1('{"id":"5e400000-0000-4000-8000-000000000001","code":"WMLEGADOMXN","kind":"fixed","value":100,"currency":"MXN","duration_months":1,"max_redemptions":5}')->>'currency',
+  'MXN', 'an older fixed offer keeps its own currency when edited');
 select ok(exists (select 1 from public.platform_list_audit_events('commercial_offer', null, 50, null) where action = 'promotions.created'),
   'promotion changes are audited');
 
@@ -139,6 +145,13 @@ select throws_ok($$ select public.platform_save_website_draft_v1('{"locales":{"e
   '22023', null, 'content without schema is refused');
 select throws_ok($$ select public.platform_save_website_draft_v1('{"schema":1,"locales":{"es":{"hero":{"primary_cta":{"label":"x","href":"javascript:alert(1)"}}}}}'::jsonb) $$,
   '22023', null, 'a javascript: link is refused');
+select throws_ok($$ select public.platform_save_website_draft_v1('{"schema":1,"locales":{"es":{"banner":{"enabled":true,"text":"x","link_href":"javascript:alert(1)"}}}}'::jsonb) $$,
+  '22023', null, 'the banner link is validated too');
+reset role;
+select is(habitta_internal.website_content_problems('{"schema":1,"locales":{"es":{"hero":{"primary_cta":{"label":"","href":""}}}}}'::jsonb),
+  '{}'::text[], 'an empty link keeps the original target and is accepted');
+set local role authenticated;
+select set_config('request.jwt.claim.sub','5e000000-0000-4000-8000-000000000001',true);
 select throws_ok($$ select public.platform_save_website_draft_v1('{"schema":1,"locales":{"es":{"hero":{"image":{"src":"https://evil.example/x.png"}}}}}'::jsonb) $$,
   '22023', null, 'a foreign image is refused');
 select throws_ok($$ select public.platform_save_website_draft_v1('{"schema":1,"locales":{"es":{},"fr":{}}}'::jsonb) $$,

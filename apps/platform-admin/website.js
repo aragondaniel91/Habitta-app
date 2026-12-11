@@ -129,6 +129,8 @@
       'web.publish.ok': 'Versión {version} publicada.',
       'web.publish.scheduled': 'Versión {version} programada para el {date}.',
       'web.publish.past': 'Elige una fecha futura.',
+      'web.publish.pending':
+        'Hay publicaciones programadas ({list}). Cuando llegue su hora reemplazarán a esta versión; cancélalas en Publicación si ya no deben salir.',
       'web.history.live': 'Versión en el sitio',
       'web.history.scheduled': 'Publicaciones programadas',
       'web.history.title': 'Historial de versiones',
@@ -341,6 +343,8 @@
       'web.publish.ok': 'Version {version} published.',
       'web.publish.scheduled': 'Version {version} scheduled for {date}.',
       'web.publish.past': 'Choose a future date.',
+      'web.publish.pending':
+        'There are scheduled publications ({list}). When their time comes they will replace this version; cancel them in Publishing if they should no longer go out.',
       'web.history.live': 'Version on the website',
       'web.history.scheduled': 'Scheduled publications',
       'web.history.title': 'Version history',
@@ -1366,6 +1370,17 @@
       title: t('web.publish.title'),
       subtitle: t('web.publish.subtitle'),
       body: [
+        state.overview?.scheduled?.length
+          ? el('p', {
+              class: 'notice notice--warning',
+              style: 'margin-bottom:1rem',
+              text: t('web.publish.pending', {
+                list: state.overview.scheduled
+                  .map((row) => `v${row.version_number} · ${A.formatDate(row.published_at, true)}`)
+                  .join(', '),
+              }),
+            })
+          : null,
         el('div', { class: 'inline-actions', style: 'margin-bottom:1rem' }, [
           el('button', {
             class: 'secondary-button button-sm',
@@ -1817,7 +1832,7 @@
             code: (row && locked ? row.code : code.value).trim().toUpperCase(),
             kind: locked ? row.kind : kind.value,
             value: Number(locked ? (row.percentage_off ?? row.fixed_amount) : value.value),
-            currency: 'USD',
+            currency: row?.kind === 'fixed' && row.currency ? row.currency : 'USD',
             duration_months: Number(locked ? row.duration_months : duration.value),
             valid_from: from.value,
             valid_until: until.value || null,

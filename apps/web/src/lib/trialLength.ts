@@ -24,13 +24,18 @@ export function loadPublicTrialDays(): Promise<number> {
   const client = supabase;
   if (!client || typeof client.rpc !== 'function') return Promise.resolve(DEFAULT_TRIAL_DAYS);
   pending ??= new Promise<number>((resolve) => {
-    try {
-      Promise.resolve(client.rpc('get_public_commercial_catalog_v1')).then(
-        ({ data, error }) => resolve(error ? DEFAULT_TRIAL_DAYS : parseTrialDays(data)),
-        () => resolve(DEFAULT_TRIAL_DAYS),
-      );
-    } catch {
+    // A failed load is not cached: the next component to ask tries again.
+    const fallback = () => {
+      pending = null;
       resolve(DEFAULT_TRIAL_DAYS);
+    };
+    try {
+      Promise.resolve(client.rpc('get_public_commercial_catalog_v1')).then(({ data, error }) => {
+        if (error) fallback();
+        else resolve(parseTrialDays(data));
+      }, fallback);
+    } catch {
+      fallback();
     }
   });
   return pending;

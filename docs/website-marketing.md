@@ -51,6 +51,11 @@ Rama `feat/website-marketing`, basada en el candidato validado `bf3189516c919571
 
 ## Orden de despliegue (cuando el fundador lo autorice)
 
+Desarrollo y producción comparten el mismo proyecto Supabase (PROJECT-DECISIONS): aplicar la
+migración en cualquier entorno la aplica en producción, incluido el bucket público
+`website-assets`. Es aditiva (sin borrados ni cambios de datos existentes), pero requiere la misma
+autorización que un despliegue a producción.
+
 1. Migración `20261212120000_wm_website_marketing.sql` (crea el bucket `website-assets`).
 2. Worker (`/public/v1/website` y campaña en `/public/v1/demo-requests`).
 3. Super Admin (`website.html`) y sitio (`site.js`, `site-i18n.js`, CSP).

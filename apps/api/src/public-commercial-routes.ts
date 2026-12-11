@@ -18,12 +18,12 @@ const demoSchema = z.object({
   website: z.string().max(0).optional().or(z.literal('')),
   // Website & Marketing: the campaign that brought the prospect (utm_campaign or a promotion
   // code). A malformed tag is dropped instead of losing the request.
-  campaign: z.string().max(200).optional(),
+  campaign: z.unknown().optional(),
 });
 
 const CAMPAIGN_PATTERN = /^[A-Za-z0-9 _.:/-]{1,120}$/;
-export const demoCampaignTag = (value: string | undefined) => {
-  const trimmed = value?.trim() ?? '';
+export const demoCampaignTag = (value: unknown) => {
+  const trimmed = typeof value === 'string' ? value.trim() : '';
   return CAMPAIGN_PATTERN.test(trimmed) ? trimmed : null;
 };
 
@@ -38,6 +38,7 @@ publicCommercialRoutes.post('/v1/demo-requests', async (c) => {
   if (!parsed.success) return c.json({ error: 'invalid_request' }, 400);
   const input = parsed.data;
   if (input.website) return c.json({ received: true });
+  const campaign = demoCampaignTag(input.campaign);
   const response = await fetch(`${c.env.SUPABASE_URL}/rest/v1/rpc/submit_demo_request`, {
     method: 'POST',
     headers: {
@@ -52,7 +53,8 @@ publicCommercialRoutes.post('/v1/demo-requests', async (c) => {
       p_company_name: input.company || null,
       p_unit_count_estimate: input.units ?? null,
       p_message: input.message || null,
-      p_campaign: demoCampaignTag(input.campaign),
+      // Sent only when present, so the form keeps working against the previous 6-argument RPC.
+      ...(campaign ? { p_campaign: campaign } : {}),
     }),
   });
   if (response.status === 429 || !response.ok) {
