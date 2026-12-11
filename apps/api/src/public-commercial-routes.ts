@@ -16,7 +16,16 @@ const demoSchema = z.object({
   message: z.string().trim().max(2000).optional().or(z.literal('')),
   // Honeypot: real people leave it empty.
   website: z.string().max(0).optional().or(z.literal('')),
+  // Website & Marketing: the campaign that brought the prospect (utm_campaign or a promotion
+  // code). A malformed tag is dropped instead of losing the request.
+  campaign: z.string().max(200).optional(),
 });
+
+const CAMPAIGN_PATTERN = /^[A-Za-z0-9 _.:/-]{1,120}$/;
+export const demoCampaignTag = (value: string | undefined) => {
+  const trimmed = value?.trim() ?? '';
+  return CAMPAIGN_PATTERN.test(trimmed) ? trimmed : null;
+};
 
 export const publicCommercialRoutes = new Hono<{ Bindings: NotificationBindings }>();
 
@@ -43,6 +52,7 @@ publicCommercialRoutes.post('/v1/demo-requests', async (c) => {
       p_company_name: input.company || null,
       p_unit_count_estimate: input.units ?? null,
       p_message: input.message || null,
+      p_campaign: demoCampaignTag(input.campaign),
     }),
   });
   if (response.status === 429 || !response.ok) {

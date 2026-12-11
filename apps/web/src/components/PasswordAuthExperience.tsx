@@ -12,6 +12,7 @@ import {
   selfServicePlanLabel,
 } from '../lib/selfServiceOnboarding';
 import { getRememberSession, setRememberSession, supabase } from '../supabase';
+import { usePublicTrialDays } from '../lib/trialLength';
 
 type AccessMode = 'sign-in' | 'register' | 'forgot';
 type AuthMessage = { tone: 'error' | 'info' | 'success'; text: string } | null;
@@ -301,6 +302,7 @@ export function SignInGate({
     );
   };
 
+  const trialDays = usePublicTrialDays();
   const title =
     mode === 'sign-in'
       ? 'Bienvenido a Habitta'
@@ -314,7 +316,7 @@ export function SignInGate({
       ? 'Ingresa con el correo y la contraseña de tu cuenta.'
       : mode === 'register'
         ? selfServiceIntent
-          ? 'Crea tu cuenta. Después de confirmar el correo, configuraremos tu primer condominio y activaremos 30 días de prueba.'
+          ? `Crea tu cuenta. Después de confirmar el correo, configuraremos tu primer condominio y activaremos ${trialDays} días de prueba.`
           : 'Empieza con tus datos personales. El condominio se configurará después de confirmar tu correo.'
         : 'Te enviaremos un enlace seguro para crear una contraseña nueva.';
 
@@ -367,7 +369,7 @@ export function SignInGate({
                     ? 'Acceso seguro'
                     : mode === 'register'
                       ? selfServiceIntent
-                        ? '30 días gratis'
+                        ? `${trialDays} días gratis`
                         : 'Nuevo administrador'
                       : 'Recuperación'}
                 </span>

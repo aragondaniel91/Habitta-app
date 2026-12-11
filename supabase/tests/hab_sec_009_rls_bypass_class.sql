@@ -410,7 +410,21 @@ insert into hab571_sd_registry (proname, overloads, anon_allowed, category, reas
   ('prepare_provider_charge', 1, false, 'gate', 'raises unless can_manage_payment_draft for the payment; amounts computed server-side (CR-P)'),
   ('preview_provider_charge', 1, false, 'gate', 'raises unless can_submit_payment or can_review_payments for the payment (CR-P)'),
   ('save_processing_fee_policy', 1, false, 'gate', 'raises unless can_manage_collection_provider_connections for the condominium (CR-P)'),
-  ('submit_demo_request', 1, true, 'self_service', 'public website form: creates only a website sales_demo request, bounded per email (CR-D)');
+  ('submit_demo_request', 1, true, 'self_service', 'public website form: creates only a website sales_demo request, bounded per email (CR-D)'),
+  -- Website & Marketing (20261212120000_wm_website_marketing.sql)
+  ('get_public_commercial_catalog_v1', 1, true, 'public_catalog', 'public by design: public plans, trial length and promotions marked for the website only'),
+  ('get_published_website_content_v1', 1, true, 'public_catalog', 'public by design: only the website content version live now, never drafts or scheduled versions'),
+  ('platform_cancel_website_schedule_v1', 1, false, 'gate', 'raises before acting unless is_platform_admin() (Website & Marketing)'),
+  ('platform_discard_website_draft_v1', 1, false, 'gate', 'raises before acting unless is_platform_admin() (Website & Marketing)'),
+  ('platform_get_website_overview_v1', 1, false, 'gate', 'raises before reading unless is_platform_admin() (Website & Marketing)'),
+  ('platform_get_website_version_v1', 1, false, 'gate', 'raises before reading unless is_platform_admin() (Website & Marketing)'),
+  ('platform_list_promotions_v1', 1, false, 'gate', 'raises before reading unless is_platform_admin() (Website & Marketing)'),
+  ('platform_list_website_prospects_v1', 1, false, 'gate', 'raises before reading unless is_platform_admin() (Website & Marketing)'),
+  ('platform_publish_website_draft_v1', 1, false, 'gate', 'raises before acting unless is_platform_admin() (Website & Marketing)'),
+  ('platform_restore_website_version_v1', 1, false, 'gate', 'raises before acting unless is_platform_admin() (Website & Marketing)'),
+  ('platform_save_promotion_v1', 1, false, 'gate', 'raises before acting unless is_platform_admin() (Website & Marketing)'),
+  ('platform_save_website_draft_v1', 1, false, 'gate', 'raises before acting unless is_platform_admin() (Website & Marketing)'),
+  ('platform_set_promotion_active_v1', 1, false, 'gate', 'raises before acting unless is_platform_admin() (Website & Marketing)');
 
 -- Findings for the whole public schema: unregistered, new overload, or anon reach not approved.
 create function pg_temp.hab571_findings()

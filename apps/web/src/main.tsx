@@ -8,6 +8,7 @@ import { getMyCustomerOnboardingInvitation } from './lib/customerInvitation';
 import { installClientObservability } from './lib/client-observability';
 import { installApiTimingConsole } from './lib/api-timing';
 import { supabase } from './supabase';
+import { browserPromotionStorage, capturePromotionIntent } from './lib/promotionIntent';
 import './styles.css';
 import './auth.css';
 import './password-auth.css';
@@ -106,6 +107,8 @@ function CustomerInvitationEntry({ rawToken }: { rawToken: string }) {
 }
 
 installClientObservability();
+// Website & Marketing: remember a promotion code arriving from mihabitta.com for the checkout.
+capturePromotionIntent(window.location.search, browserPromotionStorage());
 installApiTimingConsole();
 
 const residentToken = residentInvitationToken(window.location.pathname);

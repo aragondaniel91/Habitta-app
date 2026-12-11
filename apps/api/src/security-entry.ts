@@ -19,6 +19,7 @@ import type { NotificationBindings, NotificationQueueMessage } from './notificat
 import { publicPlanCatalogRoutes } from './public-plan-catalog-routes';
 import { publicLegalRoutes } from './legal-routes';
 import { publicCommercialRoutes } from './public-commercial-routes';
+import { publicWebsiteRoutes } from './public-website-routes';
 import { connectWebhookRoutes } from './connect-webhook-routes';
 import { requestRateLimitScope } from './request-rate-limit';
 
@@ -28,10 +29,12 @@ type Variables = { token: string; userId: string; requestId: string };
 const PUBLIC_SITE_ORIGIN = 'https://mihabitta.com';
 const PUBLIC_PLAN_CATALOG_PATH = '/public/v1/plans';
 // CR-D: the website also reads current legal texts and posts the demo request form.
+// Website & Marketing: and reads its live content with the commercial catalogue in one call.
 const PUBLIC_SITE_PATHS = new Set([
   PUBLIC_PLAN_CATALOG_PATH,
   '/public/v1/legal/current',
   '/public/v1/demo-requests',
+  '/public/v1/website',
 ]);
 const PLATFORM_USERS_API_PATH = '/v1/platform/users/';
 const PLATFORM_INTEGRATIONS_API_PATH = '/v1/platform/integrations';
@@ -214,6 +217,7 @@ app.use(
 app.route('/public', publicPlanCatalogRoutes);
 app.route('/public', publicLegalRoutes);
 app.route('/public', publicCommercialRoutes);
+app.route('/public', publicWebsiteRoutes);
 app.route('/billing/webhooks', billingWebhookRoutes);
 app.route('/connect/webhooks', connectWebhookRoutes);
 

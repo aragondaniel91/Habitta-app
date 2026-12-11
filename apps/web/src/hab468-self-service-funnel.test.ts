@@ -25,7 +25,9 @@ describe('HAB-468 self-service trial funnel contract', () => {
     expect(auth).toContain("registration_source: 'public_admin_onboarding'");
     expect(auth).toContain("'Comienza tu prueba gratis'");
     expect(auth).toContain("'Crea tu cuenta administrativa'");
-    expect(auth).toContain('30 días de prueba');
+    // Website & Marketing: the trial length is the configured one (Super Admin), not a fixed 30.
+    expect(auth).toContain('${trialDays} días de prueba');
+    expect(auth).toContain('usePublicTrialDays()');
     expect(auth).toMatch(/No se\s+realizará ningún cargo/);
     expect(auth).toMatch(/configuración de pago se hará por\s+separado/);
   });
@@ -53,7 +55,7 @@ describe('HAB-468 self-service trial funnel contract', () => {
     expect(wizard).toContain('selfServiceTrialIntentFromMetadata');
     expect(wizard).toContain('selfServicePlanLabel(intent.planCode)');
     expect(wizard).toContain('selfServiceBillingPeriodLabel(intent.billingPeriod)');
-    expect(wizard).toContain('prueba gratis por 30 días');
+    expect(wizard).toContain('prueba gratis por ${trialDays} días');
     expect(wizard).toContain('No se realizará ningún cargo hoy');
     expect(wizard).toContain("step === 'review'");
     expect(wizard).toContain("? 'Crear condominio y activar prueba'");
