@@ -1,4 +1,5 @@
 import { supabase } from '../supabase';
+import { grantedTrialDays } from './trialLength';
 
 export type CommercialSummary = {
   found: boolean;
@@ -112,7 +113,11 @@ export function commercialStatusLabel(status: CommercialSummary['status']) {
 }
 
 export function commercialBenefitLabel(summary: CommercialSummary) {
-  if (summary.status === 'trialing') return '30 días gratis';
+  if (summary.status === 'trialing') {
+    // The trial this customer was granted, not the current setting for new trials.
+    const days = grantedTrialDays(summary.trial_starts_at, summary.trial_ends_at);
+    return days ? `${days} días gratis` : 'Prueba gratuita';
+  }
   if (summary.adjustment_source === 'gift') return 'Acceso regalado';
   if (summary.adjustment_source === 'coupon') return 'Descuento promocional';
   return 'Precio contratado';

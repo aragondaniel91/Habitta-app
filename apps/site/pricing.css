@@ -226,3 +226,163 @@
     transition: none;
   }
 }
+
+/* Website & Marketing: elements driven by the commercial CMS. They reuse the approved palette and
+   type scale; nothing here restyles the existing sections. */
+.plan-tagline {
+  min-height: auto !important;
+  margin: 6px 0 0 !important;
+  color: var(--muted) !important;
+  font-size: 0.86rem !important;
+}
+
+.featured-plan .plan-tagline {
+  color: #b8cbd2 !important;
+}
+
+.plan-trial {
+  min-height: auto !important;
+  margin: 4px 0 0 !important;
+  color: #1e7a3a !important;
+  font-size: 0.78rem !important;
+  font-weight: 700;
+}
+
+.featured-plan .plan-trial {
+  color: #9be3b0 !important;
+}
+
+.plan-promotion {
+  margin: 10px 0 8px;
+  padding: 10px 12px;
+  border: 1px dashed rgb(40 167 69 / 0.55);
+  border-radius: 12px;
+  background: rgb(40 167 69 / 0.08);
+}
+
+.plan-promotion p {
+  min-height: auto !important;
+  margin: 0 !important;
+}
+
+.plan-promotion-label {
+  color: #1e7a3a !important;
+  font-size: 0.78rem !important;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+.plan-promotion-price {
+  color: var(--ink) !important;
+  font-size: 0.82rem !important;
+  font-weight: 650;
+}
+
+.featured-plan .plan-promotion {
+  border-color: rgb(155 227 176 / 0.6);
+  background: rgb(155 227 176 / 0.1);
+}
+
+.featured-plan .plan-promotion-label {
+  color: #9be3b0 !important;
+}
+
+.featured-plan .plan-promotion-price {
+  color: #fff !important;
+}
+
+.site-banner {
+  background: var(--navy);
+  color: #fff;
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.site-banner p {
+  margin: 0 auto;
+  padding: 10px 0;
+  text-align: center;
+}
+
+.site-banner a {
+  color: #9be3b0;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.site-banner a:focus-visible,
+.language-toggle:focus-visible {
+  outline: 3px solid #9be3b0;
+  outline-offset: 3px;
+  border-radius: 6px;
+}
+
+.language-toggle {
+  min-height: 44px;
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  font-weight: 700;
+}
+
+.language-toggle--footer {
+  min-height: 32px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* The desktop header is the approved layout and has no room for another item. */
+@media (min-width: 1025px) {
+  .language-toggle--menu {
+    display: none;
+  }
+}
+
+/* Inside the mobile menu it is one more row, styled like its neighbours. */
+.language-toggle--menu {
+  justify-content: flex-start;
+  padding: 0;
+  border-bottom: 1px solid #edf0f1;
+  color: #40505d;
+  font-size: 0.92rem;
+  font-weight: 650;
+  text-align: left;
+}
+
+.hero-image {
+  margin: 0;
+  align-self: center;
+}
+
+.hero-image img {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 560px;
+  object-fit: cover;
+  border-radius: var(--radius);
+  box-shadow: 0 30px 70px rgb(13 27 42 / 0.16);
+}
+
+.contact-phone {
+  margin-top: 8px;
+}
+
+.preview-ribbon {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 50;
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: #b45309;
+  color: #fff;
+  font-size: 0.8rem;
+  font-weight: 800;
+  box-shadow: 0 10px 30px rgb(13 27 42 / 0.25);
+  pointer-events: none;
+}

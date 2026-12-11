@@ -274,6 +274,7 @@ describe('Super Admin console V2', () => {
       '/',
       '/billing.html',
       '/plans.html',
+      '/website.html',
       '/customers.html',
       '/onboarding.html',
       '/subscriptions.html',

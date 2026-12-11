@@ -1,4 +1,5 @@
 import { LegalConsentLabel, useCurrentLegal } from './LegalConsentLabel';
+import { usePublicTrialDays } from '../lib/trialLength';
 import { rememberLegalAcceptance } from '../lib/legal';
 import { useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
@@ -41,6 +42,7 @@ function BrandLockup() {
 
 export function CustomerInvitationExperience({ rawToken, session, onAccepted, onSignOut }: Props) {
   const [preview, setPreview] = useState<CustomerInvitationPreview | null>(null);
+  const trialDays = usePublicTrialDays();
   const [loading, setLoading] = useState(true);
   const [mode, setMode] = useState<Mode>('register');
   const [fullName, setFullName] = useState('');
@@ -195,7 +197,7 @@ export function CustomerInvitationExperience({ rawToken, session, onAccepted, on
             </li>
             <li>
               <CheckCircleIcon size={19} />
-              <span>30 días de prueba para planes self-service</span>
+              <span>{trialDays} días de prueba para planes self-service</span>
             </li>
             <li>
               <CheckCircleIcon size={19} />
