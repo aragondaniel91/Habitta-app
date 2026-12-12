@@ -284,9 +284,10 @@ select set_config('request.jwt.claim.sub','b0000000-0000-4000-8000-000000000002'
 select throws_ok($$ select public.platform_get_backup_overview_v1() $$, '42501', null,
   'a customer administrator cannot read backup operations');
 select set_config('request.jwt.claim.sub','b0000000-0000-4000-8000-000000000001',true);
+-- No backup evidence exists yet in this transaction (nothing seeds platform_backup_runs), and the
+-- evidence table is read only through the Super Admin functions: authenticated has no grant on it.
 select ok((select bool_or(a ->> 'code' = 'database_backup_unverified')
-           from jsonb_array_elements(public.platform_get_backup_overview_v1() -> 'alerts') a)
-       or exists (select 1 from public.platform_backup_runs where kind = 'database'),
+           from jsonb_array_elements(public.platform_get_backup_overview_v1() -> 'alerts') a),
   'without a recorded backup Super Admin says it is not verifiable, never healthy');
 reset role;
 select ok(habitta_internal.record_backup_run('database', 'succeeded', now() - interval '20 minutes', now() - interval '10 minutes',
@@ -322,7 +323,7 @@ select throws_ok($$ select public.platform_advance_recovery_request_v1((select (
   'nothing is authorized before an isolated restore and an impact assessment');
 select is(public.platform_advance_recovery_request_v1((select (value::jsonb ->> 'id')::uuid from bdr where key = 'req'),
   'record_isolated_restore', jsonb_build_object('backup_run_id',
-    (select id from public.platform_backup_runs where kind = 'restore_drill' limit 1))) ->> 'status',
+    (select r.id from public.platform_list_backup_runs_v1('restore_drill', 1, null) r))) ->> 'status',
   'isolated_restore_verified', 'the isolated restore is recorded first');
 select is(public.platform_advance_recovery_request_v1((select (value::jsonb ->> 'id')::uuid from bdr where key = 'req'),
   'record_impact_assessment', '{"assessment": "Solo Residencias Alfa; insertar filas faltantes, sin tocar registros posteriores."}') ->> 'status',

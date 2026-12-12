@@ -53,7 +53,8 @@ as $$
   select habitta_internal.user_can_export_condominium_data(auth.uid(), target);
 $$;
 revoke all on function public.can_export_condominium_data(uuid) from public, anon;
-grant execute on function public.can_export_condominium_data(uuid) to authenticated, service_role;
+revoke all on function public.can_export_condominium_data(uuid) from service_role;
+grant execute on function public.can_export_condominium_data(uuid) to authenticated;
 
 -- ============================================================================ export catalogue
 -- What an export contains. Owned by migrations only: the scope and key expressions below are
