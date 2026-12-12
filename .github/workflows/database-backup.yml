@@ -25,6 +25,9 @@ jobs:
     # approval on `production` never stops the backup.
     environment: production-backup
     steps:
+      - name: Note the start of the run
+        run: echo "BACKUP_STARTED_AT=$(date -u +'%Y-%m-%dT%H:%M:%SZ')" >> "$GITHUB_ENV"
+
       - uses: actions/checkout@v4
 
       - name: Set up Supabase CLI
@@ -141,6 +144,9 @@ jobs:
           AUTH_USERS_COUNT="$(awk -F '\t' '$1 == "auth_users" { print $2 }' .backup/plain/source-metrics.tsv)"
           [[ "$AUTH_USERS_COUNT" =~ ^[0-9]+$ ]]
 
+          # BDR: the same counts, as the evidence Super Admin shows for this run.
+          echo "BACKUP_METRICS=$(jq -cRn '[inputs | split("\t") | {(.[0]): (.[1] | tonumber)}] | add' < .backup/plain/source-metrics.tsv)" >> "$GITHUB_ENV"
+
           printf '%s\n' "$GITHUB_SHA" > .backup/plain/source-commit.txt
           date -u +'%Y-%m-%dT%H:%M:%SZ' > .backup/plain/created-at.txt
           (cd .backup/plain && sha256sum roles.sql schema.sql data.sql auth-data.sql source-metrics.tsv source-commit.txt created-at.txt > manifest.sha256)
@@ -178,6 +184,129 @@ jobs:
             "$BACKUP_BUCKET/$OBJECT_PREFIX/${BACKUP_ID}.sha256" \
             --file "$CHECKSUM_FILE" --remote
           echo "Encrypted backup stored as $OBJECT_PREFIX/${BACKUP_ID}.tar.gz.enc"
+          {
+            echo "BACKUP_OBJECT_KEY=$OBJECT_PREFIX/${BACKUP_ID}.tar.gz.enc"
+            echo "BACKUP_BYTES=$(stat -c %s "$BACKUP_FILE")"
+            echo "BACKUP_SHA256=$(cut -d' ' -f1 "$CHECKSUM_FILE")"
+          } >> "$GITHUB_ENV"
+
+          # BDR monthly retention: the first backup of each month is also kept under monthly/, which
+          # the R2 lifecycle keeps for 12 months instead of 30 days.
+          if [ "$(date -u +%d)" = "01" ]; then
+            MONTHLY_PREFIX="monthly/$(date -u +'%Y/%m')"
+            pnpm --filter @habitta/api exec wrangler r2 object put \
+              "$BACKUP_BUCKET/$MONTHLY_PREFIX/${BACKUP_ID}.tar.gz.enc" \
+              --file "$BACKUP_FILE" --remote
+            pnpm --filter @habitta/api exec wrangler r2 object put \
+              "$BACKUP_BUCKET/$MONTHLY_PREFIX/${BACKUP_ID}.sha256" \
+              --file "$CHECKSUM_FILE" --remote
+            echo "Monthly copy stored under $MONTHLY_PREFIX/"
+          fi
+
+      # BDR: a copy outside Cloudflare, so losing the account or the bucket does not lose the
+      # backups. Runs only once the founder has provisioned the storage and its secrets; until then
+      # Super Admin keeps showing the independent copy as not verifiable.
+      - name: Copy encrypted backup to independent storage
+        id: offsite
+        # Recorded on its own below; the job still fails at the end if the copy failed.
+        continue-on-error: true
+        env:
+          OFFSITE_S3_ENDPOINT: ${{ secrets.OFFSITE_S3_ENDPOINT }}
+          OFFSITE_S3_BUCKET: ${{ secrets.OFFSITE_S3_BUCKET }}
+          OFFSITE_S3_REGION: ${{ secrets.OFFSITE_S3_REGION }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.OFFSITE_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.OFFSITE_SECRET_ACCESS_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${OFFSITE_S3_ENDPOINT:-}" ] || [ -z "${OFFSITE_S3_BUCKET:-}" ] || [ -z "${AWS_ACCESS_KEY_ID:-}" ]; then
+            echo "::warning title=Independent copy::Not configured; the backup exists only in Cloudflare R2."
+            echo 'configured=false' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo 'configured=true' >> "$GITHUB_OUTPUT"
+          echo "OFFSITE_STARTED_AT=$(date -u +'%Y-%m-%dT%H:%M:%SZ')" >> "$GITHUB_ENV"
+          export AWS_DEFAULT_REGION="${OFFSITE_S3_REGION:-auto}"
+          aws s3 cp --only-show-errors --endpoint-url "$OFFSITE_S3_ENDPOINT" \
+            ".backup/out/${BACKUP_ID}.tar.gz.enc" "s3://$OFFSITE_S3_BUCKET/database/$BACKUP_OBJECT_KEY"
+          aws s3 cp --only-show-errors --endpoint-url "$OFFSITE_S3_ENDPOINT" \
+            ".backup/out/${BACKUP_ID}.sha256" "s3://$OFFSITE_S3_BUCKET/database/${BACKUP_OBJECT_KEY%.tar.gz.enc}.sha256"
+          # Read it back: a copy only counts once its bytes are proven to be there.
+          aws s3 cp --only-show-errors --endpoint-url "$OFFSITE_S3_ENDPOINT" \
+            "s3://$OFFSITE_S3_BUCKET/database/$BACKUP_OBJECT_KEY" .backup/out/offsite-check.enc
+          test "$(sha256sum .backup/out/offsite-check.enc | cut -d' ' -f1)" = "$BACKUP_SHA256"
+          echo "Independent copy verified."
+
+      # BDR: the declared retention only counts if R2 actually applies it.
+      - name: Check backup retention rules in R2
+        id: retention
+        continue-on-error: true
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+        run: |
+          set -euo pipefail
+          POOLER_URL="$(sed 's/:\[YOUR-PASSWORD\]@/@/' supabase/.temp/pooler-url)"
+          read -r DAILY MONTHLY < <(PGPASSWORD="$SUPABASE_DB_PASSWORD" psql "$POOLER_URL" -X -qAt -F ' ' -v ON_ERROR_STOP=1 \
+            -c 'select daily_retention_days, monthly_retention_months from habitta_internal.backup_settings')
+          AUTH_HEADER="$(mktemp)"
+          printf 'Authorization: Bearer %s\n' "$CLOUDFLARE_API_TOKEN" > "$AUTH_HEADER"
+          curl -sS -H @"$AUTH_HEADER" \
+            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/r2/buckets/$BACKUP_BUCKET/lifecycle" \
+            -o .backup/lifecycle.json || true
+          rm -f "$AUTH_HEADER"
+          set +e
+          RESULT="$(node scripts/backup/r2-lifecycle-check.mjs .backup/lifecycle.json "$DAILY" "$MONTHLY")"
+          STATUS=$?
+          set -e
+          echo "RETENTION_RESULT=$RESULT" >> "$GITHUB_ENV"
+          echo "Retention check: $RESULT"
+          exit "$STATUS"
+
+      - name: Record backup evidence
+        if: ${{ always() }}
+        env:
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          JOB_STATUS: ${{ job.status }}
+          OFFSITE_CONFIGURED: ${{ steps.offsite.outputs.configured }}
+          OFFSITE_OUTCOME: ${{ steps.offsite.outcome }}
+          RETENTION_OUTCOME: ${{ steps.retention.outcome }}
+        run: |
+          set -euo pipefail
+          if [ ! -s supabase/.temp/pooler-url ]; then
+            echo "::warning title=Backup evidence::No database link; this run cannot be recorded."
+            exit 0
+          fi
+          export RECORD_DB_URL="$(sed 's/:\[YOUR-PASSWORD\]@/@/' supabase/.temp/pooler-url)"
+          export PGPASSWORD="$SUPABASE_DB_PASSWORD"
+          if [ "$JOB_STATUS" = success ] && [ -n "${BACKUP_OBJECT_KEY:-}" ]; then
+            RUN_KIND=database RUN_STATUS=succeeded RUN_STARTED_AT="$BACKUP_STARTED_AT" \
+              RUN_OBJECT_KEY="$BACKUP_OBJECT_KEY" RUN_BYTE_SIZE="$BACKUP_BYTES" RUN_SHA256="$BACKUP_SHA256" \
+              RUN_BACKUP_CREATED_AT="$BACKUP_STARTED_AT" RUN_DETAILS="${BACKUP_METRICS:-}" \
+              bash scripts/backup/record-run.sh
+          else
+            RUN_KIND=database RUN_STATUS=failed RUN_STARTED_AT="$BACKUP_STARTED_AT" \
+              RUN_ERROR='Production Database Backup did not complete; see the workflow run.' \
+              bash scripts/backup/record-run.sh
+          fi
+          if [ "$OFFSITE_CONFIGURED" = true ]; then
+            RUN_KIND=offsite_copy RUN_STATUS="$([ "$OFFSITE_OUTCOME" = success ] && echo succeeded || echo failed)" \
+              RUN_STARTED_AT="${OFFSITE_STARTED_AT:-$BACKUP_STARTED_AT}" RUN_OBJECT_KEY="${BACKUP_OBJECT_KEY:-}" \
+              RUN_SHA256="${BACKUP_SHA256:-}" RUN_DETAILS='{"scope":"database"}' \
+              bash scripts/backup/record-run.sh
+          fi
+          if [ -n "${RETENTION_RESULT:-}" ]; then
+            RUN_KIND=retention_check RUN_STATUS="$([ "$RETENTION_OUTCOME" = success ] && echo succeeded || echo failed)" \
+              RUN_STARTED_AT="$BACKUP_STARTED_AT" RUN_DETAILS="$RETENTION_RESULT" \
+              RUN_ERROR="$(printf '%s' "$RETENTION_RESULT" | jq -r '.reason // empty')" \
+              bash scripts/backup/record-run.sh
+          fi
+
+      - name: Fail when the independent copy failed
+        if: ${{ steps.offsite.outcome == 'failure' }}
+        run: |
+          echo "::error title=Independent copy::The backup is in R2 but the independent copy failed." >&2
+          exit 1
 
       - name: Remove local backup material
         if: always()

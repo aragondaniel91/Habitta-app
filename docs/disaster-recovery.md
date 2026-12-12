@@ -115,7 +115,11 @@ The last one is the reason the rest is evidence rather than ceremony.
 
 ## Known limitations
 
-- **R2 objects are not covered here.** See above. This needs its own drill.
+- **R2 objects are not covered here.** See above. Since BDR they have their own encrypted daily
+  archive, checked against every database reference (`object-storage-backup.yml`), and a
+  per-document recovery (`scripts/recovery/restore-object.sh`); see
+  [backup-export-disaster-recovery.md](backup-export-disaster-recovery.md). That archive only runs
+  once its R2 credentials exist.
 - **The drill restores onto the CLI's bundled Postgres and Auth**, not onto a byte-identical copy of
   the production platform. It proves our data survives a restore; it does not prove a
   platform-version upgrade path.

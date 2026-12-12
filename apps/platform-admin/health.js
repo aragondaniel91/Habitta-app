@@ -67,7 +67,8 @@
       'health.connect.alerts': 'Alertas abiertas',
       'health.backups': 'Respaldos',
       'health.backups.note':
-        'Los respaldos los ejecuta el flujo «Database backup» de GitHub Actions. Revisa su historial en GitHub: la consola no tiene acceso a él.',
+        'Los flujos de respaldo registran cada ejecución como evidencia. El estado verificado (último respaldo, ensayos, copia independiente y alertas) está en Respaldo y recuperación.',
+      'health.backups.open': 'Abrir Respaldo y recuperación',
       'health.incidents': 'Incidencias',
       'health.incidents.open': 'Soporte urgente abierto',
       'health.incidents.note':
@@ -137,7 +138,8 @@
       'health.connect.alerts': 'Open alerts',
       'health.backups': 'Backups',
       'health.backups.note':
-        'Backups run in the “Database backup” GitHub Actions workflow. Check its history on GitHub: the console has no access to it.',
+        'The backup workflows record every run as evidence. The verified state (last backup, drills, independent copy and alerts) is in Backup & recovery.',
+      'health.backups.open': 'Open Backup & recovery',
       'health.incidents': 'Incidents',
       'health.incidents.open': 'Open urgent support',
       'health.incidents.note':
@@ -396,7 +398,14 @@
         ],
         source: 'GET /v1/platform/integrations · payment_provider_events',
       }),
-      card({ title: t('health.backups'), status: 'unobservable', note: t('health.backups.note') }),
+      card({
+        title: t('health.backups'),
+        status: 'unobservable',
+        facts: [
+          [t('health.backups'), el('a', { href: '/backups.html', text: t('health.backups.open') })],
+        ],
+        note: t('health.backups.note'),
+      }),
       card({
         title: t('health.incidents'),
         status: Number(db.support?.urgent_open || 0) > 0 ? 'attention' : 'ok',

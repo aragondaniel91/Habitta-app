@@ -8,6 +8,7 @@ import type {
 import { consumeNotificationQueue, runScheduled } from './notifications/worker';
 import type { NotificationQueueMessage } from './notifications/types';
 import { runPaymentProofRetentionCleanup } from './payment-proof-retention';
+import { runDataExports } from './data-export/worker';
 
 const isIntegrationQueue = (queue: string) => queue.includes('integrations');
 
@@ -19,6 +20,7 @@ export default {
         runScheduled(env),
         enqueuePendingIntegrationEvents(env),
         runPaymentProofRetentionCleanup(env),
+        runDataExports(env),
       ]),
     );
   },

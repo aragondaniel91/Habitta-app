@@ -71,6 +71,20 @@ La consola enmarca el sitio de la vista previa (`siteUrl`) y el sitio solo acept
 
 Las imágenes subidas solo se aceptan con `PREVIEW_HOST=localhost` (túnel SSH): la base rechaza las direcciones `http://` que no sean locales.
 
+## Respaldo, exportación y recuperación
+
+Si el candidato incluye BDR (`supabase/migrations/*_bdr_data_export_backup_recovery.sql`):
+
+- **Exportaciones de clientes:** entra a la Web App como el administrador del fixture y abre **Configuración > Respaldo y exportación de datos**. Al pedir una exportación queda «En cola». El Worker local la genera en el minuto siguiente: la vista previa llama a su tarea programada cada 60 s (`/__scheduled`, solo en local). Los archivos van al R2 simulado del Worker local, nunca a Cloudflare.
+- **Super Admin > Respaldo y recuperación** muestra evidencia **sintética**:
+  - Dos respaldos de base de datos exitosos y un fallo anterior.
+  - Un respaldo de archivos con su comparación contra la base de datos.
+  - Un ensayo de restauración de hace 10 días.
+  - Una comprobación de retención fallida.
+  - Ninguna copia independiente, que se ve como «No verificable».
+- **Marca de los datos:** cada fila lleva `synthetic: true` y no enlaza a ninguna ejecución real. Los respaldos de verdad solo los registran los flujos de GitHub Actions en producción.
+- **Solicitudes de recuperación:** se crean y avanzan desde la pestaña **Recuperación** con la evidencia sintética. La consola no restaura nada.
+
 ## Garantías
 
 - **Base de datos:** Supabase local nuevo (`habitta-preview`) con las migraciones del candidato. No usa ninguna credencial de producción.

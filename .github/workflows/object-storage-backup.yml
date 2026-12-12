@@ -1,0 +1,248 @@
+name: Production Object Storage Backup
+
+# BDR: the database backup does not contain the documents and payment proofs stored in R2. This
+# workflow archives every object, checks it against what the database references, encrypts the
+# archive and keeps it in the private backup bucket (and, once provisioned, outside Cloudflare).
+#
+# It needs R2 S3 credentials that do not exist yet (R2_BACKUP_ACCESS_KEY_ID / _SECRET_ACCESS_KEY,
+# read on habitta-payment-proofs-prod and write on habitta-database-backups-prod). Until the founder
+# creates them, the job stops at the first step with a warning and records nothing, so Super Admin
+# keeps showing file backups as not verifiable.
+
+on:
+  schedule:
+    - cron: '47 7 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-object-storage-backup
+  cancel-in-progress: false
+
+env:
+  SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
+  HABITTA_PROD_PROJECT_REF: kgsfaahixbcwcmykmhat
+  SOURCE_BUCKET: habitta-payment-proofs-prod
+  BACKUP_BUCKET: habitta-database-backups-prod
+
+jobs:
+  objects:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment: production-backup
+    steps:
+      - name: Note the start of the run
+        run: echo "OBJECTS_STARTED_AT=$(date -u +'%Y-%m-%dT%H:%M:%SZ')" >> "$GITHUB_ENV"
+
+      - name: Check that file backups are configured
+        id: configured
+        env:
+          R2_BACKUP_ACCESS_KEY_ID: ${{ secrets.R2_BACKUP_ACCESS_KEY_ID }}
+          R2_BACKUP_SECRET_ACCESS_KEY: ${{ secrets.R2_BACKUP_SECRET_ACCESS_KEY }}
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          BACKUP_ENCRYPTION_PASSPHRASE: ${{ secrets.BACKUP_ENCRYPTION_PASSPHRASE }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          for name in R2_BACKUP_ACCESS_KEY_ID R2_BACKUP_SECRET_ACCESS_KEY; do
+            if [ -z "${!name:-}" ]; then
+              echo "::warning title=File backups::Not configured ($name missing). Nothing was copied and nothing is recorded."
+              echo 'ready=false' >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done
+          for name in SUPABASE_ACCESS_TOKEN SUPABASE_DB_PASSWORD BACKUP_ENCRYPTION_PASSPHRASE CLOUDFLARE_ACCOUNT_ID SUPABASE_PROJECT_REF; do
+            test -n "${!name:-}" || { echo "Missing required production setting: $name" >&2; exit 1; }
+          done
+          test "$SUPABASE_PROJECT_REF" = "$HABITTA_PROD_PROJECT_REF" || {
+            echo 'Refusing object backup: SUPABASE_PROJECT_REF does not match Habitta Production.' >&2
+            exit 1
+          }
+          echo 'ready=true' >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        if: steps.configured.outputs.ready == 'true'
+
+      - name: Set up Supabase CLI
+        if: steps.configured.outputs.ready == 'true'
+        uses: supabase/setup-cli@v2
+        with:
+          version: 2.114.0
+          github-token: ${{ github.token }}
+
+      - name: Set up Node
+        if: steps.configured.outputs.ready == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Link the production database (read-only use)
+        if: steps.configured.outputs.ready == 'true'
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: |
+          set -euo pipefail
+          supabase link --project-ref "$SUPABASE_PROJECT_REF" >/dev/null
+          test -s supabase/.temp/pooler-url
+
+      - name: Copy every object from R2
+        if: steps.configured.outputs.ready == 'true'
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_BACKUP_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_BACKUP_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          umask 077
+          export LC_ALL=C
+          mkdir -p .objects/archive/objects .objects/out
+          # Customer exports are transient copies that expire in days; they are not backed up.
+          aws s3 sync --only-show-errors \
+            --endpoint-url "https://${CLOUDFLARE_ACCOUNT_ID}.r2.cloudflarestorage.com" \
+            --exclude 'exports/*' \
+            "s3://$SOURCE_BUCKET" .objects/archive/objects
+          (cd .objects/archive/objects && find . -type f -print0 | sort -z | xargs -0 -r sha256sum) \
+            | awk '{ key = substr($0, 67); sub(/^\.\//, "", key); print key "\t" $1 }' > .objects/sums.tsv
+          (cd .objects/archive/objects && find . -type f -printf '%P\t%s\n' | sort) > .objects/sizes.tsv
+          join -t $'\t' <(sort .objects/sums.tsv) <(sort .objects/sizes.tsv) > .objects/archive/inventory.tsv
+          echo "Copied $(wc -l < .objects/archive/inventory.tsv) objects."
+
+      - name: Compare stored objects with database references
+        if: steps.configured.outputs.ready == 'true'
+        env:
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+        run: |
+          set -euo pipefail
+          POOLER_URL="$(sed 's/:\[YOUR-PASSWORD\]@/@/' supabase/.temp/pooler-url)"
+          # Keys and checksums only. Payment proofs removed by the retention policy are expected to
+          # be gone and are not counted as missing.
+          PGPASSWORD="$SUPABASE_DB_PASSWORD" psql "$POOLER_URL" -X -qAt -v ON_ERROR_STOP=1 <<'SQL' > .objects/archive/references.tsv
+          select p.object_key || E'\t' || coalesce(p.sha256, '') from public.payment_proofs p
+           where not exists (select 1 from habitta_internal.payment_proof_storage_lifecycle l
+                             where l.proof_id = p.id and l.deleted_at is not null)
+          union all select storage_key || E'\t' || coalesce(sha256, '') from public.expense_attachments where storage_key is not null
+          union all select storage_key || E'\t' || coalesce(sha256, '') from public.announcement_attachments where storage_key is not null
+          union all select storage_key || E'\t' || coalesce(sha256, '') from public.community_document_versions where storage_key is not null
+          union all select storage_key || E'\t' || coalesce(sha256, '') from public.governance_attachments where storage_key is not null
+          union all select storage_key || E'\t' || coalesce(sha256, '') from public.maintenance_attachments where storage_key is not null
+          union all select storage_key || E'\t' || coalesce(sha256, '') from public.service_request_attachments where storage_key is not null;
+          SQL
+          echo "OBJECTS_CONSISTENCY=$(node scripts/backup/object-consistency.mjs .objects/archive/references.tsv .objects/archive/inventory.tsv)" >> "$GITHUB_ENV"
+
+      - name: Archive and encrypt
+        if: steps.configured.outputs.ready == 'true'
+        env:
+          BACKUP_ENCRYPTION_PASSPHRASE: ${{ secrets.BACKUP_ENCRYPTION_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          umask 077
+          ARCHIVE_ID="$(date -u +'%Y%m%dT%H%M%SZ')-${GITHUB_SHA::12}"
+          (cd .objects/archive && date -u +'%Y-%m-%dT%H:%M:%SZ' > created-at.txt \
+            && sha256sum inventory.tsv references.tsv created-at.txt > manifest.sha256)
+          tar -C .objects/archive -czf .objects/objects.tar.gz \
+            objects inventory.tsv references.tsv created-at.txt manifest.sha256
+          openssl enc -aes-256-cbc -salt -pbkdf2 -iter 250000 \
+            -pass env:BACKUP_ENCRYPTION_PASSPHRASE \
+            -in .objects/objects.tar.gz -out ".objects/out/${ARCHIVE_ID}.tar.gz.enc"
+          sha256sum ".objects/out/${ARCHIVE_ID}.tar.gz.enc" > ".objects/out/${ARCHIVE_ID}.sha256"
+          rm -rf .objects/archive .objects/objects.tar.gz
+          {
+            echo "ARCHIVE_ID=$ARCHIVE_ID"
+            echo "ARCHIVE_BYTES=$(stat -c %s ".objects/out/${ARCHIVE_ID}.tar.gz.enc")"
+            echo "ARCHIVE_SHA256=$(cut -d' ' -f1 ".objects/out/${ARCHIVE_ID}.sha256")"
+          } >> "$GITHUB_ENV"
+
+      - name: Upload encrypted archive to the private backup bucket
+        if: steps.configured.outputs.ready == 'true'
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_BACKUP_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_BACKUP_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          ENDPOINT="https://${CLOUDFLARE_ACCOUNT_ID}.r2.cloudflarestorage.com"
+          PREFIX="objects/$(date -u +'%Y/%m/%d')"
+          for ext in tar.gz.enc sha256; do
+            aws s3 cp --only-show-errors --endpoint-url "$ENDPOINT" \
+              ".objects/out/${ARCHIVE_ID}.$ext" "s3://$BACKUP_BUCKET/$PREFIX/${ARCHIVE_ID}.$ext"
+          done
+          if [ "$(date -u +%d)" = "01" ]; then
+            for ext in tar.gz.enc sha256; do
+              aws s3 cp --only-show-errors --endpoint-url "$ENDPOINT" \
+                ".objects/out/${ARCHIVE_ID}.$ext" "s3://$BACKUP_BUCKET/monthly/objects/$(date -u +'%Y/%m')/${ARCHIVE_ID}.$ext"
+            done
+          fi
+          echo "ARCHIVE_KEY=$PREFIX/${ARCHIVE_ID}.tar.gz.enc" >> "$GITHUB_ENV"
+
+      - name: Copy encrypted archive to independent storage
+        id: offsite
+        if: steps.configured.outputs.ready == 'true'
+        continue-on-error: true
+        env:
+          OFFSITE_S3_ENDPOINT: ${{ secrets.OFFSITE_S3_ENDPOINT }}
+          OFFSITE_S3_BUCKET: ${{ secrets.OFFSITE_S3_BUCKET }}
+          OFFSITE_S3_REGION: ${{ secrets.OFFSITE_S3_REGION }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.OFFSITE_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.OFFSITE_SECRET_ACCESS_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${OFFSITE_S3_ENDPOINT:-}" ] || [ -z "${OFFSITE_S3_BUCKET:-}" ] || [ -z "${AWS_ACCESS_KEY_ID:-}" ]; then
+            echo "::warning title=Independent copy::Not configured; the file archive exists only in Cloudflare R2."
+            echo 'configured=false' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo 'configured=true' >> "$GITHUB_OUTPUT"
+          export AWS_DEFAULT_REGION="${OFFSITE_S3_REGION:-auto}"
+          aws s3 cp --only-show-errors --endpoint-url "$OFFSITE_S3_ENDPOINT" \
+            ".objects/out/${ARCHIVE_ID}.tar.gz.enc" "s3://$OFFSITE_S3_BUCKET/$ARCHIVE_KEY"
+          aws s3 cp --only-show-errors --endpoint-url "$OFFSITE_S3_ENDPOINT" \
+            "s3://$OFFSITE_S3_BUCKET/$ARCHIVE_KEY" .objects/out/offsite-check.enc
+          test "$(sha256sum .objects/out/offsite-check.enc | cut -d' ' -f1)" = "$ARCHIVE_SHA256"
+          echo "Independent copy verified."
+
+      - name: Record file backup evidence
+        if: ${{ always() && steps.configured.outputs.ready == 'true' }}
+        env:
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          JOB_STATUS: ${{ job.status }}
+          OFFSITE_CONFIGURED: ${{ steps.offsite.outputs.configured }}
+          OFFSITE_OUTCOME: ${{ steps.offsite.outcome }}
+        run: |
+          set -euo pipefail
+          if [ ! -s supabase/.temp/pooler-url ]; then
+            echo "::warning title=File backup evidence::No database link; this run cannot be recorded."
+            exit 0
+          fi
+          export RECORD_DB_URL="$(sed 's/:\[YOUR-PASSWORD\]@/@/' supabase/.temp/pooler-url)"
+          export PGPASSWORD="$SUPABASE_DB_PASSWORD"
+          if [ "$JOB_STATUS" = success ] && [ -n "${ARCHIVE_KEY:-}" ]; then
+            RUN_KIND=objects RUN_STATUS=succeeded RUN_STARTED_AT="$OBJECTS_STARTED_AT" \
+              RUN_OBJECT_KEY="$ARCHIVE_KEY" RUN_BYTE_SIZE="$ARCHIVE_BYTES" RUN_SHA256="$ARCHIVE_SHA256" \
+              RUN_BACKUP_CREATED_AT="$OBJECTS_STARTED_AT" RUN_DETAILS="${OBJECTS_CONSISTENCY:-}" \
+              bash scripts/backup/record-run.sh
+          else
+            RUN_KIND=objects RUN_STATUS=failed RUN_STARTED_AT="$OBJECTS_STARTED_AT" \
+              RUN_ERROR='Production Object Storage Backup did not complete; see the workflow run.' \
+              bash scripts/backup/record-run.sh
+          fi
+          if [ "$OFFSITE_CONFIGURED" = true ]; then
+            RUN_KIND=offsite_copy RUN_STATUS="$([ "$OFFSITE_OUTCOME" = success ] && echo succeeded || echo failed)" \
+              RUN_STARTED_AT="$OBJECTS_STARTED_AT" RUN_OBJECT_KEY="${ARCHIVE_KEY:-}" \
+              RUN_SHA256="${ARCHIVE_SHA256:-}" RUN_DETAILS='{"scope":"objects"}' \
+              bash scripts/backup/record-run.sh
+          fi
+
+      - name: Fail when the independent copy failed
+        if: ${{ steps.offsite.outcome == 'failure' }}
+        run: |
+          echo "::error title=Independent copy::The archive is in R2 but the independent copy failed." >&2
+          exit 1
+
+      - name: Remove local object material
+        if: always()
+        run: rm -rf .objects

@@ -1,0 +1,633 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { FormEvent } from 'react';
+import type { Session } from '@supabase/supabase-js';
+import { Badge, Button, Field, Surface } from '../../components/ui';
+import { apiBaseUrl } from '../../lib/api';
+import { supabase } from '../../supabase';
+import './data-export-panel.css';
+
+/*
+ * BDR: the condominium's own copy of its information, for every plan including the free pilot.
+ * The database decides who may export (condominium administration or the organization owner),
+ * which rows leave and for how long the download stays available; this panel only asks.
+ */
+type Dataset = {
+  dataset: string;
+  label: string;
+  description: string;
+  has_files: boolean;
+  period_filtered: boolean;
+};
+type ModuleOption = { module: string; datasets: Dataset[] };
+type ExportJob = {
+  id: string;
+  origin: 'manual' | 'scheduled';
+  scope: 'full' | 'custom';
+  modules: string[];
+  formats: string[];
+  include_files: boolean;
+  period_from: string | null;
+  period_to: string | null;
+  status: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled' | 'expired';
+  attempts: number;
+  file_name: string | null;
+  byte_size: number | null;
+  sha256: string | null;
+  summary: {
+    records?: number;
+    files?: { included?: number; missing?: number; mismatched?: number };
+    xlsx_omitted?: boolean;
+  };
+  error_code: string | null;
+  created_at: string;
+  finished_at: string | null;
+  expires_at: string | null;
+  requested_by_name: string | null;
+  downloadable: boolean;
+};
+type Schedule = {
+  active: boolean;
+  frequency: 'weekly' | 'monthly';
+  day_of_week: number | null;
+  day_of_month: number | null;
+  modules: string[];
+  formats: string[];
+  include_files: boolean;
+  next_run_at: string | null;
+  suspended_reason: string | null;
+};
+type Overview = {
+  modules: ModuleOption[];
+  link_days: number;
+  schedule: Schedule | null;
+  jobs: ExportJob[];
+};
+
+export const MODULE_LABELS: Record<string, string> = {
+  estructura: 'Condominio, edificios y unidades',
+  personas: 'Propietarios, residentes e inquilinos',
+  cuentas_por_cobrar: 'Cuotas y estados de cuenta',
+  pagos: 'Pagos, recibos y comprobantes',
+  convenios: 'Convenios de pago',
+  gastos: 'Gastos, proveedores y soportes',
+  tesoreria: 'Tesorería y conciliaciones',
+  presupuestos: 'Presupuestos',
+  comunicaciones: 'Anuncios y solicitudes',
+  documentos: 'Documentos',
+  gobernanza: 'Votaciones y asambleas',
+  auditoria: 'Historial de auditoría',
+};
+
+const STATUS: Record<
+  ExportJob['status'],
+  { label: string; tone: 'neutral' | 'success' | 'info' | 'warning' }
+> = {
+  queued: { label: 'En cola', tone: 'info' },
+  running: { label: 'Preparando', tone: 'info' },
+  succeeded: { label: 'Lista', tone: 'success' },
+  failed: { label: 'No se pudo preparar', tone: 'warning' },
+  cancelled: { label: 'Cancelada', tone: 'neutral' },
+  expired: { label: 'Vencida', tone: 'neutral' },
+};
+
+const ERRORS: Record<string, string> = {
+  dataset_too_large:
+    'Hay demasiados registros para una sola exportación. Elige menos módulos o un periodo más corto.',
+  permission_revoked: 'Quien la pidió ya no tiene permiso para exportar este condominio.',
+  attempts_exhausted: 'Falló tres veces seguidas. Escríbenos desde Soporte si vuelve a ocurrir.',
+  export_generation_failed: 'Ocurrió un error al prepararla. Vuelve a intentarlo.',
+};
+
+const WEEKDAYS = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'];
+
+const formatDate = (value: string | null, withTime = false) =>
+  value
+    ? new Date(value).toLocaleString('es-VE', {
+        dateStyle: 'medium',
+        ...(withTime ? { timeStyle: 'short' as const } : {}),
+      })
+    : '—';
+const formatSize = (bytes: number | null) => {
+  if (bytes === null) return '';
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+};
+
+export function friendlyExportError(error: { message?: string; hint?: string; code?: string }) {
+  if (error.hint === 'export_in_progress')
+    return 'Ya hay una exportación en preparación para este condominio. Espera a que termine.';
+  if (error.hint === 'export_daily_limit')
+    return 'Alcanzaste el límite de 5 exportaciones en 24 horas para este condominio.';
+  if (error.code === '42501')
+    return 'Solo la administración del condominio puede exportar sus datos.';
+  if (error.code === '22023')
+    return 'Revisa las opciones elegidas: falta un módulo, un formato o el periodo no es válido.';
+  return 'No se pudo completar la solicitud. Vuelve a intentarlo.';
+}
+
+export function describeJob(job: ExportJob) {
+  const scope =
+    job.scope === 'full'
+      ? 'Completa'
+      : job.modules.map((module) => MODULE_LABELS[module] ?? module).join(', ');
+  const formats = job.formats.map((format) => (format === 'xlsx' ? 'Excel' : 'CSV')).join(' + ');
+  const period = job.period_from ? ` · del ${job.period_from} al ${job.period_to}` : '';
+  return `${scope} · ${formats}${job.include_files ? ' + archivos' : ''}${period}`;
+}
+
+export function DataExportPanel({
+  condominiumId,
+  session,
+}: {
+  condominiumId: string;
+  session: Session;
+}) {
+  const [overview, setOverview] = useState<Overview | null>(null);
+  const [loadError, setLoadError] = useState('');
+  const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [scope, setScope] = useState<'full' | 'custom'>('full');
+  const [modules, setModules] = useState<string[]>([]);
+  const [formats, setFormats] = useState<string[]>(['xlsx', 'csv']);
+  const [includeFiles, setIncludeFiles] = useState(true);
+  const [periodFrom, setPeriodFrom] = useState('');
+  const [periodTo, setPeriodTo] = useState('');
+  const [downloading, setDownloading] = useState<string | null>(null);
+  const [schedule, setSchedule] = useState({
+    active: false,
+    frequency: 'monthly' as 'weekly' | 'monthly',
+    day: 1,
+    modules: [] as string[],
+    formats: ['xlsx', 'csv'],
+    includeFiles: true,
+  });
+  const scopeRef = useRef(condominiumId);
+  scopeRef.current = condominiumId;
+
+  const load = useCallback(async () => {
+    if (typeof supabase?.rpc !== 'function') return;
+    const requested = condominiumId;
+    const { data, error: rpcError } = await supabase.rpc(
+      'get_condominium_data_export_overview_v1',
+      {
+        p_condominium: requested,
+      },
+    );
+    if (scopeRef.current !== requested) return;
+    if (rpcError || !data) {
+      setLoadError(
+        rpcError?.code === '42501'
+          ? 'Solo la administración del condominio puede exportar sus datos.'
+          : 'No se pudo cargar el historial de exportaciones.',
+      );
+      return;
+    }
+    const next = data as Overview;
+    setLoadError('');
+    setOverview(next);
+    if (next.schedule)
+      setSchedule({
+        active: next.schedule.active,
+        frequency: next.schedule.frequency,
+        day:
+          (next.schedule.frequency === 'weekly'
+            ? next.schedule.day_of_week
+            : next.schedule.day_of_month) ?? 1,
+        modules: next.schedule.modules,
+        formats: next.schedule.formats,
+        includeFiles: next.schedule.include_files,
+      });
+  }, [condominiumId]);
+
+  useEffect(() => {
+    setOverview(null);
+    void load();
+  }, [load]);
+
+  // While something is being prepared, the history refreshes itself.
+  const pending = overview?.jobs.some((job) => job.status === 'queued' || job.status === 'running');
+  useEffect(() => {
+    if (!pending) return undefined;
+    const timer = window.setInterval(() => void load(), 15_000);
+    return () => window.clearInterval(timer);
+  }, [pending, load]);
+
+  const allModules = useMemo(() => overview?.modules.map((item) => item.module) ?? [], [overview]);
+  const toggle = (list: string[], value: string) =>
+    list.includes(value) ? list.filter((item) => item !== value) : [...list, value];
+
+  const request = async (event: FormEvent) => {
+    event.preventDefault();
+    setMessage('');
+    setError('');
+    if (!formats.length) return setError('Elige al menos un formato.');
+    if (scope === 'custom' && !modules.length) return setError('Elige al menos un módulo.');
+    if ((periodFrom && !periodTo) || (!periodFrom && periodTo))
+      return setError('Indica las dos fechas del periodo o deja ambas vacías.');
+    setBusy(true);
+    const { error: rpcError } = await supabase!.rpc('request_condominium_data_export_v1', {
+      p_condominium: condominiumId,
+      p_scope: scope,
+      p_modules: scope === 'full' ? null : modules,
+      p_formats: formats,
+      p_include_files: includeFiles,
+      p_period_from: scope === 'custom' && periodFrom ? periodFrom : null,
+      p_period_to: scope === 'custom' && periodTo ? periodTo : null,
+    });
+    setBusy(false);
+    if (rpcError) return setError(friendlyExportError(rpcError));
+    setMessage(
+      'Exportación en cola. Se prepara en segundo plano y aparecerá abajo cuando esté lista para descargar.',
+    );
+    await load();
+  };
+
+  const cancel = async (job: ExportJob) => {
+    const { error: rpcError } = await supabase!.rpc('cancel_condominium_data_export_v1', {
+      p_job: job.id,
+    });
+    if (rpcError) setError('Solo se puede cancelar una exportación que todavía está en cola.');
+    await load();
+  };
+
+  const download = async (job: ExportJob) => {
+    setError('');
+    setDownloading(job.id);
+    try {
+      const response = await fetch(
+        `${apiBaseUrl}/v1/condominiums/${condominiumId}/data-exports/${job.id}/download`,
+        { headers: { Authorization: `Bearer ${session.access_token}` } },
+      );
+      if (response.status === 410)
+        throw new Error('Esta descarga venció. Prepara una nueva exportación.');
+      if (!response.ok) throw new Error('No se pudo descargar la exportación.');
+      const blob = await response.blob();
+      const link = document.createElement('a');
+      const url = URL.createObjectURL(blob);
+      link.href = url;
+      link.download = job.file_name ?? 'habitta-datos.zip';
+      document.body.append(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 0);
+    } catch (downloadError) {
+      setError(
+        downloadError instanceof Error
+          ? downloadError.message
+          : 'No se pudo descargar la exportación.',
+      );
+    } finally {
+      setDownloading(null);
+      await load();
+    }
+  };
+
+  const saveSchedule = async (event: FormEvent) => {
+    event.preventDefault();
+    setMessage('');
+    setError('');
+    const chosen = allModules;
+    if (!schedule.formats.length)
+      return setError('Elige al menos un formato para la programación.');
+    const { error: rpcError } = await supabase!.rpc('save_condominium_data_export_schedule_v1', {
+      p_condominium: condominiumId,
+      p_active: schedule.active,
+      p_frequency: schedule.frequency,
+      p_day: schedule.day,
+      p_modules: chosen,
+      p_formats: schedule.formats,
+      p_include_files: schedule.includeFiles,
+    });
+    if (rpcError) return setError(friendlyExportError(rpcError));
+    setMessage(schedule.active ? 'Programación guardada.' : 'Programación guardada y desactivada.');
+    await load();
+  };
+
+  if (loadError)
+    return (
+      <Surface className="settings-panel data-export-panel" id="respaldo">
+        <header>
+          <h2>Respaldo y exportación de datos</h2>
+        </header>
+        <p role="alert">{loadError}</p>
+      </Surface>
+    );
+
+  return (
+    <Surface className="settings-panel data-export-panel" id="respaldo">
+      <header>
+        <h2>Respaldo y exportación de datos</h2>
+        <p>
+          Descarga una copia de la información del condominio para guardarla en tu propio archivo:
+          un libro de Excel, archivos CSV y los comprobantes y documentos originales.
+        </p>
+        <p className="data-export-note">
+          Esta copia es para el condominio. No reemplaza los respaldos técnicos que Habitta hace de
+          la plataforma, ni puede importarse de vuelta sobre la información financiera.
+        </p>
+      </header>
+
+      {message ? (
+        <p className="settings-success-alert" role="status">
+          {message}
+        </p>
+      ) : null}
+      {error ? (
+        <p className="settings-inline-alert" role="alert">
+          {error}
+        </p>
+      ) : null}
+
+      {!overview ? (
+        <p aria-busy="true">Cargando…</p>
+      ) : (
+        <>
+          <form className="ux-form data-export-form" onSubmit={(event) => void request(event)}>
+            <fieldset>
+              <legend>Qué exportar</legend>
+              <label className="data-export-choice">
+                <input
+                  checked={scope === 'full'}
+                  name="data-export-scope"
+                  onChange={() => setScope('full')}
+                  type="radio"
+                />
+                <span>
+                  <strong>Exportación completa</strong>
+                  <small>Toda la información del condominio y todo su historial.</small>
+                </span>
+              </label>
+              <label className="data-export-choice">
+                <input
+                  checked={scope === 'custom'}
+                  name="data-export-scope"
+                  onChange={() => setScope('custom')}
+                  type="radio"
+                />
+                <span>
+                  <strong>Exportación personalizada</strong>
+                  <small>Elige los módulos y, si quieres, un periodo.</small>
+                </span>
+              </label>
+            </fieldset>
+
+            {scope === 'custom' ? (
+              <>
+                <fieldset className="data-export-modules">
+                  <legend>Módulos</legend>
+                  {overview.modules.map((item) => (
+                    <label className="data-export-module" key={item.module}>
+                      <input
+                        checked={modules.includes(item.module)}
+                        onChange={() => setModules(toggle(modules, item.module))}
+                        type="checkbox"
+                      />
+                      <span>
+                        <strong>{MODULE_LABELS[item.module] ?? item.module}</strong>
+                        <small>{item.datasets.map((dataset) => dataset.label).join(' · ')}</small>
+                      </span>
+                    </label>
+                  ))}
+                </fieldset>
+                <div className="data-export-period">
+                  <Field
+                    hint="Opcional. Se aplica a pagos, cuotas, gastos y movimientos; unidades y personas van completas."
+                    label="Desde"
+                  >
+                    <input
+                      max={periodTo || undefined}
+                      onChange={(event) => setPeriodFrom(event.target.value)}
+                      type="date"
+                      value={periodFrom}
+                    />
+                  </Field>
+                  <Field label="Hasta">
+                    <input
+                      min={periodFrom || undefined}
+                      onChange={(event) => setPeriodTo(event.target.value)}
+                      type="date"
+                      value={periodTo}
+                    />
+                  </Field>
+                </div>
+              </>
+            ) : null}
+
+            <fieldset className="data-export-formats">
+              <legend>Formato</legend>
+              <label>
+                <input
+                  checked={formats.includes('xlsx')}
+                  onChange={() => setFormats(toggle(formats, 'xlsx'))}
+                  type="checkbox"
+                />{' '}
+                Excel (una hoja por tipo de información)
+              </label>
+              <label>
+                <input
+                  checked={formats.includes('csv')}
+                  onChange={() => setFormats(toggle(formats, 'csv'))}
+                  type="checkbox"
+                />{' '}
+                CSV (para llevar los datos a otro sistema)
+              </label>
+              <label>
+                <input
+                  checked={includeFiles}
+                  onChange={() => setIncludeFiles(!includeFiles)}
+                  type="checkbox"
+                />{' '}
+                Incluir comprobantes, soportes y documentos originales
+              </label>
+            </fieldset>
+
+            <p className="data-export-note">
+              Todo llega en un archivo ZIP con una guía de lectura (LEEME.txt) y un índice con la
+              cantidad de registros y huellas de verificación. El enlace de descarga vence a los{' '}
+              {overview.link_days} días y solo funciona con una sesión de la administración.
+            </p>
+            <Button disabled={busy} type="submit">
+              {busy ? 'Procesando…' : 'Preparar exportación'}
+            </Button>
+          </form>
+
+          <section aria-labelledby="data-export-history" className="data-export-history">
+            <div className="data-export-history__head">
+              <h3 id="data-export-history">Historial</h3>
+              <Button onClick={() => void load()} size="sm" type="button" variant="ghost">
+                Actualizar
+              </Button>
+            </div>
+            {overview.jobs.length ? (
+              <ul>
+                {overview.jobs.map((job) => (
+                  <li className="data-export-job" key={job.id}>
+                    <div>
+                      <strong>{formatDate(job.created_at, true)}</strong>{' '}
+                      <Badge tone={STATUS[job.status].tone}>{STATUS[job.status].label}</Badge>
+                      {job.origin === 'scheduled' ? <Badge>Programada</Badge> : null}
+                      <p>{describeJob(job)}</p>
+                      {job.status === 'succeeded' ? (
+                        <p className="data-export-meta">
+                          {job.summary.records ?? 0} registros
+                          {job.summary.files?.included
+                            ? ` · ${job.summary.files.included} archivos`
+                            : ''}
+                          {job.summary.files?.missing
+                            ? ` · ${job.summary.files.missing} archivos no disponibles (detalle en el índice)`
+                            : ''}
+                          {job.summary.xlsx_omitted
+                            ? ' · Excel omitido por tamaño, usa los CSV'
+                            : ''}
+                          {' · '}
+                          {formatSize(job.byte_size)} · vence el {formatDate(job.expires_at, true)}
+                        </p>
+                      ) : null}
+                      {job.status === 'failed' && job.error_code ? (
+                        <p className="data-export-meta">
+                          {ERRORS[job.error_code] ?? ERRORS.export_generation_failed}
+                        </p>
+                      ) : null}
+                      {job.requested_by_name ? (
+                        <p className="data-export-meta">Pedida por {job.requested_by_name}</p>
+                      ) : null}
+                    </div>
+                    <div className="data-export-job__actions">
+                      {job.downloadable ? (
+                        <Button
+                          disabled={downloading === job.id}
+                          onClick={() => void download(job)}
+                          size="sm"
+                          type="button"
+                        >
+                          {downloading === job.id ? 'Cargando…' : 'Descargar'}
+                        </Button>
+                      ) : null}
+                      {job.status === 'queued' ? (
+                        <Button
+                          onClick={() => void cancel(job)}
+                          size="sm"
+                          type="button"
+                          variant="secondary"
+                        >
+                          Cancelar
+                        </Button>
+                      ) : null}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="data-export-note">Todavía no se ha preparado ninguna exportación.</p>
+            )}
+          </section>
+
+          <form
+            className="ux-form data-export-schedule"
+            onSubmit={(event) => void saveSchedule(event)}
+          >
+            <h3>Exportación programada</h3>
+            <p className="data-export-note">
+              Habitta prepara una copia automáticamente y la deja en el historial. Se ejecuta en
+              nombre de quien guarda la programación y se suspende si esa persona pierde el permiso.
+            </p>
+            {overview.schedule?.suspended_reason ? (
+              <p className="settings-inline-alert" role="alert">
+                La programación está suspendida porque quien la guardó ya no administra el
+                condominio. Guárdala de nuevo para reactivarla.
+              </p>
+            ) : null}
+            <label>
+              <input
+                checked={schedule.active}
+                onChange={() => setSchedule({ ...schedule, active: !schedule.active })}
+                type="checkbox"
+              />{' '}
+              Activar la exportación programada
+            </label>
+            <div className="data-export-period">
+              <Field label="Frecuencia">
+                <select
+                  onChange={(event) =>
+                    setSchedule({
+                      ...schedule,
+                      frequency: event.target.value as 'weekly' | 'monthly',
+                      day: 1,
+                    })
+                  }
+                  value={schedule.frequency}
+                >
+                  <option value="weekly">Semanal</option>
+                  <option value="monthly">Mensual</option>
+                </select>
+              </Field>
+              <Field label={schedule.frequency === 'weekly' ? 'Día de la semana' : 'Día del mes'}>
+                <select
+                  onChange={(event) =>
+                    setSchedule({ ...schedule, day: Number(event.target.value) })
+                  }
+                  value={schedule.day}
+                >
+                  {schedule.frequency === 'weekly'
+                    ? WEEKDAYS.map((label, index) => (
+                        <option key={label} value={index + 1}>
+                          {label}
+                        </option>
+                      ))
+                    : Array.from({ length: 28 }, (_, index) => (
+                        <option key={index + 1} value={index + 1}>
+                          {index + 1}
+                        </option>
+                      ))}
+                </select>
+              </Field>
+            </div>
+            <fieldset className="data-export-formats">
+              <legend>Contenido</legend>
+              <label>
+                <input
+                  checked={schedule.formats.includes('xlsx')}
+                  onChange={() =>
+                    setSchedule({ ...schedule, formats: toggle(schedule.formats, 'xlsx') })
+                  }
+                  type="checkbox"
+                />{' '}
+                Excel
+              </label>
+              <label>
+                <input
+                  checked={schedule.formats.includes('csv')}
+                  onChange={() =>
+                    setSchedule({ ...schedule, formats: toggle(schedule.formats, 'csv') })
+                  }
+                  type="checkbox"
+                />{' '}
+                CSV
+              </label>
+              <label>
+                <input
+                  checked={schedule.includeFiles}
+                  onChange={() =>
+                    setSchedule({ ...schedule, includeFiles: !schedule.includeFiles })
+                  }
+                  type="checkbox"
+                />{' '}
+                Archivos originales
+              </label>
+              <small>Incluye todos los módulos.</small>
+            </fieldset>
+            {overview.schedule?.active && overview.schedule.next_run_at ? (
+              <p className="data-export-meta">
+                Próxima exportación: {formatDate(overview.schedule.next_run_at, true)}
+              </p>
+            ) : null}
+            <Button type="submit" variant="secondary">
+              Guardar programación
+            </Button>
+          </form>
+        </>
+      )}
+    </Surface>
+  );
+}

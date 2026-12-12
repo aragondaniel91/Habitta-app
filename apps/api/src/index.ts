@@ -46,6 +46,7 @@ import { importRoutes } from './import-routes';
 import { privateDocumentRoutes } from './private-document-routes';
 import { treasuryRoutes } from './treasury-routes';
 import { financialExportRoutes } from './financial-export-routes';
+import { dataExportRoutes } from './data-export-routes';
 import { peopleRelationshipRoutes } from './people-relationships-routes';
 import { recurringDuesRoutes } from './recurring-dues-routes';
 import { receivablesC2Routes } from './receivables-c2-routes';
@@ -103,6 +104,7 @@ app.route('/v1/condominiums', importRoutes);
 app.route('/v1/condominiums', privateDocumentRoutes);
 app.route('/v1/condominiums', treasuryRoutes);
 app.route('/v1/condominiums', financialExportRoutes);
+app.route('/v1/condominiums', dataExportRoutes);
 app.route('/v1/condominiums', peopleRelationshipRoutes);
 app.route('/v1/condominiums', recurringDuesRoutes);
 // Before the generic /receivables/:receivableId route below, so its static paths win.
