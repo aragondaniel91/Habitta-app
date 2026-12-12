@@ -1153,9 +1153,13 @@ create table public.platform_backup_runs (
   started_at timestamptz not null,
   finished_at timestamptz not null,
   source text not null default 'github_actions' check (source in ('github_actions', 'operator')),
-  run_reference text check (run_reference is null or run_reference ~ '^https://[A-Za-z0-9./_-]{1,300}$'),
+  -- PostgreSQL regular expressions allow at most 255 repetitions ({m,n} <= 255), so the length is
+  -- checked apart from the character set: the same limits, https:// plus 1 to 300 characters.
+  run_reference text check (run_reference is null or (char_length(run_reference) between 9 and 308
+    and run_reference ~ '^https://[A-Za-z0-9./_-]+$')),
   commit_sha text check (commit_sha is null or commit_sha ~ '^[0-9a-f]{40}$'),
-  object_key text check (object_key is null or object_key ~ '^[A-Za-z0-9/._:-]{1,300}$'),
+  object_key text check (object_key is null or (char_length(object_key) between 1 and 300
+    and object_key ~ '^[A-Za-z0-9/._:-]+$')),
   byte_size bigint check (byte_size is null or byte_size >= 0),
   sha256 text check (sha256 is null or sha256 ~ '^[0-9a-f]{64}$'),
   backup_created_at timestamptz,

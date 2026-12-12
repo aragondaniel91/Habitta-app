@@ -1,6 +1,6 @@
 -- Backup, Data Export & Disaster Recovery (20261213120000).
 begin;
-select plan(87);
+select plan(93);
 
 -- Users: 1 platform admin, 2 admin of A, 3 accountant of A, 4 owner of org B, 5 admin of B,
 -- 6 a second admin of A whose role is revoked during the test.
@@ -382,6 +382,28 @@ select ok((select bool_and(not k.condeferrable) from pg_constraint k
 select is((select count(*) from pg_trigger t join pg_class c on c.oid = t.tgrelid
            where c.relname in ('payments', 'units', 'condominiums') and not t.tgisinternal and t.tgenabled = 'D'), 0::bigint,
   'business triggers are enabled again once the recovery ends');
+
+-- ============================================ regression: evidence limits (PostgreSQL regex <= 255)
+-- The run reference and object key limits are 300 characters, above what a regex repetition can
+-- express, so the length is checked apart; these cases pin both bounds and the character set.
+select lives_ok($$ select habitta_internal.record_backup_run('retention_check', 'failed', now() - interval '40 days',
+  now() - interval '40 days', 'https://' || repeat('a', 300), null, repeat('k', 300), null, null, null, null, 'limit') $$,
+  'a run reference and an object key at exactly 300 characters are accepted');
+select throws_ok($$ select habitta_internal.record_backup_run('retention_check', 'failed', now() - interval '40 days',
+  now() - interval '40 days', 'https://' || repeat('a', 301), null, null, null, null, null, null, 'limit') $$, '23514', null,
+  'a run reference one character too long is refused');
+select throws_ok($$ select habitta_internal.record_backup_run('retention_check', 'failed', now() - interval '40 days',
+  now() - interval '40 days', null, null, repeat('k', 301), null, null, null, null, 'limit') $$, '23514', null,
+  'an object key one character too long is refused');
+select throws_ok($$ select habitta_internal.record_backup_run('retention_check', 'failed', now() - interval '40 days',
+  now() - interval '40 days', 'http://github.com/x', null, null, null, null, null, null, 'limit') $$, '23514', null,
+  'a run reference that is not https is refused');
+select throws_ok($$ select habitta_internal.record_backup_run('retention_check', 'failed', now() - interval '40 days',
+  now() - interval '40 days', 'https://', null, null, null, null, null, null, 'limit') $$, '23514', null,
+  'an https reference with nothing after the scheme is refused');
+select throws_ok($$ select habitta_internal.record_backup_run('retention_check', 'failed', now() - interval '40 days',
+  now() - interval '40 days', null, null, 'daily/../x y', null, null, null, null, 'limit') $$, '23514', null,
+  'an object key with characters outside the allowed set is refused');
 
 select * from finish();
 rollback;
