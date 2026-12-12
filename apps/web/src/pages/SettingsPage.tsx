@@ -25,6 +25,7 @@ import { PaymentProvidersPanel } from '../features/settings/PaymentProvidersPane
 import { SupportRequestsPanel } from '../features/settings/SupportRequestsPanel';
 import { CondominiumDangerZone } from '../features/settings/CondominiumDangerZone';
 import { CondominiumIdentityPanel } from '../features/settings/CondominiumIdentityPanel';
+import { DataExportPanel } from '../features/settings/DataExportPanel';
 import '../features/settings/settings-section-nav.css';
 import '../features/settings/collection-connector-panel.css';
 import {
@@ -78,6 +79,7 @@ const sectionLabels: Record<SettingsSection, string> = {
   cuenta: 'Cuenta y accesos',
   condominio: 'Perfil del condominio',
   facturacion: 'Plan y cobros',
+  respaldo: 'Respaldo y exportación de datos',
   seguridad: 'Seguridad',
 };
 
@@ -735,6 +737,12 @@ export function SettingsPage({ condominiumId, condominiumName, session }: Props)
           />
           <PaymentProvidersPanel condominiumId={condominiumId} session={session} />
           <CollectionConnectorPanel condominiumId={condominiumId} session={session} />
+        </ModuleTabPanel>
+      ) : null}
+
+      {activeSection === 'respaldo' ? (
+        <ModuleTabPanel id="respaldo" idPrefix="settings">
+          <DataExportPanel condominiumId={condominiumId} session={session} />
         </ModuleTabPanel>
       ) : null}
 

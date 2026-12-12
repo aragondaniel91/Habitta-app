@@ -67,7 +67,7 @@ preview_pids() {
 # without the marker is reported, never killed.
 stop_processes() {
   local name pidfile pid
-  for name in api static; do
+  for name in api static scheduler; do
     pidfile="${RUN}/${name}.pid"
     if [[ -f "${pidfile}" ]]; then
       pid="$(cat "${pidfile}")"
@@ -263,6 +263,14 @@ seed() {
       WEBSITE_JS="${SRC}/apps/platform-admin/website.js" node "${KIT}/seed-website-marketing.mjs" >> "${LOGS}/seed.log" 2>&1 \
       || die "Falló la carga de datos de Website y Marketing; ver ${LOGS}/seed.log"
   fi
+  # BDR: synthetic backup evidence for Super Admin (record_backup_run is owner-only, so it goes
+  # straight to the local preview database container; never anything else).
+  if [[ -f "${KIT}/seed-backup-recovery.sql" ]] \
+     && compgen -G "${SRC}/supabase/migrations/*_bdr_data_export_backup_recovery.sql" >/dev/null; then
+    docker exec -i supabase_db_habitta-preview psql -U postgres -d postgres -v ON_ERROR_STOP=1 -q \
+      < "${KIT}/seed-backup-recovery.sql" >> "${LOGS}/seed.log" 2>&1 \
+      || die "Falló la carga de evidencia sintética de respaldos; ver ${LOGS}/seed.log"
+  fi
   touch "${RUN}/seeded"
 }
 
@@ -290,6 +298,10 @@ start_services() {
     [[ "${i}" == 90 ]] && die "El Worker no respondió; ver ${LOGS}/api.log"
     sleep 2
   done
+  # BDR: the Cron Trigger that generates customer exports, every minute instead of every five, on
+  # the local Worker only (wrangler dev --test-scheduled exposes /__scheduled).
+  (env "${PV_MARK}" setsid nohup bash -c "while sleep 60; do curl -fsS -o /dev/null 'http://127.0.0.1:${PORT_API}/__scheduled?cron=*/5+*+*+*+*' || true; done" \
+     > "${LOGS}/scheduler.log" 2>&1 & echo $! > "${RUN}/scheduler.pid")
   for p in ${PORT_SITE} ${PORT_APP} ${PORT_ADMIN}; do
     curl -fsS "http://127.0.0.1:${p}/" >/dev/null || die "El servidor del puerto ${p} no responde; ver ${LOGS}/static.log"
   done

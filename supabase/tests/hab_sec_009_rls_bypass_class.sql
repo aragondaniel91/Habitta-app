@@ -424,7 +424,20 @@ insert into hab571_sd_registry (proname, overloads, anon_allowed, category, reas
   ('platform_restore_website_version_v1', 1, false, 'gate', 'raises before acting unless is_platform_admin() (Website & Marketing)'),
   ('platform_save_promotion_v1', 1, false, 'gate', 'raises before acting unless is_platform_admin() (Website & Marketing)'),
   ('platform_save_website_draft_v1', 1, false, 'gate', 'raises before acting unless is_platform_admin() (Website & Marketing)'),
-  ('platform_set_promotion_active_v1', 1, false, 'gate', 'raises before acting unless is_platform_admin() (Website & Marketing)');
+  ('platform_set_promotion_active_v1', 1, false, 'gate', 'raises before acting unless is_platform_admin() (Website & Marketing)'),
+  ('can_export_condominium_data', 1, false, 'caller_scoped', 'boolean for auth.uid() only: condominium_admin of the condominium or organization_owner of its organization (BDR)'),
+  ('get_condominium_data_export_overview_v1', 1, false, 'gate', 'raises 42501 before reading unless can_export_condominium_data(p_condominium) (BDR)'),
+  ('request_condominium_data_export_v1', 1, false, 'gate', 'raises 42501 before acting unless can_export_condominium_data(p_condominium) (BDR)'),
+  ('cancel_condominium_data_export_v1', 1, false, 'gate', 'raises 42501 unless can_export_condominium_data() for the condominium of the job (BDR)'),
+  ('save_condominium_data_export_schedule_v1', 1, false, 'gate', 'raises 42501 before acting unless can_export_condominium_data(p_condominium) (BDR)'),
+  ('authorize_condominium_data_export_download_v1', 1, false, 'gate', 'raises 42501 unless can_export_condominium_data() for the condominium of the job; returns no storage key (BDR)'),
+  ('platform_advance_recovery_request_v1', 1, false, 'gate', 'raises before acting unless is_platform_admin() (BDR)'),
+  ('platform_create_recovery_request_v1', 1, false, 'gate', 'raises before acting unless is_platform_admin() (BDR)'),
+  ('platform_get_backup_overview_v1', 1, false, 'gate', 'raises before reading unless is_platform_admin() (BDR)'),
+  ('platform_list_backup_runs_v1', 1, false, 'gate', 'raises before reading unless is_platform_admin() (BDR)'),
+  ('platform_list_data_exports_v1', 1, false, 'gate', 'raises before reading unless is_platform_admin() (BDR)'),
+  ('platform_list_recovery_requests_v1', 1, false, 'gate', 'raises before reading unless is_platform_admin() (BDR)'),
+  ('platform_update_backup_policy_v1', 1, false, 'gate', 'raises before acting unless is_platform_admin() (BDR)');
 
 -- Findings for the whole public schema: unregistered, new overload, or anon reach not approved.
 create function pg_temp.hab571_findings()

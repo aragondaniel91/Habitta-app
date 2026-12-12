@@ -12,6 +12,11 @@ on:
         required: false
         default: false
         type: boolean
+      recovery_condominium_id:
+        description: 'BDR: after the restore, extract this condominium (uuid) from the isolated copy as an encrypted snapshot for a selective recovery (production is never touched)'
+        required: false
+        default: ''
+        type: string
       survivor_email_sha256:
         description: 'sha256 of the lower-cased email of the account that must survive (the Master Admin). The address itself is never an input, because this repository is public.'
         required: false
@@ -23,6 +28,7 @@ permissions:
 
 env:
   BACKUP_BUCKET: habitta-database-backups-prod
+  HABITTA_PROD_PROJECT_REF: kgsfaahixbcwcmykmhat
 
 jobs:
   restore-drill:
@@ -30,6 +36,8 @@ jobs:
     timeout-minutes: 35
     environment: production
     steps:
+      - name: Note the start of the drill
+        run: echo "DRILL_STARTED_AT=$(date -u +'%Y-%m-%dT%H:%M:%SZ')" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
       - name: Set up Supabase CLI
         uses: supabase/setup-cli@v2
@@ -65,8 +73,8 @@ jobs:
         run: |
           set -euo pipefail
           case "$BACKUP_OBJECT_KEY" in
-            daily/*.tar.gz.enc) ;;
-            *) echo 'backup_object_key must be a daily/*.tar.gz.enc object' >&2; exit 1 ;;
+            daily/*.tar.gz.enc | monthly/*.tar.gz.enc) ;;
+            *) echo 'backup_object_key must be a daily/ or monthly/ *.tar.gz.enc object' >&2; exit 1 ;;
           esac
           umask 077
           mkdir -p .restore/encrypted .restore/plain
@@ -95,6 +103,7 @@ jobs:
           tar -C "$GITHUB_WORKSPACE/.restore/plain/extracted" -xzf "$GITHUB_WORKSPACE/.restore/plain/database-backup.tar.gz"
           cd "$GITHUB_WORKSPACE/.restore/plain/extracted"
           sha256sum --check manifest.sha256
+          echo "DRILL_BACKUP_CREATED_AT=$(tr -d '\r\n' < created-at.txt)" >> "$GITHUB_ENV"
           test -s schema.sql
           test -s data.sql
           test -s roles.sql
@@ -452,6 +461,88 @@ jobs:
             -in "$RUNNER_TEMP/reset-rehearsal.tar.gz" -out "$RUNNER_TEMP/reset-rehearsal.tar.gz.enc"
           rm -f "$RUNNER_TEMP/reset-rehearsal.tar.gz"
           exit "$status"
+      # BDR selective recovery: the condominium's rows, from the isolated restored copy only, leave
+      # the runner encrypted with the backup passphrase. The log carries table names and counts.
+      - name: Extract condominium recovery snapshot
+        id: condominium_snapshot
+        if: ${{ inputs.recovery_condominium_id != '' }}
+        # Its own outcome is recorded below; it never turns a verified restore into a failed drill.
+        continue-on-error: true
+        env:
+          BACKUP_ENCRYPTION_PASSPHRASE: ${{ secrets.BACKUP_ENCRYPTION_PASSPHRASE }}
+          CONDOMINIUM_ID: ${{ inputs.recovery_condominium_id }}
+        run: |
+          set -euo pipefail
+          [[ "$CONDOMINIUM_ID" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] || {
+            echo 'recovery_condominium_id must be a uuid' >&2; exit 1; }
+          DB_URL='postgresql://postgres:postgres@127.0.0.1:54322/postgres' \
+          SNAPSHOT="$RUNNER_TEMP/condominium-snapshot.jsonl.enc" \
+            bash scripts/recovery/condominium-recovery.sh extract | tee "$RUNNER_TEMP/condominium-counts.txt"
+          ROWS="$(psql 'postgresql://postgres:postgres@127.0.0.1:54322/postgres' -XqAt -v ON_ERROR_STOP=1 \
+            -v condominium="$CONDOMINIUM_ID" <<'SQL'
+          select count(*) from habitta_internal.condominium_recovery_extract(:'condominium'::uuid);
+          SQL
+          )"
+          test "$ROWS" -gt 0 || { echo 'The condominium does not exist in this backup.' >&2; exit 1; }
+          echo "SNAPSHOT_ROWS=$ROWS" >> "$GITHUB_ENV"
+      - name: Upload encrypted condominium snapshot
+        if: ${{ inputs.recovery_condominium_id != '' && steps.condominium_snapshot.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: condominium-snapshot-encrypted
+          path: ${{ runner.temp }}/condominium-snapshot.jsonl.enc
+          retention-days: 3
+          if-no-files-found: error
+      # BDR: the drill's verdict is recorded in production as evidence for Super Admin. This is the
+      # only production write of the drill: one append-only row with counts, durations and the
+      # backup key, through habitta_internal.record_backup_run.
+      - name: Record drill evidence
+        if: ${{ always() }}
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
+          JOB_STATUS: ${{ job.status }}
+          BACKUP_OBJECT_KEY: ${{ inputs.backup_object_key }}
+          REHEARSE_RESET: ${{ inputs.rehearse_reset }}
+          CONDOMINIUM_ID: ${{ inputs.recovery_condominium_id }}
+          SNAPSHOT_OUTCOME: ${{ steps.condominium_snapshot.outcome }}
+        run: |
+          set -euo pipefail
+          if [ -z "${SUPABASE_ACCESS_TOKEN:-}" ] || [ -z "${SUPABASE_DB_PASSWORD:-}" ] \
+            || [ "${SUPABASE_PROJECT_REF:-}" != "$HABITTA_PROD_PROJECT_REF" ]; then
+            echo "::warning title=Drill evidence::Production link unavailable; this drill is not recorded."
+            exit 0
+          fi
+          LINK_DIR="$RUNNER_TEMP/evidence-link"
+          mkdir -p "$LINK_DIR/supabase"
+          cp supabase/config.toml "$LINK_DIR/supabase/config.toml"
+          supabase link --workdir "$LINK_DIR" --project-ref "$SUPABASE_PROJECT_REF" >/dev/null
+          export RECORD_DB_URL="$(sed 's/:\[YOUR-PASSWORD\]@/@/' "$LINK_DIR/supabase/.temp/pooler-url")"
+          export PGPASSWORD="$SUPABASE_DB_PASSWORD"
+          METRICS='{}'
+          if [ -s .restore/plain/restored-metrics.tsv ]; then
+            METRICS="$(jq -cRn '[inputs | split("\t") | {(.[0]): (.[1] | tonumber)}] | add' < .restore/plain/restored-metrics.tsv)"
+          fi
+          DETAILS="$(jq -cn --argjson metrics "$METRICS" --arg reset "$REHEARSE_RESET" \
+            '$metrics + {invariants: "checked", rehearse_reset: ($reset == "true")}')"
+          if [ "$JOB_STATUS" = success ]; then
+            RUN_KIND=restore_drill RUN_STATUS=succeeded RUN_STARTED_AT="$DRILL_STARTED_AT" \
+              RUN_OBJECT_KEY="$BACKUP_OBJECT_KEY" RUN_BACKUP_CREATED_AT="${DRILL_BACKUP_CREATED_AT:-}" \
+              RUN_DETAILS="$DETAILS" bash scripts/backup/record-run.sh
+          else
+            RUN_KIND=restore_drill RUN_STATUS=failed RUN_STARTED_AT="$DRILL_STARTED_AT" \
+              RUN_OBJECT_KEY="$BACKUP_OBJECT_KEY" RUN_BACKUP_CREATED_AT="${DRILL_BACKUP_CREATED_AT:-}" \
+              RUN_ERROR='Database Restore Drill failed; see the workflow run.' bash scripts/backup/record-run.sh
+          fi
+          if [ -n "$CONDOMINIUM_ID" ]; then
+            RUN_KIND=condominium_recovery_plan \
+              RUN_STATUS="$([ "$SNAPSHOT_OUTCOME" = success ] && echo succeeded || echo failed)" \
+              RUN_STARTED_AT="$DRILL_STARTED_AT" RUN_OBJECT_KEY="$BACKUP_OBJECT_KEY" \
+              RUN_DETAILS="$(jq -cn --arg c "$CONDOMINIUM_ID" --arg rows "${SNAPSHOT_ROWS:-0}" '{condominium_id: $c, snapshot_rows: ($rows | tonumber)}')" \
+              bash scripts/backup/record-run.sh
+          fi
+          rm -rf "$LINK_DIR"
       - name: Upload encrypted rehearsal reports
         if: always() && inputs.rehearse_reset
         uses: actions/upload-artifact@v4

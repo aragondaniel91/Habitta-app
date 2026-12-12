@@ -59,7 +59,7 @@ copyFileSync(varsFile, join(outDir, '.dev.vars'));
 
 const child = spawn(
   wrangler,
-  ['dev', '--config', configPath, '--local', '--ip', ip, '--port', port],
+  ['dev', '--config', configPath, '--local', '--test-scheduled', '--ip', ip, '--port', port],
   { cwd: apiDir, stdio: 'inherit', env },
 );
 for (const s of ['SIGINT', 'SIGTERM']) process.on(s, () => child.kill(s));
