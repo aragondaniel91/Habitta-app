@@ -139,3 +139,39 @@ En la vista previa de VM1 (PostgREST 14.7) cada intento terminaba en `export_gen
 
 Ahora `serviceRpc` acepta respuestas vacías, la prueba de regresión simula el 204 real y el log `data_export_failed` incluye la causa original (tipo de error, o la RPC con su estado HTTP y su código), nunca datos de las filas.
 
+## Estándar del Excel de la exportación de datos
+
+La exportación integral (Configuración › Respaldo y exportación de datos) sigue un mismo estándar en sus 57 conjuntos de los 12 módulos. El libro se escribe con el mismo `XlsxWorkbook` del motor y su vista está en `apps/api/src/data-export/presentation.ts`.
+
+**Idioma.** Se elige al pedir la exportación o en la programación (español o inglés; `language` en la tarea y en la programación). Cambian los encabezados, los valores, los títulos, las hojas «Resumen»/«Summary» y «Diccionario»/«Dictionary», y la guía (`LEEME.txt`/`README.txt`). Los CSV y el manifiesto no cambian.
+
+**Cada hoja:**
+
+- título del conjunto, descripción, condominio, fecha y hora de generación, periodo y zona horaria;
+- encabezado con estilo, fijo y con filtro; anchos medidos sobre el contenido; impresión ajustada al ancho.
+
+**Cada columna:**
+
+| Contenido | En el Excel | En el CSV |
+| --- | --- | --- |
+| Referencia a otro registro (`unit_id`, `person_id`, `concept_id`, `account_id`…) | Nombre o descripción del registro: código de la unidad, nombre de la persona, concepto, cuenta, documento | Identificador |
+| Cuenta de Habitta (`created_by`, `approved_by`, `user_id`…) | Nombre de la persona | Identificador |
+| Rol, estado, categoría, tipo, evento | En palabras, en el idioma elegido | Código |
+| Importe | Número exacto con su moneda en el formato | Texto decimal exacto |
+| Alícuota, quórum, tasa de recargo | Número exacto con `%` (no se divide entre 100) | Texto decimal exacto |
+| Fecha / fecha y hora | Fecha real; las horas en la zona horaria del condominio (o UTC, rotulado, si no tiene) | ISO 8601 en UTC |
+| Sí/No, JSON | «Sí»/«No»; detalle legible «Clave: valor» | `true`/`false`; JSON |
+| Identificador propio, condominio, huella, versión del registro | No se muestran (la hoja «Diccionario» indica que están solo en el CSV) | Sí |
+
+**Nombres resueltos de forma segura.** El Worker indica qué columnas son referencias (`p_refs` de `service_data_export_page_v1`) y PostgreSQL devuelve las etiquetas de cada fila (`habitta_internal.data_export_label`):
+
+- cada búsqueda filtra por el condominio de la tarea; un registro de otro condominio no se resuelve nunca;
+- solo devuelve nombres, códigos, títulos, fechas e importes, nunca correos ni teléfonos;
+- una cuenta se nombra solo si es una persona del condominio o un miembro actual del condominio o de su organización; si no, el Excel dice «Cuenta sin vínculo actual con el condominio»;
+- una columna excluida de la exportación no se resuelve, porque solo se leen columnas presentes en la fila;
+- los pagos en borrador siguen sin aparecer.
+
+Las pruebas `presentation.test.ts` recorren los 57 conjuntos tal como los listó una exportación real (`presentation.fixture.ts`): toda columna tiene encabezado en los dos idiomas y ninguna referencia llega al Excel como identificador.
+
+**Pendiente observado.** `request_id` está en la lista global de columnas excluidas (por las claves de petición de otras tablas). Por eso los comentarios y adjuntos de solicitudes no indican a qué solicitud pertenecen ni en el CSV ni en el Excel. Corregirlo cambia qué datos salen de Habitta y queda para una decisión aparte.
+

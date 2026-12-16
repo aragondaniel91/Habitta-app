@@ -8,7 +8,7 @@ import { ZipStreamWriter } from '../data-export/zip-stream';
 import { Deflater, concatChunks, deflateEntry, type PreparedEntry } from './deflate';
 import { parseDecimal, decimalText, formatDecimalEs } from './decimal';
 
-export type XlsxKind = 'text' | 'money' | 'number' | 'integer' | 'date' | 'datetime';
+export type XlsxKind = 'text' | 'money' | 'number' | 'integer' | 'percent' | 'date' | 'datetime';
 export type XlsxColumn = { header: string; kind?: XlsxKind; currency?: string | null };
 export type XlsxValue = string | number | boolean | null | undefined;
 export type XlsxRowStyle = 'total' | 'emphasis' | 'label';
@@ -89,7 +89,16 @@ const BORDERS = [
 const FONT = { regular: 0, bold: 1, header: 2, title: 3, note: 4 } as const;
 const FILL = { none: 0, header: 2, total: 3, label: 4 } as const;
 const BORDER = { none: 0, header: 1, total: 2 } as const;
-const NUMFMT = { general: 0, integer: 3, date: 164, datetime: 165, decimal: 166 } as const;
+// percent shows the stored value with a % sign (12.5 → 12,50 %), it never divides by 100.
+const NUMFMT = {
+  general: 0,
+  integer: 3,
+  date: 164,
+  datetime: 165,
+  decimal: 166,
+  percent: 167,
+} as const;
+const FIRST_CURRENCY_FORMAT = 168;
 
 type XfKey = {
   font: number;
@@ -110,7 +119,7 @@ class StyleRegistry {
     if (!currency || !/^[A-Z]{3}$/.test(currency)) return NUMFMT.decimal;
     let id = this.currencyFormats.get(currency);
     if (id === undefined) {
-      id = 167 + this.currencyFormats.size;
+      id = FIRST_CURRENCY_FORMAT + this.currencyFormats.size;
       this.currencyFormats.set(currency, id);
     }
     return id;
@@ -136,6 +145,7 @@ class StyleRegistry {
       `<numFmt numFmtId="${NUMFMT.date}" formatCode="dd/mm/yyyy"/>`,
       `<numFmt numFmtId="${NUMFMT.datetime}" formatCode="dd/mm/yyyy hh:mm"/>`,
       `<numFmt numFmtId="${NUMFMT.decimal}" formatCode="#,##0.00"/>`,
+      `<numFmt numFmtId="${NUMFMT.percent}" formatCode="${escapeXml('#,##0.00##" %"')}"/>`,
       ...[...this.currencyFormats].map(
         ([code, id]) =>
           `<numFmt numFmtId="${id}" formatCode="${escapeXml(`"${code} "#,##0.00;"${code} "\\-#,##0.00`)}"/>`,
@@ -217,7 +227,8 @@ export class XlsxSheetWriter {
       if (column.kind === 'money') {
         const currency = options?.[index]?.currency ?? column.currency;
         text = `${currency ? `${currency} ` : ''}${formatDecimalEs(value)}`;
-      } else if (column.kind === 'date') text = '00/00/0000';
+      } else if (column.kind === 'percent') text = `${formatDecimalEs(value)} %`;
+      else if (column.kind === 'date') text = '00/00/0000';
       else if (column.kind === 'datetime') text = '00/00/0000 00:00';
       const longest = text.split('\n').reduce((max, line) => Math.max(max, line.length), 0);
       this.widths[index] = Math.max(this.widths[index] ?? 0, longest + 2);
@@ -330,7 +341,7 @@ export class XlsxSheetWriter {
       const column = this.columns[index] ?? { header: '', kind: 'text' as const };
       const ref = `${columnName(index)}${r}`;
       const kind = column.kind ?? 'text';
-      if (kind === 'money' || kind === 'number' || kind === 'integer') {
+      if (kind === 'money' || kind === 'number' || kind === 'integer' || kind === 'percent') {
         const decimal = parseDecimal(value);
         if (decimal) {
           const numFmt =
@@ -338,7 +349,9 @@ export class XlsxSheetWriter {
               ? this.styles.money(options?.[index]?.currency ?? column.currency)
               : kind === 'integer'
                 ? NUMFMT.integer
-                : NUMFMT.general;
+                : kind === 'percent'
+                  ? NUMFMT.percent
+                  : NUMFMT.general;
           // The decimal text from the database goes straight into the file, never via a float.
           cells.push(
             `<c r="${ref}" s="${this.cellStyle(numFmt, style)}"><v>${decimalText(decimal, 0)}</v></c>`,

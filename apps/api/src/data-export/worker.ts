@@ -2,23 +2,29 @@
 // matters (who may export, which condominium, which rows and columns, leases, retries, expiry);
 // this file only streams the package to private R2 and reports back.
 import { Deflater } from '../documents/deflate';
-import { XlsxWorkbook, type XlsxColumn, type XlsxSheetWriter } from '../documents/xlsx';
+import { XlsxWorkbook, type XlsxSheetWriter } from '../documents/xlsx';
 import { ServiceRpcError, serviceRpc } from '../notifications/worker';
 import type { NotificationBindings } from '../notifications/types';
 import {
   FORMAT_VERSION,
-  cellText,
-  columnLabel,
   csvHeader,
   csvLine,
-  isDateColumn,
-  isNumericColumn,
   readme,
   safeDownloadName,
   type DatasetResult,
   type ExportColumn,
   type ExportRow,
 } from './format';
+import {
+  DATASET_DESCRIPTIONS_EN,
+  WORDING,
+  columnHeading,
+  datasetView,
+  localWallClock,
+  say,
+  type ExportLanguage,
+  type ViewColumn,
+} from './presentation';
 import { Sha256, ZipStreamWriter, safeZipComponent } from './zip-stream';
 
 const PAGE_SIZE = 500;
@@ -31,6 +37,7 @@ type ClaimedDataset = {
   dataset: string;
   module: string;
   label_es: string;
+  label_en?: string;
   description_es: string;
   has_files: boolean;
   period_filtered: boolean;
@@ -41,6 +48,8 @@ export type ClaimedJob = {
   attempt: number;
   condominium_id: string;
   condominium_name: string | null;
+  condominium_timezone?: string | null;
+  language?: ExportLanguage;
   scope: 'full' | 'custom';
   modules: string[];
   formats: Array<'xlsx' | 'csv'>;
@@ -55,6 +64,8 @@ type Cleanup = { object_key: string; upload_id: string | null };
 type PageItem = {
   k: string;
   d: ExportRow;
+  /** Display labels of the row's references, resolved by the database in this condominium. */
+  l?: Record<string, string> | null;
   f: { key: string | null; name: string | null; sha256: string | null } | null;
 };
 
@@ -148,34 +159,27 @@ class MultipartSink {
   }
 }
 
-// Amount-like numeric columns are shown with two decimals and the row's currency; other numbers
-// keep their exact value. Timestamps are UTC, as the manifest states.
-const MONEY_COLUMN = /amount|balance|total|price|fee|surcharge|credit|debit|importe|monto/;
-const CURRENCY_COLUMNS = ['currency_code', 'original_currency_code', 'payment_currency_code'];
-const xlsxColumnFor = (column: ExportColumn, header: string): XlsxColumn => {
-  if (isNumericColumn(column))
-    return {
-      header,
-      kind: /^(integer|bigint|smallint)/.test(column.type)
-        ? 'integer'
-        : MONEY_COLUMN.test(column.name)
-          ? 'money'
-          : 'number',
-    };
-  if (isDateColumn(column)) return { header, kind: 'date' };
-  if (/^timestamp/.test(column.type)) return { header: `${header} (UTC)`, kind: 'datetime' };
-  return { header, kind: 'text' };
-};
-// Excel headers are clearer when unique within a sheet; two technical names can share a label.
-const uniqueHeaders = (columns: ExportColumn[]) => {
-  const seen = new Map<string, number>();
-  for (const column of columns) {
-    const label = columnLabel(column.name).toLowerCase();
-    seen.set(label, (seen.get(label) ?? 0) + 1);
+/** A time zone Intl accepts, or null (times are then shown in UTC). */
+const validTimeZone = (value: string | null | undefined) => {
+  if (!value) return null;
+  try {
+    new Intl.DateTimeFormat('en', { timeZone: value });
+    return value;
+  } catch {
+    return null;
   }
+};
+
+// Two technical columns can read the same in words; the second one names its source.
+const uniqueHeadings = (columns: ViewColumn[]) => {
+  const seen = new Map<string, number>();
+  for (const column of columns) seen.set(column.header, (seen.get(column.header) ?? 0) + 1);
+  const used = new Set<string>();
   return columns.map((column) => {
-    const label = columnLabel(column.name);
-    return (seen.get(label.toLowerCase()) ?? 0) > 1 ? `${label} (${column.name})` : label;
+    let header = column.header;
+    if ((seen.get(header) ?? 0) > 1 && used.has(header)) header = `${header} (${column.source})`;
+    used.add(header);
+    return header;
   });
 };
 
@@ -202,12 +206,15 @@ export async function buildExportPackage(
   const rpc = <T>(name: string, payload: Record<string, unknown>) =>
     serviceRpc<T>(env, name, { p_job: job.id, p_lease: job.lease_id, ...payload });
   const wantsCsv = job.formats.includes('csv');
+  const language: ExportLanguage = job.language === 'en' ? 'en' : 'es';
+  const timeZone = validTimeZone(job.condominium_timezone);
+  const condominiumName = job.condominium_name ?? say(WORDING.condominium, language);
   // The workbook is written sheet by sheet as pages arrive, compressed in memory; it is dropped
   // (with a warning) if the data outgrows what Excel can open comfortably.
   let workbook: XlsxWorkbook | null = job.formats.includes('xlsx')
     ? new XlsxWorkbook({
-        title: `Datos de ${job.condominium_name ?? 'condominio'}`,
-        subject: 'Exportación de datos de Habitta',
+        title: `${say(WORDING.workbookTitle, language)} ${condominiumName}`,
+        subject: language === 'en' ? 'Habitta data export' : 'Exportación de datos de Habitta',
         created: generatedAt,
       })
     : null;
@@ -225,9 +232,19 @@ export async function buildExportPackage(
     name: string | null;
     sha256: string | null;
   }> = [];
+  // Every sheet names the condominium, when and how it was generated, the period and the clock.
+  const generatedLocal = localWallClock(generatedAt.toISOString(), timeZone);
+  const stamp =
+    language === 'en'
+      ? `${generatedLocal.slice(0, 10)} ${generatedLocal.slice(11, 16)}`
+      : `${generatedLocal.slice(8, 10)}/${generatedLocal.slice(5, 7)}/${generatedLocal.slice(0, 4)} ${generatedLocal.slice(11, 16)}`;
   const subtitle = [
-    job.condominium_name ?? 'Condominio',
-    `Generado el ${generatedAt.toISOString().slice(0, 16).replace('T', ' ')} UTC por Habitta`,
+    condominiumName,
+    `${say(WORDING.generated, language)} ${stamp}${timeZone ? ` (${timeZone})` : ' UTC'} ${say(WORDING.byHabitta, language)} · ${
+      job.period_from
+        ? `${say(WORDING.period, language)}: ${job.period_from} – ${job.period_to}`
+        : say(WORDING.fullHistory, language)
+    } · ${timeZone ? `${say(WORDING.timeZone, language)} (${timeZone})` : say(WORDING.utc, language)}`,
   ];
   const omitXlsx = () => {
     workbook = null;
@@ -256,20 +273,29 @@ export async function buildExportPackage(
     const csv = wantsCsv ? new Deflater('deflate-raw', (bytes) => csvHash.update(bytes)) : null;
     if (csv) await csv.write(csvHeader(columns));
     if (workbook && xlsxRows + info.count > MAX_XLSX_ROWS) omitXlsx();
-    const currencyColumn = columns.find((column) => CURRENCY_COLUMNS.includes(column.name))?.name;
-    const headers = uniqueHeaders(columns);
+    // The workbook's view: readable headings, names for references, codes in words.
+    const view = datasetView(dataset.dataset, columns, language, timeZone);
+    const headers = uniqueHeadings(view.columns);
+    const title = language === 'en' ? (dataset.label_en ?? dataset.label_es) : dataset.label_es;
+    const description =
+      language === 'en'
+        ? (DATASET_DESCRIPTIONS_EN[dataset.dataset] ?? dataset.description_es)
+        : dataset.description_es;
     let sheet: XlsxSheetWriter | null = workbook
       ? (workbook as XlsxWorkbook).sheet(
-          dataset.label_es,
-          columns.map((column, index) => xlsxColumnFor(column, headers[index]!)),
+          title,
+          view.columns.map((column, index) => ({ header: headers[index]!, kind: column.kind })),
           {
-            title: dataset.label_es,
-            subtitle: [dataset.description_es, ...subtitle],
+            title,
+            subtitle: [description, ...subtitle],
             order: position + 2,
-            landscape: columns.length > 6,
+            landscape: view.columns.length > 6,
           },
         )
       : null;
+    // Labels are only worth resolving when a workbook is written.
+    const references =
+      sheet && Object.keys(view.references).length ? { p_refs: view.references } : {};
     let records = 0;
     let after: string | null = null;
     for (;;) {
@@ -277,6 +303,7 @@ export async function buildExportPackage(
         p_dataset: dataset.dataset,
         p_after: after,
         p_limit: PAGE_SIZE,
+        ...references,
       });
       for (const item of page) {
         records += 1;
@@ -287,17 +314,11 @@ export async function buildExportPackage(
             sheet = null;
             omitXlsx();
           } else {
-            const currency = currencyColumn ? cellText(item.d[currencyColumn]) || null : null;
+            const labels = item.l ?? {};
             await sheet.addRow(
-              columns.map((column) => {
-                // JSON values (objects, arrays) are kept as JSON text, as in the CSV.
-                const value = item.d[column.name];
-                return value !== null && typeof value === 'object'
-                  ? cellText(value)
-                  : (value as string | number | boolean | null | undefined);
-              }),
+              view.columns.map((column) => column.value(item.d, labels)),
               undefined,
-              currency ? columns.map(() => ({ currency })) : undefined,
+              view.columns.map((column) => ({ currency: column.currency?.(item.d) ?? null })),
             );
           }
         }
@@ -316,14 +337,28 @@ export async function buildExportPackage(
     }
     if (sheet) await sheet.close();
 
-    for (const column of columns)
-      dictionary.push([dataset.label_es, columnLabel(column.name), column.name, column.type]);
+    // Every technical column is listed; the ones the workbook leaves out say where to find them.
+    const shown = new Map(view.columns.map((column, index) => [column.source, index]));
+    for (const column of columns) {
+      const index = shown.get(column.name);
+      dictionary.push([
+        title,
+        index === undefined ? '—' : headers[index]!,
+        column.name,
+        column.type,
+        index === undefined
+          ? language === 'en'
+            ? 'Only in the CSV (technical identifier).'
+            : 'Solo en el CSV (identificador técnico).'
+          : view.columns[index]!.shows,
+      ]);
+    }
 
     results.push({
       dataset: dataset.dataset,
       module: dataset.module,
-      label: dataset.label_es,
-      description: dataset.description_es,
+      label: title,
+      description,
       columns,
       records,
       expected: info.count,
@@ -386,32 +421,34 @@ export async function buildExportPackage(
   const finalWorkbook = workbook as XlsxWorkbook | null;
   const xlsxPath = finalWorkbook && finalWorkbook.sheetCount ? `${baseName}-datos.xlsx` : null;
   if (finalWorkbook && xlsxPath) {
+    const w = (text: readonly [string, string]) => say(text, language);
     const summary = finalWorkbook.sheet(
-      'Resumen',
+      w(WORDING.summarySheet),
       [
-        { header: 'Información' },
-        { header: 'Descripción' },
-        { header: 'Registros', kind: 'integer' },
-        { header: 'Hoja' },
+        { header: w(WORDING.information) },
+        { header: w(WORDING.description) },
+        { header: w(WORDING.records), kind: 'integer' },
+        { header: w(WORDING.sheet) },
       ],
-      { title: 'Resumen de la exportación', subtitle, order: 0 },
+      { title: w(WORDING.summaryTitle), subtitle, order: 0 },
     );
     for (const item of results)
       await summary.addRow([item.label, item.description, item.records, item.sheet ?? '']);
     await summary.addRow(
-      ['Total', '', results.reduce((total, item) => total + item.records, 0), ''],
+      [w(WORDING.total), '', results.reduce((total, item) => total + item.records, 0), ''],
       'total',
     );
     await summary.close();
     const glossary = finalWorkbook.sheet(
-      'Diccionario',
+      w(WORDING.dictionarySheet),
       [
-        { header: 'Hoja' },
-        { header: 'Columna' },
-        { header: 'Nombre técnico (CSV)' },
-        { header: 'Tipo de dato' },
+        { header: w(WORDING.sheet) },
+        { header: w(WORDING.column) },
+        { header: w(WORDING.technical) },
+        { header: w(WORDING.type) },
+        { header: w(WORDING.shows) },
       ],
-      { title: 'Diccionario de columnas', subtitle, order: 1 },
+      { title: w(WORDING.dictionaryTitle), subtitle, order: 1, landscape: true },
     );
     for (const entry of dictionary) await glossary.addRow(entry);
     await glossary.close();
@@ -445,6 +482,7 @@ export async function buildExportPackage(
         .map((item) => item.dataset),
       formats: job.formats,
       include_files: job.include_files,
+      language,
     },
     export_id: job.id,
     attempt: job.attempt,
@@ -463,7 +501,7 @@ export async function buildExportPackage(
         : item.columns.filter((column) => column.name.endsWith('_id')).map((column) => column.name),
       columns: item.columns.map((column) => ({
         name: column.name,
-        label: columnLabel(column.name),
+        label: columnHeading(item.dataset, column.name, language),
         type: column.type,
         references:
           RELATIONS[column.name] ??
@@ -476,7 +514,10 @@ export async function buildExportPackage(
       checksums_file: 'SHA256SUMS.txt',
       monetary_values:
         'exact decimal text from the database, never converted to binary floating point',
-      timestamps: 'ISO 8601 in UTC',
+      timestamps:
+        'ISO 8601 in UTC in the CSV; the workbook shows them in the condominium time zone',
+      workbook:
+        'readable view: names instead of identifiers, codes in words; the CSV keeps identifiers and codes',
       warnings,
     },
     excluded: [
@@ -487,9 +528,11 @@ export async function buildExportPackage(
     ],
   };
   await add(
-    'LEEME.txt',
+    language === 'en' ? 'README.txt' : 'LEEME.txt',
     readme({
-      condominiumName: job.condominium_name ?? 'Condominio',
+      condominiumName,
+      language,
+      timeZone,
       generatedAt: generated,
       periodFrom: job.period_from,
       periodTo: job.period_to,

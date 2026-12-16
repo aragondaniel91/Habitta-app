@@ -142,8 +142,27 @@ describe('data export panel', () => {
       p_include_files: true,
       p_period_from: null,
       p_period_to: null,
+      p_language: 'es',
     });
     expect(container.textContent).toContain('Exportación en cola');
+  });
+
+  it('sends the workbook language chosen by the administrator', async () => {
+    rpc.mockResolvedValue({ data: overview([]), error: null });
+    await render();
+    const english = container.querySelector<HTMLInputElement>(
+      'input[name="data-export-language"]:not(:checked)',
+    )!;
+    await act(async () => english.click());
+    await act(async () => {
+      container
+        .querySelector('form')!
+        .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    expect(rpc).toHaveBeenCalledWith(
+      'request_condominium_data_export_v1',
+      expect.objectContaining({ p_language: 'en' }),
+    );
   });
 
   it('asks for a module before sending a custom export', async () => {

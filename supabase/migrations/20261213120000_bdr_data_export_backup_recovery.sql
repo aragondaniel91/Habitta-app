@@ -345,6 +345,224 @@ revoke all on function habitta_internal.data_export_period_predicate(habitta_int
 revoke all on function habitta_internal.data_export_rows(uuid, text, date, date, text, integer) from public, anon, authenticated, service_role;
 revoke all on function habitta_internal.data_export_count(uuid, text, date, date) from public, anon, authenticated, service_role;
 
+-- ======================================================================= reference labels
+-- The workbook shows names instead of identifiers: the unit's code, the person's name, the
+-- concept, the account. Every lookup is bound to the export's condominium, so a label can only
+-- come from that condominium; anything else (another condominium's record, a user with no link
+-- to it) resolves to null and the Worker says so. Only names, codes, titles, dates and amounts
+-- are returned: never contact data. The CSV keeps the identifiers.
+create function habitta_internal.data_export_uuid(p_value text)
+returns uuid
+language sql
+immutable
+set search_path = ''
+as $$
+  select case when p_value ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+              then p_value::uuid end;
+$$;
+
+create function habitta_internal.data_export_label(p_condominium uuid, p_kind text, p_id uuid)
+returns text
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  label text;
+begin
+  if p_condominium is null or p_id is null then
+    return null;
+  end if;
+  case p_kind
+    when 'organization' then
+      select o.name into label from public.organizations o
+      join public.condominiums c on c.organization_id = o.id
+      where c.id = p_condominium and o.id = p_id;
+    when 'condominium' then
+      select c.name into label from public.condominiums c where c.id = p_condominium and c.id = p_id;
+    when 'building' then
+      select b.name into label from public.buildings b where b.id = p_id and b.condominium_id = p_condominium;
+    when 'unit' then
+      select u.code into label from public.units u where u.id = p_id and u.condominium_id = p_condominium;
+    when 'scope' then
+      select f.name into label from public.financial_scopes f where f.id = p_id and f.condominium_id = p_condominium;
+    when 'person' then
+      select trim(p.first_name || ' ' || p.last_name) into label from public.people p
+      where p.id = p_id and p.condominium_id = p_condominium;
+    when 'user' then
+      -- A person of this condominium linked to the account, else the profile name of a current
+      -- member of the condominium or its organization. Former or unrelated accounts stay unnamed.
+      select coalesce(
+        (select trim(p.first_name || ' ' || p.last_name) from public.people p
+         where p.condominium_id = p_condominium and p.auth_user_id = p_id
+         order by (p.status = 'active') desc, p.created_at limit 1),
+        (select nullif(trim(pr.full_name), '') from public.profiles pr
+         where pr.id = p_id and (
+           exists (select 1 from public.condominium_memberships m
+                   where m.condominium_id = p_condominium and m.user_id = p_id)
+           or exists (select 1 from public.organization_memberships om
+                      join public.condominiums c on c.organization_id = om.organization_id
+                      where c.id = p_condominium and om.user_id = p_id))))
+      into label;
+    when 'concept' then
+      select c.name into label from public.charge_concepts c where c.id = p_id and c.condominium_id = p_condominium;
+    when 'charge_batch' then
+      select concat_ws(' · ', b.name, b.period) into label from public.charge_batches b
+      where b.id = p_id and b.condominium_id = p_condominium;
+    when 'receivable' then
+      select concat_ws(' · ', u.code, coalesce(nullif(trim(r.description), ''), c.name),
+               to_char(r.issue_date, 'YYYY-MM-DD'), r.currency_code || ' ' || r.original_amount::text)
+      into label
+      from public.receivable_items r
+      join public.units u on u.id = r.unit_id
+      left join public.charge_concepts c on c.id = r.concept_id
+      where r.id = p_id and r.condominium_id = p_condominium;
+    when 'ledger_entry' then
+      select concat_ws(' · ', u.code, nullif(trim(e.description), ''), to_char(e.effective_date, 'YYYY-MM-DD'),
+               e.currency_code || ' ' || e.amount::text)
+      into label
+      from public.receivable_ledger_entries e
+      left join public.units u on u.id = e.unit_id
+      where e.id = p_id and e.condominium_id = p_condominium;
+    when 'payment' then
+      select concat_ws(' · ', u.code, to_char(p.payment_date, 'YYYY-MM-DD'),
+               p.original_currency_code || ' ' || p.original_amount::text, nullif(trim(p.reference), ''))
+      into label
+      from public.payments p
+      left join public.units u on u.id = p.unit_id
+      -- Drafts are private to whoever prepares them and are not exported.
+      where p.id = p_id and p.condominium_id = p_condominium and p.status <> 'draft';
+    when 'allocation' then
+      select habitta_internal.data_export_label(p_condominium, 'payment', a.payment_id) into label
+      from public.payment_allocations a where a.id = p_id and a.condominium_id = p_condominium;
+    when 'credit_application' then
+      select concat_ws(' · ', u.code, a.credit_currency_code || ' ' || a.credit_amount::text,
+               to_char(a.proposed_at, 'YYYY-MM-DD'))
+      into label
+      from public.credit_applications a
+      left join public.units u on u.id = a.unit_id
+      where a.id = p_id and a.condominium_id = p_condominium;
+    when 'payment_method' then
+      select m.display_name || ' (' || m.currency_code || ')' into label
+      from public.condominium_payment_methods m where m.id = p_id and m.condominium_id = p_condominium;
+    when 'agreement' then
+      select concat_ws(' · ', u.code, a.currency_code, to_char(a.created_at, 'YYYY-MM-DD')) into label
+      from public.payment_agreements a
+      left join public.units u on u.id = a.unit_id
+      where a.id = p_id and a.condominium_id = p_condominium;
+    when 'proof' then
+      select p.original_filename into label from public.payment_proofs p
+      where p.id = p_id and p.condominium_id = p_condominium;
+    when 'expense_category' then
+      select c.name into label from public.expense_categories c where c.id = p_id and c.condominium_id = p_condominium;
+    when 'vendor' then
+      select v.name into label from public.vendors v where v.id = p_id and v.condominium_id = p_condominium;
+    when 'expense' then
+      select concat_ws(' · ', coalesce(nullif(trim(e.description), ''), e.invoice_number),
+               to_char(e.expense_date, 'YYYY-MM-DD'), e.currency_code || ' ' || e.amount::text)
+      into label
+      from public.expenses e where e.id = p_id and e.condominium_id = p_condominium;
+    when 'account' then
+      select a.name || ' (' || a.currency_code || ')' into label
+      from public.treasury_accounts a where a.id = p_id and a.condominium_id = p_condominium;
+    when 'movement' then
+      select concat_ws(' · ', a.name, to_char(m.occurred_on, 'YYYY-MM-DD'),
+               m.currency_code || ' ' || m.amount::text, nullif(trim(m.description), ''))
+      into label
+      from public.treasury_movements m
+      join public.treasury_accounts a on a.id = m.account_id
+      where m.id = p_id and m.condominium_id = p_condominium;
+    when 'transfer' then
+      select concat_ws(' · ', f.name || ' → ' || t.name, to_char(x.occurred_on, 'YYYY-MM-DD'),
+               x.currency_code || ' ' || x.amount::text)
+      into label
+      from public.treasury_transfers x
+      join public.treasury_accounts f on f.id = x.from_account_id
+      join public.treasury_accounts t on t.id = x.to_account_id
+      where x.id = p_id and x.condominium_id = p_condominium;
+    when 'reconciliation' then
+      select concat_ws(' · ', a.name, to_char(r.period_start, 'YYYY-MM-DD') || ' – ' || to_char(r.period_end, 'YYYY-MM-DD'))
+      into label
+      from public.treasury_reconciliations r
+      join public.treasury_accounts a on a.id = r.account_id
+      where r.id = p_id and r.condominium_id = p_condominium;
+    when 'exchange_rate' then
+      select concat_ws(' · ', r.from_currency_code || '/' || r.to_currency_code, r.rate::text,
+               to_char(r.effective_on, 'YYYY-MM-DD'))
+      into label
+      from public.condominium_exchange_rates r where r.id = p_id and r.condominium_id = p_condominium;
+    when 'budget' then
+      select b.name into label from public.budget_periods b where b.id = p_id and b.condominium_id = p_condominium;
+    when 'budget_version' then
+      select b.name || ' · v' || v.version_number into label
+      from public.budget_versions v
+      join public.budget_periods b on b.id = v.budget_period_id
+      where v.id = p_id and v.condominium_id = p_condominium;
+    when 'announcement' then
+      select a.title into label from public.announcements a where a.id = p_id and a.condominium_id = p_condominium;
+    when 'request_category' then
+      select c.name into label from public.service_request_categories c
+      where c.id = p_id and c.condominium_id = p_condominium;
+    when 'request' then
+      select concat_ws(' · ', r.request_number, r.title) into label
+      from public.service_requests r where r.id = p_id and r.condominium_id = p_condominium;
+    when 'request_comment' then
+      select left(regexp_replace(c.body, '\s+', ' ', 'g'), 80) into label
+      from public.service_request_comments c where c.id = p_id and c.condominium_id = p_condominium;
+    when 'document_category' then
+      select c.name into label from public.community_document_categories c
+      where c.id = p_id and c.condominium_id = p_condominium;
+    when 'folder' then
+      select f.name into label from public.community_document_folders f
+      where f.id = p_id and f.condominium_id = p_condominium;
+    when 'document' then
+      select d.title into label from public.community_documents d
+      where d.id = p_id and d.condominium_id = p_condominium;
+    when 'work_order' then
+      select concat_ws(' · ', w.work_order_number, w.title) into label
+      from public.maintenance_work_orders w where w.id = p_id and w.condominium_id = p_condominium;
+    when 'quote' then
+      select concat_ws(' · ', v.name, q.currency_code || ' ' || q.amount::text) into label
+      from public.maintenance_quotes q
+      left join public.vendors v on v.id = q.vendor_id
+      where q.id = p_id and q.condominium_id = p_condominium;
+    when 'proposal' then
+      select g.title into label from public.governance_proposals g
+      where g.id = p_id and g.condominium_id = p_condominium;
+    when 'option' then
+      select o.label into label from public.governance_options o
+      where o.id = p_id and o.condominium_id = p_condominium;
+    else
+      label := null;
+  end case;
+  return label;
+end;
+$$;
+
+-- p_refs maps a column to a kind, or to {"by": column, "map": {value: kind}} when the kind
+-- depends on another column (a treasury movement's source, an audit event's entity).
+create function habitta_internal.data_export_row_labels(p_condominium uuid, p_row jsonb, p_refs jsonb)
+returns jsonb
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select coalesce(jsonb_object_agg(x.column_name, x.label) filter (where x.label is not null), '{}'::jsonb)
+  from (
+    select ref.key as column_name,
+      habitta_internal.data_export_label(p_condominium,
+        case when jsonb_typeof(ref.value) = 'string' then ref.value #>> '{}'
+             else ref.value -> 'map' ->> (p_row ->> (ref.value ->> 'by')) end,
+        habitta_internal.data_export_uuid(p_row ->> ref.key)) as label
+    from jsonb_each(p_refs) ref
+    where p_row ? ref.key) x;
+$$;
+revoke all on function habitta_internal.data_export_uuid(text) from public, anon, authenticated, service_role;
+revoke all on function habitta_internal.data_export_label(uuid, text, uuid) from public, anon, authenticated, service_role;
+revoke all on function habitta_internal.data_export_row_labels(uuid, jsonb, jsonb) from public, anon, authenticated, service_role;
+
 -- ============================================================================== export tables
 create table habitta_internal.backup_settings (
   id boolean primary key default true check (id),
@@ -371,6 +589,8 @@ create table public.data_export_schedules (
   formats text[] not null check (cardinality(formats) between 1 and 2
     and formats <@ array['xlsx', 'csv']::text[]),
   include_files boolean not null default true,
+  -- Language of the workbook's headings, values and guide; the CSV stays technical either way.
+  language text not null default 'es' check (language in ('es', 'en')),
   next_run_at timestamptz,
   last_enqueued_at timestamptz,
   suspended_reason text check (suspended_reason is null or suspended_reason in ('owner_without_permission')),
@@ -396,6 +616,7 @@ create table public.data_export_jobs (
   include_files boolean not null,
   period_from date,
   period_to date,
+  language text not null default 'es' check (language in ('es', 'en')),
   status text not null default 'queued'
     check (status in ('queued', 'running', 'succeeded', 'failed', 'cancelled', 'expired')),
   attempts integer not null default 0 check (attempts between 0 and 10),
@@ -521,7 +742,7 @@ set search_path = ''
 as $$
   select jsonb_build_object(
     'id', j.id, 'origin', j.origin, 'scope', j.scope, 'modules', to_jsonb(j.modules),
-    'formats', to_jsonb(j.formats), 'include_files', j.include_files,
+    'formats', to_jsonb(j.formats), 'include_files', j.include_files, 'language', j.language,
     'period_from', j.period_from, 'period_to', j.period_to, 'status', j.status,
     'attempts', j.attempts, 'file_name', j.file_name, 'byte_size', j.byte_size,
     'sha256', j.sha256, 'summary', j.summary, 'error_code', j.error_code,
@@ -623,7 +844,7 @@ begin
     'schedule', case when s.id is null then null else jsonb_build_object(
       'active', s.active, 'frequency', s.frequency, 'day_of_week', s.day_of_week,
       'day_of_month', s.day_of_month, 'modules', to_jsonb(s.modules), 'formats', to_jsonb(s.formats),
-      'include_files', s.include_files, 'next_run_at', s.next_run_at,
+      'include_files', s.include_files, 'language', s.language, 'next_run_at', s.next_run_at,
       'last_enqueued_at', s.last_enqueued_at, 'suspended_reason', s.suspended_reason,
       'updated_at', s.updated_at) end,
     'jobs', coalesce((
@@ -643,7 +864,8 @@ create function public.request_condominium_data_export_v1(
   p_formats text[],
   p_include_files boolean,
   p_period_from date default null,
-  p_period_to date default null)
+  p_period_to date default null,
+  p_language text default 'es')
 returns jsonb
 language plpgsql
 security definer
@@ -660,6 +882,9 @@ begin
   end if;
   if p_scope not in ('full', 'custom') then
     raise exception 'invalid export scope' using errcode = '22023';
+  end if;
+  if coalesce(p_language, 'es') not in ('es', 'en') then
+    raise exception 'invalid export language' using errcode = '22023';
   end if;
   chosen := case when p_scope = 'full' then habitta_internal.data_export_all_modules()
                  else (select array_agg(distinct m order by m) from unnest(p_modules) m) end;
@@ -703,20 +928,21 @@ begin
         'headers', json_build_object('Retry-After', retry_after::text))::text;
   end if;
   insert into public.data_export_jobs
-    (condominium_id, requested_by, origin, scope, modules, formats, include_files, period_from, period_to)
+    (condominium_id, requested_by, origin, scope, modules, formats, include_files, period_from, period_to, language)
   values
     (p_condominium, auth.uid(), 'manual', p_scope, chosen,
      (select array_agg(distinct f order by f) from unnest(p_formats) f),
-     coalesce(p_include_files, false), p_period_from, p_period_to)
+     coalesce(p_include_files, false), p_period_from, p_period_to, coalesce(p_language, 'es'))
   returning * into j;
   perform habitta_internal.record_data_export_event(p_condominium, j.id, auth.uid(), 'requested',
     jsonb_build_object('scope', j.scope, 'modules', to_jsonb(j.modules), 'formats', to_jsonb(j.formats),
-      'include_files', j.include_files, 'period_from', j.period_from, 'period_to', j.period_to));
+      'include_files', j.include_files, 'period_from', j.period_from, 'period_to', j.period_to,
+      'language', j.language));
   return habitta_internal.data_export_job_json(j);
 end;
 $$;
-revoke all on function public.request_condominium_data_export_v1(uuid, text, text[], text[], boolean, date, date) from public, anon;
-grant execute on function public.request_condominium_data_export_v1(uuid, text, text[], text[], boolean, date, date) to authenticated;
+revoke all on function public.request_condominium_data_export_v1(uuid, text, text[], text[], boolean, date, date, text) from public, anon;
+grant execute on function public.request_condominium_data_export_v1(uuid, text, text[], text[], boolean, date, date, text) to authenticated;
 
 create function public.cancel_condominium_data_export_v1(p_job uuid)
 returns jsonb
@@ -754,7 +980,8 @@ create function public.save_condominium_data_export_schedule_v1(
   p_day integer,
   p_modules text[],
   p_formats text[],
-  p_include_files boolean)
+  p_include_files boolean,
+  p_language text default 'es')
 returns jsonb
 language plpgsql
 security definer
@@ -773,14 +1000,18 @@ begin
     or (p_frequency = 'monthly' and (p_day is null or p_day not between 1 and 28)) then
     raise exception 'invalid schedule' using errcode = '22023';
   end if;
+  if coalesce(p_language, 'es') not in ('es', 'en') then
+    raise exception 'invalid export language' using errcode = '22023';
+  end if;
   insert into public.data_export_schedules as x
     (condominium_id, active, frequency, day_of_week, day_of_month, modules, formats, include_files,
-     next_run_at, created_by, updated_by)
+     language, next_run_at, created_by, updated_by)
   values
     (p_condominium, coalesce(p_active, true), p_frequency,
      case when p_frequency = 'weekly' then p_day end,
      case when p_frequency = 'monthly' then p_day end,
      chosen, (select array_agg(distinct f order by f) from unnest(p_formats) f), coalesce(p_include_files, true),
+     coalesce(p_language, 'es'),
      habitta_internal.data_export_next_run(p_frequency,
        case when p_frequency = 'weekly' then p_day end,
        case when p_frequency = 'monthly' then p_day end, now()),
@@ -788,19 +1019,19 @@ begin
   on conflict (condominium_id) do update set
     active = excluded.active, frequency = excluded.frequency, day_of_week = excluded.day_of_week,
     day_of_month = excluded.day_of_month, modules = excluded.modules, formats = excluded.formats,
-    include_files = excluded.include_files, next_run_at = excluded.next_run_at,
+    include_files = excluded.include_files, language = excluded.language, next_run_at = excluded.next_run_at,
     -- Whoever saves the schedule becomes the account it runs as and is re-authorized each time.
     created_by = auth.uid(), updated_by = auth.uid(), suspended_reason = null, updated_at = now()
   returning * into s;
   perform habitta_internal.record_data_export_event(p_condominium, null, auth.uid(), 'schedule_saved',
     jsonb_build_object('active', s.active, 'frequency', s.frequency, 'day_of_week', s.day_of_week,
       'day_of_month', s.day_of_month, 'modules', to_jsonb(s.modules), 'formats', to_jsonb(s.formats),
-      'include_files', s.include_files));
+      'include_files', s.include_files, 'language', s.language));
   return public.get_condominium_data_export_overview_v1(p_condominium) -> 'schedule';
 end;
 $$;
-revoke all on function public.save_condominium_data_export_schedule_v1(uuid, boolean, text, integer, text[], text[], boolean) from public, anon;
-grant execute on function public.save_condominium_data_export_schedule_v1(uuid, boolean, text, integer, text[], text[], boolean) to authenticated;
+revoke all on function public.save_condominium_data_export_schedule_v1(uuid, boolean, text, integer, text[], text[], boolean, text) from public, anon;
+grant execute on function public.save_condominium_data_export_schedule_v1(uuid, boolean, text, integer, text[], text[], boolean, text) to authenticated;
 
 -- The Worker calls this with the downloader's own session, so revoking a role revokes the link
 -- immediately; there is no bearer URL that outlives the permission.
@@ -897,6 +1128,8 @@ begin
       'id', j.id, 'lease_id', j.lease_id, 'attempt', j.attempts,
       'condominium_id', j.condominium_id,
       'condominium_name', (select c.name from public.condominiums c where c.id = j.condominium_id),
+      'condominium_timezone', (select c.timezone from public.condominiums c where c.id = j.condominium_id),
+      'language', j.language,
       'scope', j.scope, 'modules', to_jsonb(j.modules), 'formats', to_jsonb(j.formats),
       'include_files', j.include_files, 'period_from', j.period_from, 'period_to', j.period_to,
       'origin', j.origin, 'created_at', j.created_at,
@@ -952,7 +1185,7 @@ $$;
 
 -- The condominium and the period come from the job, never from the caller.
 create function public.service_data_export_page_v1(
-  p_job uuid, p_lease uuid, p_dataset text, p_after text, p_limit integer)
+  p_job uuid, p_lease uuid, p_dataset text, p_after text, p_limit integer, p_refs jsonb default null)
 returns jsonb
 language plpgsql
 security definer
@@ -965,9 +1198,17 @@ begin
                  where d.dataset = p_dataset and d.module = any(j.modules)) then
     raise exception 'dataset not part of this export' using errcode = '22023';
   end if;
+  if p_refs is not null and (jsonb_typeof(p_refs) <> 'object'
+      or (select count(*) from jsonb_object_keys(p_refs)) > 40) then
+    raise exception 'invalid reference map' using errcode = '22023';
+  end if;
   return coalesce((
     select jsonb_agg(jsonb_build_object(
         'k', r.row_key, 'd', r.row_data,
+        -- Display labels for the workbook, resolved inside this condominium only. A column the
+        -- export withholds is never resolved, because only columns present in the row are read.
+        'l', case when p_refs is null then null else habitta_internal.data_export_row_labels(
+               j.condominium_id, r.row_data, p_refs) end,
         -- A file row whose key is null was removed on purpose (retention): reported, not fetched.
         'f', case when not j.include_files or (r.file_key is null and r.file_name is null) then null
              else jsonb_build_object('key', r.file_key, 'name', r.file_name, 'sha256', r.file_sha256) end)
@@ -1090,11 +1331,11 @@ begin
     if not exists (select 1 from public.data_export_jobs x
                    where x.condominium_id = s.condominium_id and x.status in ('queued', 'running')) then
       insert into public.data_export_jobs
-        (condominium_id, requested_by, origin, schedule_id, schedule_period, scope, modules, formats, include_files)
+        (condominium_id, requested_by, origin, schedule_id, schedule_period, scope, modules, formats, include_files, language)
       values
         (s.condominium_id, s.created_by, 'scheduled', s.id, period,
          case when s.modules @> habitta_internal.data_export_all_modules() then 'full' else 'custom' end,
-         s.modules, s.formats, s.include_files)
+         s.modules, s.formats, s.include_files, s.language)
       on conflict do nothing
       returning id into inserted;
     end if;
@@ -1150,7 +1391,7 @@ begin
   foreach f in array array[
     'public.service_claim_data_export_job_v1()',
     'public.service_data_export_dataset_v1(uuid, uuid, text)',
-    'public.service_data_export_page_v1(uuid, uuid, text, text, integer)',
+    'public.service_data_export_page_v1(uuid, uuid, text, text, integer, jsonb)',
     'public.service_record_data_export_upload_v1(uuid, uuid, text, text)',
     'public.service_complete_data_export_job_v1(uuid, uuid, text, text, bigint, text, jsonb)',
     'public.service_fail_data_export_job_v1(uuid, uuid, text, boolean)',

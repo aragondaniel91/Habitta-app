@@ -95,8 +95,8 @@ Cambiar la retención en Super Admin no cambia la regla de R2. La comprobación 
 
 **Formato:** un ZIP con:
 
-- `LEEME.txt`: la guía de lectura en español.
-- `<condominio>-datos.xlsx`: una hoja por conjunto, más «Resumen» y «Diccionario».
+- `LEEME.txt` (o `README.txt` en inglés): la guía de lectura en el idioma elegido.
+- `<condominio>-datos.xlsx`: una hoja por conjunto, más «Resumen» y «Diccionario». Es la vista legible; ver «Estándar del Excel de la exportación» en `docs/motor-de-documentos.md`.
 - `datos/*.csv`: UTF-8 con BOM, separados por comas.
 - `archivos/<conjunto>/<id>/<nombre>`: los archivos originales.
 - `manifest.json` y `SHA256SUMS.txt`.
@@ -116,7 +116,7 @@ Cambiar la retención en Super Admin no cambia la regla de R2. La comprobación 
 - **Borradores privados.** Un pago que un residente todavía prepara es privado (`payments_read`), y ni su comprobante ni sus eventos entran en la exportación hasta que lo envíe.
 - **Nada interno.**
   - Las columnas de ubicación en almacenamiento, de idempotencia y las que parecen credenciales se excluyen en SQL, y la prueba pgTAP lo verifica en todos los conjuntos.
-  - Los identificadores (UUID) se conservan, porque son las relaciones entre hojas.
+  - Los identificadores (UUID) se conservan en los CSV y el manifiesto, porque son las relaciones entre conjuntos. El Excel muestra en su lugar el nombre del registro relacionado, resuelto en SQL solo dentro del condominio de la exportación.
 - **Fórmulas.** Un texto que empieza por `=`, `+`, `-`, `@`, tabulador o retorno lleva un apóstrofo delante en el CSV; en el XLSX es una celda de texto con `quotePrefix`, que Excel mantiene como texto incluso al editarla. Los importes negativos siguen siendo números.
 - **Rutas del ZIP.** Los nombres de archivo del cliente se reducen a un componente seguro: sin `..`, `/`, `\`, unidades ni caracteres de control.
 - **Descargas privadas.** No hay URL pública ni firmada. La descarga pasa por el Worker con la sesión del usuario. La base de datos la autoriza y la audita, y verifica el condominio, el prefijo del objeto y el tamaño. La respuesta es `private, no-store`.

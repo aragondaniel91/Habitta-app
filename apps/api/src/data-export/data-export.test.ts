@@ -212,7 +212,8 @@ describe('condominium data export package', () => {
     expect(xml).toContain('=HYPERLINK(&quot;http://evil.invalid&quot;,&quot;pagar&quot;)');
     expect(styles).toContain('quotePrefix="1"');
     // JSON columns stay JSON text in both formats, never "[object Object]".
-    expect(xml).toContain('{&quot;canal&quot;:&quot;móvil&quot;,&quot;lote&quot;:[1,2]}');
+    // The workbook reads JSON as words; the CSV keeps the JSON itself.
+    expect(xml).toContain('Canal: móvil; Lote: (1; 2)');
     expect(xml).not.toContain('[object Object]');
     expect(csv).toContain('"{""canal"":""móvil"",""lote"":[1,2]}"');
   });
@@ -252,7 +253,7 @@ describe('condominium data export package', () => {
       consistent: true,
     });
     expect(manifest.datasets[0].columns).toEqual(
-      expect.arrayContaining([expect.objectContaining({ name: 'id', label: 'ID' })]),
+      expect.arrayContaining([expect.objectContaining({ name: 'id', label: 'Identificador' })]),
     );
     expect(manifest.condominium.id).toBe('33333333-3333-4333-8333-333333333333');
   });
@@ -297,6 +298,106 @@ describe('condominium data export package', () => {
     } finally {
       (columns.pagos as { count: number }).count = 2;
     }
+  });
+});
+
+describe('readable workbook', () => {
+  const team = {
+    dataset: 'equipo_accesos',
+    module: 'personas',
+    label_es: 'Equipo y accesos',
+    label_en: 'Team and access',
+    description_es: 'Roles de acceso al condominio en Habitta.',
+    has_files: false,
+    period_filtered: false,
+  };
+  const member = 'c0000000-0000-4000-8000-000000000001';
+  const stubTeam = () => {
+    const bodies: Array<Record<string, unknown>> = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init: RequestInit) => {
+        const name = String(url).split('/rpc/')[1]!;
+        const body = JSON.parse(String(init.body ?? '{}')) as Record<string, unknown>;
+        if (name === 'service_data_export_dataset_v1')
+          return Response.json({
+            count: 1,
+            columns: [
+              { name: 'id', type: 'uuid' },
+              { name: 'condominium_id', type: 'uuid' },
+              { name: 'user_id', type: 'uuid' },
+              { name: 'role', type: 'public.condominium_role' },
+              { name: 'created_at', type: 'timestamp with time zone' },
+            ],
+          });
+        bodies.push(body);
+        if (body.p_after) return Response.json([]);
+        return Response.json([
+          {
+            k: 'd0000000-0000-4000-8000-000000000001',
+            d: {
+              id: 'd0000000-0000-4000-8000-000000000001',
+              condominium_id: '33333333-3333-4333-8333-333333333333',
+              user_id: member,
+              role: 'payment_reviewer',
+              created_at: '2026-07-15T03:30:00.5+00:00',
+            },
+            // Labels exist only when the Worker asked for them.
+            l: body.p_refs ? { user_id: 'Ana Pérez' } : null,
+            f: null,
+          },
+        ]);
+      }),
+    );
+    return bodies;
+  };
+
+  it('shows names and words instead of identifiers and codes; the CSV keeps both', async () => {
+    const bodies = stubTeam();
+    const { entries } = await build({
+      modules: ['personas'],
+      datasets: [team],
+      condominium_timezone: 'America/Caracas',
+    });
+    expect(bodies[0]!.p_refs).toEqual({ user_id: 'user' });
+    const { sheets } = readXlsxSheets(entries.get('Residencias-Avila-datos.xlsx')!);
+    const sheet = sheets.get('Equipo y accesos')!;
+    expect(sheet).toContain('Persona del equipo');
+    expect(sheet).toContain('Ana Pérez');
+    expect(sheet).toContain('Revisor de pagos');
+    expect(sheet).toContain('America/Caracas');
+    expect(sheet).not.toContain(member);
+    expect(sheet).not.toContain('payment_reviewer');
+    expect(sheet).not.toContain('33333333-3333-4333-8333-333333333333');
+    const csv = text(entries.get('datos/equipo_accesos.csv'));
+    expect(csv).toContain(member);
+    expect(csv).toContain('payment_reviewer');
+    const glossary = sheets.get('Diccionario')!;
+    expect(glossary).toContain('user_id');
+    expect(glossary).toContain('Solo en el CSV');
+  });
+
+  it('writes the workbook and the guide in English when English is chosen', async () => {
+    stubTeam();
+    const { entries } = await build({ modules: ['personas'], datasets: [team], language: 'en' });
+    expect(entries.has('README.txt')).toBe(true);
+    expect(entries.has('LEEME.txt')).toBe(false);
+    const { sheets } = readXlsxSheets(entries.get('Residencias-Avila-datos.xlsx')!);
+    expect([...sheets.keys()]).toEqual(
+      expect.arrayContaining(['Summary', 'Dictionary', 'Team and access']),
+    );
+    const sheet = sheets.get('Team and access')!;
+    expect(sheet).toContain('Team member');
+    expect(sheet).toContain('Payment reviewer');
+    expect(sheet).toContain('Created on (UTC)');
+    const manifest = JSON.parse(text(entries.get('manifest.json')));
+    expect(manifest.scope.language).toBe('en');
+  });
+
+  it('does not ask for labels when no workbook is requested', async () => {
+    const bodies = stubTeam();
+    await build({ modules: ['personas'], datasets: [team], formats: ['csv'] });
+    expect(bodies[0]).not.toHaveProperty('p_refs');
   });
 });
 

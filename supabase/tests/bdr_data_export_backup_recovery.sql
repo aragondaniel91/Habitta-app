@@ -1,6 +1,6 @@
 -- Backup, Data Export & Disaster Recovery (20261213120000).
 begin;
-select plan(96);
+select plan(103);
 
 -- Users: 1 platform admin, 2 admin of A, 3 accountant of A, 4 owner of org B, 5 admin of B,
 -- 6 a second admin of A whose role is revoked during the test.
@@ -116,6 +116,9 @@ select throws_ok($$ select public.request_condominium_data_export_v1('b2000000-0
 select throws_ok($$ select public.request_condominium_data_export_v1('b2000000-0000-4000-8000-00000000000a',
   'full', null, array['csv'], false, current_date - 30, current_date) $$, '22023', null,
   'a complete export cannot be cut by period');
+select throws_ok($$ select public.request_condominium_data_export_v1('b2000000-0000-4000-8000-00000000000a',
+  'full', null, array['csv'], false, null, null, 'fr') $$, '22023', null,
+  'the workbook language is Spanish or English');
 
 insert into bdr values ('job1', public.request_condominium_data_export_v1('b2000000-0000-4000-8000-00000000000a',
   'full', null, array['xlsx','csv'], true) ->> 'id');
@@ -150,6 +153,24 @@ select throws_ok($$ select public.service_data_export_page_v1((select value::uui
 select is(jsonb_array_length(public.service_data_export_page_v1((select value::uuid from bdr where key = 'job1'),
   (select (value::jsonb -> 'job' ->> 'lease_id')::uuid from bdr where key = 'claim'), 'unidades', null, 10)),
   1, 'the lease holder pages the rows of its own condominium');
+-- Workbook labels: resolved inside the job's condominium only, never from another one.
+select is(public.service_data_export_page_v1((select value::uuid from bdr where key = 'job1'),
+  (select (value::jsonb -> 'job' ->> 'lease_id')::uuid from bdr where key = 'claim'), 'unidades', null, 10,
+  '{"building_id": "building", "created_by": "user"}'::jsonb) -> 0 -> 'l',
+  '{"building_id": "Torre Norte"}'::jsonb,
+  'a unit shows its building''s name; an account with no person or profile stays unnamed');
+reset role;
+select is(habitta_internal.data_export_label('b2000000-0000-4000-8000-00000000000a', 'unit',
+  'b4000000-0000-4000-8000-00000000000b'), null,
+  'a unit of condominium B never resolves in an export of condominium A');
+select is(habitta_internal.data_export_label('b2000000-0000-4000-8000-00000000000a', 'vendor',
+  'b5000000-0000-4000-8000-00000000000b'), null,
+  'nor does a vendor of condominium B');
+select is(habitta_internal.data_export_label('b2000000-0000-4000-8000-00000000000a', 'unknown_kind',
+  'b4000000-0000-4000-8000-00000000000a'), null, 'an unknown kind resolves to nothing');
+set local role service_role;
+select is((select value::jsonb -> 'job' ->> 'language' from bdr where key = 'claim'), 'es',
+  'the claimed job carries its language (Spanish by default)');
 select is((public.service_data_export_dataset_v1((select value::uuid from bdr where key = 'job1'),
   (select (value::jsonb -> 'job' ->> 'lease_id')::uuid from bdr where key = 'claim'), 'proveedores') ->> 'count')::integer,
   1, 'the dataset count is the condominium''s own');
@@ -269,12 +290,14 @@ select set_config('request.jwt.claim.sub','b0000000-0000-4000-8000-000000000005'
 select throws_ok($$ select public.save_condominium_data_export_schedule_v1('b2000000-0000-4000-8000-00000000000b',
   true, 'monthly', 31, array['pagos'], array['csv'], false) $$, '22023', null, 'a monthly schedule runs on day 1 to 28');
 select ok((public.save_condominium_data_export_schedule_v1('b2000000-0000-4000-8000-00000000000b',
-  true, 'weekly', 1, array['pagos','gastos'], array['csv'], false) ->> 'next_run_at')::timestamptz > now(),
+  true, 'weekly', 1, array['pagos','gastos'], array['csv'], false, 'en') ->> 'next_run_at')::timestamptz > now(),
   'a weekly schedule gets its next run in the future');
 reset role;
 set local role service_role;
 select is(public.service_enqueue_due_data_export_schedules_v1(now() + interval '8 days'), 1,
   'the due schedule creates one export');
+select is((select language from public.data_export_jobs where condominium_id = 'b2000000-0000-4000-8000-00000000000b'
+           and origin = 'scheduled'), 'en', 'the scheduled export keeps the schedule''s language');
 select is(public.service_enqueue_due_data_export_schedules_v1(now() + interval '8 days'), 0,
   'and only one per period');
 reset role;

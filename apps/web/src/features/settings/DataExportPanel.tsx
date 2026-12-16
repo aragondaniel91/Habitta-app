@@ -19,6 +19,9 @@ type Dataset = {
   period_filtered: boolean;
 };
 type ModuleOption = { module: string; datasets: Dataset[] };
+type ExportLanguage = 'es' | 'en';
+const LANGUAGE_LABELS: Record<ExportLanguage, string> = { es: 'Español', en: 'Inglés' };
+
 type ExportJob = {
   id: string;
   origin: 'manual' | 'scheduled';
@@ -26,6 +29,7 @@ type ExportJob = {
   modules: string[];
   formats: string[];
   include_files: boolean;
+  language?: ExportLanguage;
   period_from: string | null;
   period_to: string | null;
   status: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled' | 'expired';
@@ -53,6 +57,7 @@ type Schedule = {
   modules: string[];
   formats: string[];
   include_files: boolean;
+  language?: ExportLanguage;
   next_run_at: string | null;
   suspended_reason: string | null;
 };
@@ -150,7 +155,8 @@ export function describeJob(job: ExportJob) {
       : job.modules.map((module) => MODULE_LABELS[module] ?? module).join(', ');
   const formats = job.formats.map((format) => (format === 'xlsx' ? 'Excel' : 'CSV')).join(' + ');
   const period = job.period_from ? ` · del ${job.period_from} al ${job.period_to}` : '';
-  return `${scope} · ${formats}${job.include_files ? ' + archivos' : ''}${period}`;
+  const language = job.language === 'en' ? ' · en inglés' : '';
+  return `${scope} · ${formats}${job.include_files ? ' + archivos' : ''}${period}${language}`;
 }
 
 export function DataExportPanel({
@@ -169,6 +175,7 @@ export function DataExportPanel({
   const [modules, setModules] = useState<string[]>([]);
   const [formats, setFormats] = useState<string[]>(['xlsx', 'csv']);
   const [includeFiles, setIncludeFiles] = useState(true);
+  const [language, setLanguage] = useState<ExportLanguage>('es');
   const [periodFrom, setPeriodFrom] = useState('');
   const [periodTo, setPeriodTo] = useState('');
   const [downloading, setDownloading] = useState<{ id: string; percent: number | null } | null>(
@@ -181,6 +188,7 @@ export function DataExportPanel({
     modules: [] as string[],
     formats: ['xlsx', 'csv'],
     includeFiles: true,
+    language: 'es' as ExportLanguage,
   });
   const scopeRef = useRef(condominiumId);
   scopeRef.current = condominiumId;
@@ -217,6 +225,7 @@ export function DataExportPanel({
         modules: next.schedule.modules,
         formats: next.schedule.formats,
         includeFiles: next.schedule.include_files,
+        language: next.schedule.language ?? 'es',
       });
   }, [condominiumId]);
 
@@ -254,6 +263,7 @@ export function DataExportPanel({
       p_include_files: includeFiles,
       p_period_from: scope === 'custom' && periodFrom ? periodFrom : null,
       p_period_to: scope === 'custom' && periodTo ? periodTo : null,
+      p_language: language,
     });
     setBusy(false);
     if (rpcError) {
@@ -324,6 +334,7 @@ export function DataExportPanel({
       p_include_files: job.include_files,
       p_period_from: job.period_from,
       p_period_to: job.period_to,
+      p_language: job.language ?? 'es',
     });
     setBusy(false);
     if (rpcError) {
@@ -349,6 +360,7 @@ export function DataExportPanel({
       p_modules: chosen,
       p_formats: schedule.formats,
       p_include_files: schedule.includeFiles,
+      p_language: schedule.language,
     });
     if (rpcError) return setError(friendlyExportError(rpcError));
     setMessage(schedule.active ? 'Programación guardada.' : 'Programación guardada y desactivada.');
@@ -491,6 +503,25 @@ export function DataExportPanel({
                 />{' '}
                 Incluir comprobantes, soportes y documentos originales
               </label>
+            </fieldset>
+
+            <fieldset className="data-export-formats">
+              <legend>Idioma del Excel y de la guía</legend>
+              {(['es', 'en'] as const).map((value) => (
+                <label key={value}>
+                  <input
+                    checked={language === value}
+                    name="data-export-language"
+                    onChange={() => setLanguage(value)}
+                    type="radio"
+                  />{' '}
+                  {LANGUAGE_LABELS[value]}
+                </label>
+              ))}
+              <small>
+                El Excel muestra nombres, estados y fechas en este idioma. Los CSV conservan los
+                identificadores y códigos originales.
+              </small>
             </fieldset>
 
             <p className="data-export-note">
@@ -690,6 +721,18 @@ export function DataExportPanel({
                   type="checkbox"
                 />{' '}
                 Archivos originales
+              </label>
+              <label>
+                Idioma{' '}
+                <select
+                  onChange={(event) =>
+                    setSchedule({ ...schedule, language: event.target.value as ExportLanguage })
+                  }
+                  value={schedule.language}
+                >
+                  <option value="es">{LANGUAGE_LABELS.es}</option>
+                  <option value="en">{LANGUAGE_LABELS.en}</option>
+                </select>
               </label>
               <small>Incluye todos los módulos.</small>
             </fieldset>

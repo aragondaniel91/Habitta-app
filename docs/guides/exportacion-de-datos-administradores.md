@@ -39,17 +39,21 @@ La copia aparece en el **Historial** como «En cola» y luego «Preparando». Cu
 
 Un archivo ZIP con:
 
-- **LEEME.txt:** cómo leer el resto y cuántos registros hay de cada cosa.
-- **El libro de Excel:**
+- **LEEME.txt** (o **README.txt** si elegiste inglés): cómo leer el resto y cuántos registros hay de cada cosa.
+- **El libro de Excel**, en el idioma que elijas (español o inglés):
+  - Cada hoja lleva título, condominio, fecha de generación, periodo y zona horaria; el encabezado queda fijo y con filtros.
+  - Muestra nombres en lugar de identificadores: la unidad, la persona, el concepto, la cuenta, el documento o quién hizo cada cosa.
+  - Los roles, estados y categorías aparecen en palabras; los importes con su moneda, las alícuotas en %, y las fechas y horas en la hora del condominio.
   - La hoja **Resumen** cuenta los registros.
-  - La hoja **Diccionario** explica cada columna.
+  - La hoja **Diccionario** explica cada columna y dice qué columna técnica del CSV le corresponde.
 - **datos/:** los archivos CSV.
 - **archivos/:** los comprobantes y documentos originales, en una carpeta por tipo y por registro.
 - **manifest.json y SHA256SUMS.txt:** un índice técnico y las huellas de cada archivo. Sirven para comprobar que la copia está completa y no cambió.
 
 Consejos para leerlo:
 
-- Cada registro tiene un **ID**. Una columna como «ID unidad» indica a qué unidad pertenece ese pago o esa cuota (búscalo en la hoja *Unidades*).
+- En el Excel lees nombres. Los **CSV** son la versión técnica para llevar los datos a otro sistema: conservan el identificador de cada registro y columnas como `unit_id` que señalan el registro relacionado, con los códigos tal como están guardados.
+- Si una persona ya no tiene vínculo con el condominio, el Excel lo indica («Cuenta sin vínculo actual con el condominio») en lugar de mostrar su nombre.
 - Los importes van con todos sus decimales y con su moneda. Nunca se suman monedas distintas.
 - Si un texto empieza por `=`, `+`, `-` o `@`, en los CSV verás un apóstrofo delante; en Excel se guarda como texto. Es una protección para que la hoja de cálculo no lo ejecute como fórmula.
 
