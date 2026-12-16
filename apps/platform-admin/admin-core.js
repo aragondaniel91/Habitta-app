@@ -15,6 +15,7 @@
       'nav.subscriptions': 'Suscripciones',
       'nav.billing': 'Facturación',
       'nav.plans': 'Planes y precios',
+      'nav.website': 'Website y marketing',
       'nav.commercial': 'Acciones comerciales',
       'nav.users': 'Usuarios',
       'nav.support': 'Soporte',
@@ -65,6 +66,7 @@
       'nav.subscriptions': 'Subscriptions',
       'nav.billing': 'Billing',
       'nav.plans': 'Plans & pricing',
+      'nav.website': 'Website & marketing',
       'nav.commercial': 'Commercial actions',
       'nav.users': 'Users',
       'nav.support': 'Support',
@@ -1049,6 +1051,8 @@
       'M2 12a10 10 0 1 0 20 0a10 10 0 1 0-20 0 M8 12a4 4 0 1 0 8 0a4 4 0 1 0-8 0 M4.93 4.93l4.24 4.24 M14.83 14.83l4.24 4.24 M14.83 9.17l4.24-4.24 M4.93 19.07l4.24-4.24',
     communications: 'm3 11 18-5v12L3 14v-3z M11.6 16.8a3 3 0 1 1-5.8-1.6',
     health: 'M22 12h-4l-3 9L9 3l-3 9H2',
+    website:
+      'M2 12a10 10 0 1 0 20 0a10 10 0 1 0-20 0 M2 12h20 M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z',
     settings: 'M21 4h-7 M10 4H3 M21 12h-9 M8 12H3 M21 20h-5 M12 20H3 M14 2v4 M8 10v4 M16 18v4',
   };
 
@@ -1408,6 +1412,7 @@
         { key: 'overview', href: '/', icon: 'overview' },
         { key: 'billing', href: '/billing.html', icon: 'billing' },
         { key: 'plans', href: '/plans.html', icon: 'plans' },
+        { key: 'website', href: '/website.html', icon: 'website' },
       ],
     },
     {

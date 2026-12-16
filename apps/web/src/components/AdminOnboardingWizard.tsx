@@ -28,6 +28,7 @@ import {
   selfServiceTrialIntentFromMetadata,
   type SelfServiceTrialIntent,
 } from '../lib/selfServiceOnboarding';
+import { usePublicTrialDays } from '../lib/trialLength';
 import { supabase } from '../supabase';
 
 type Step = 'organization' | 'condominium' | 'review' | 'complete';
@@ -98,17 +99,20 @@ function structureSummary(input: AdminOnboardingInput) {
 }
 
 function TrialIntentNotice({ intent }: { intent: SelfServiceTrialIntent }) {
+  const trialDays = usePublicTrialDays();
   return (
     <p className="access-message" data-tone="info" role="status">
-      <strong>{selfServicePlanLabel(intent.planCode)}</strong> · prueba gratis por 30 días · periodo{' '}
-      {selfServiceBillingPeriodLabel(intent.billingPeriod)}. No se realizará ningún cargo hoy; la
-      configuración de pago se completa por separado.
+      <strong>{selfServicePlanLabel(intent.planCode)}</strong>
+      {` · prueba gratis por ${trialDays} días · periodo `}
+      {selfServiceBillingPeriodLabel(intent.billingPeriod)}.{' '}
+      {'No se realizará ningún cargo hoy; la configuración de pago se completa por separado.'}
     </p>
   );
 }
 
 export function AdminOnboardingWizard({ organizations, onComplete, onSignOut }: Props) {
   const hasOrganization = organizations.length > 0;
+  const trialDays = usePublicTrialDays();
   const [step, setStep] = useState<Step>(hasOrganization ? 'condominium' : 'organization');
   const [input, setInput] = useState<AdminOnboardingInput>(() =>
     createEmptyAdminOnboardingInput(organizations[0]?.id ?? ''),
@@ -476,7 +480,7 @@ export function AdminOnboardingWizard({ organizations, onComplete, onSignOut }: 
                   </h2>
                   <p>
                     {selfServiceIntent && !hasOrganization
-                      ? 'Tu condominio ya está listo para comenzar. Tienes 30 días para configurar la operación y conocer Habitta; no activamos cobros automáticos.'
+                      ? `Tu condominio ya está listo para comenzar. Tienes ${trialDays} días para configurar la operación y conocer Habitta; no activamos cobros automáticos.`
                       : 'Habitta ya conoce su identidad, ubicación y estructura física. Los siguientes módulos se configurarán sobre esa información.'}
                   </p>
                 </div>

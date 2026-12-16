@@ -9,6 +9,12 @@ import {
   recordCommercialConsent,
 } from '../../lib/commercial';
 import type { CommercialCheckoutPreview, CommercialSummary } from '../../lib/commercial';
+import {
+  browserPromotionStorage,
+  clearPromotionIntent,
+  promotionErrorMessage,
+  readPromotionIntent,
+} from '../../lib/promotionIntent';
 import './commercial-checkout.css';
 
 function formatMoney(value: number | undefined, currency = 'USD') {
@@ -38,7 +44,9 @@ function statusTone(status: CommercialSummary['status']) {
 }
 
 function errorMessage(error: unknown) {
-  return error instanceof Error ? error.message : 'No pudimos validar las condiciones comerciales.';
+  return error instanceof Error
+    ? promotionErrorMessage(error.message)
+    : 'No pudimos validar las condiciones comerciales.';
 }
 
 export function CommercialSummaryCard({
@@ -87,7 +95,8 @@ export function CommercialSummaryCard({
       .then((value) => {
         if (cancelled) return;
         setCheckout(value);
-        setOfferCode(value.promotion?.code ?? '');
+        // A code brought from the website is offered pre-filled; the customer still applies it.
+        setOfferCode(value.promotion?.code ?? readPromotionIntent(browserPromotionStorage()) ?? '');
         setOwnerCheckoutRequired(false);
       })
       .catch((error: unknown) => {
@@ -155,6 +164,7 @@ export function CommercialSummaryCard({
       setCheckout(result);
       setConsentAccepted(false);
       setConsentRecordedNow(true);
+      clearPromotionIntent(browserPromotionStorage());
       setSummary((current) =>
         current
           ? {

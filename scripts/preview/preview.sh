@@ -190,7 +190,12 @@ def sub(rel, pairs):
     open(path, "w").write(text)
 prod_api = "https://habitta-api-prod.aragondaniel91.workers.dev"
 dev_api = "https://habitta-api-dev.aragondaniel91.workers.dev"
-sub("apps/site/site.js", [(prod_api, api), ("https://app.mihabitta.com/", app + "/")])
+sub("apps/site/site.js", [(prod_api, api), ("https://app.mihabitta.com/", app + "/"),
+    # Website y Marketing: the site trusts draft previews only from the preview's console.
+    ("'https://admin.mihabitta.com',", f"'{admin}',"), ("'https://admin-preview.mihabitta.com',", f"'{admin}',")])
+# Website y Marketing: the console's default draft links to the app. An empty link keeps the site's
+# own target (the preview app); an http:// preview address would be refused by the database.
+sub("apps/platform-admin/website.js", [("href: 'https://app.mihabitta.com'", "href: ''")])
 sub("apps/site/legal.js", [(prod_api, api)])
 sub("apps/platform-admin/admin-core.js", [(prod_api, api), (dev_api, api)])
 sub("apps/platform-admin/onboarding.js", [(prod_api, api), (dev_api, api)])
@@ -226,7 +231,7 @@ install_and_build() {
      > "${LOGS}/web-build.log" 2>&1 || die "Falló la compilación; ver ${LOGS}/web-build.log"
   [[ -f "${SRC}/apps/web/dist/index.html" ]] || die "La compilación de la Web App no produjo dist/index.html."
   cat > "${SRC}/apps/platform-admin/config.js" <<EOF
-window.HABITTA_ADMIN_CONFIG = { supabaseUrl: '${PV_SUPA_URL}', supabaseAnonKey: '${PV_ANON_KEY}', apiBaseUrl: '${PV_API_URL}' };
+window.HABITTA_ADMIN_CONFIG = { supabaseUrl: '${PV_SUPA_URL}', supabaseAnonKey: '${PV_ANON_KEY}', apiBaseUrl: '${PV_API_URL}', siteUrl: '${PV_SITE_URL}' };
 EOF
   # Fail closed: nothing served may point at production, and both clients must point at the Worker.
   if grep -rIlE 'habitta-api-(prod|dev)\.aragondaniel91|kgsfaahixbcwcmykmhat\.supabase\.co|//(app|admin|admin-preview)\.mihabitta\.com' \
@@ -235,6 +240,10 @@ EOF
     die "Hay referencias a producción en los archivos servidos (listados arriba)."
   fi
   grep -q "apiBaseUrl: '${PV_API_URL}'" "${SRC}/apps/platform-admin/config.js" || die "La consola no apunta al Worker."
+  # Website y Marketing: the draft preview must frame the preview site, never mihabitta.com.
+  if [[ -f "${SRC}/apps/platform-admin/website.js" ]]; then
+    grep -q "siteUrl: '${PV_SITE_URL}'" "${SRC}/apps/platform-admin/config.js" || die "La consola no enmarca el sitio de la vista previa."
+  fi
   grep -rqF "${PV_API_URL}" "${SRC}/apps/web/dist/assets" || die "La Web App no apunta al Worker."
 }
 
@@ -249,6 +258,11 @@ seed() {
   SUPABASE_URL="http://127.0.0.1:${PORT_SUPA}" SUPABASE_SERVICE_ROLE_KEY="${PV_SERVICE_KEY}" SUPABASE_ANON_KEY="${PV_ANON_KEY}" \
     PREVIEW_PASSWORD="${password}" node "${KIT}/seed-preview.mjs" >> "${LOGS}/seed.log" 2>&1 \
     || die "Falló la carga de datos de la vista previa; ver ${LOGS}/seed.log"
+  if [[ -f "${SRC}/apps/platform-admin/website.js" ]]; then
+    SUPABASE_URL="http://127.0.0.1:${PORT_SUPA}" SUPABASE_ANON_KEY="${PV_ANON_KEY}" PREVIEW_PASSWORD="${password}" \
+      WEBSITE_JS="${SRC}/apps/platform-admin/website.js" node "${KIT}/seed-website-marketing.mjs" >> "${LOGS}/seed.log" 2>&1 \
+      || die "Falló la carga de datos de Website y Marketing; ver ${LOGS}/seed.log"
+  fi
   touch "${RUN}/seeded"
 }
 

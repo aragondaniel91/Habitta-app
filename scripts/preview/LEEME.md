@@ -52,6 +52,25 @@ ssh -L 4180:localhost:4180 -L 4181:localhost:4181 -L 4182:localhost:4182 -L 8787
 - **Comunicaciones:** una plantilla, un aviso publicado y un borrador.
 - **Legal:** un borrador de Términos sin publicar.
 
+## Website y Marketing
+
+Si el candidato incluye Website y Marketing (`apps/platform-admin/website.js`), además se cargan:
+
+- **Promociones:**
+  - `BIENVENIDA20` activa y visible en el sitio.
+  - `VERANO10` vencida.
+  - `ANUAL15` programada, solo para el plan anual.
+  - `PILOTO5` desactivada.
+- **Contenido:**
+  - Tres versiones publicadas (historial). La vigente está en español e inglés, con banner y teléfono.
+  - Una publicación programada a 3 días.
+  - Un borrador pendiente.
+- **Prospectos:** dos solicitudes de demostración con campaña.
+
+La consola enmarca el sitio de la vista previa (`siteUrl`) y el sitio solo acepta borradores de la consola de la vista previa.
+
+Las imágenes subidas solo se aceptan con `PREVIEW_HOST=localhost` (túnel SSH): la base rechaza las direcciones `http://` que no sean locales.
+
 ## Garantías
 
 - **Base de datos:** Supabase local nuevo (`habitta-preview`) con las migraciones del candidato. No usa ninguna credencial de producción.

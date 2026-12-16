@@ -1515,3 +1515,216 @@ dialog.modal[open] {
 .surface-card .facts dd {
   font-size: 0.9rem;
 }
+
+/* ------------------------------------------------------------------ Website y marketing (CMS)
+   Built from the console's own pieces (tabs, fields, notices, modal); these rules only lay out the
+   section editor, the list rows and the preview frame. */
+.cms-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1.5rem;
+  margin: 1rem 0 0.25rem;
+}
+
+.cms-lang-tabs {
+  margin: 0;
+}
+
+.cms-english-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 44px;
+  color: var(--text-strong);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.cms-sections {
+  display: grid;
+  gap: 0.75rem;
+  margin-top: 1rem;
+}
+
+.cms-section {
+  border: 1px solid var(--border);
+  border-radius: var(--hq-radius-control);
+  background: var(--surface);
+}
+
+.cms-section > summary {
+  min-height: 48px;
+  display: flex;
+  align-items: center;
+  padding: 0 1rem;
+  color: var(--text-strong);
+  cursor: pointer;
+  font-weight: 700;
+}
+
+.cms-section > summary:focus-visible {
+  outline: 3px solid var(--blue);
+  outline-offset: 2px;
+}
+
+.cms-section[open] > summary {
+  border-bottom: 1px solid var(--border);
+}
+
+.cms-section > .admin-form {
+  padding: 1rem;
+}
+
+.cms-fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--hq-radius-control);
+}
+
+.cms-fieldset > legend {
+  padding: 0 0.35rem;
+  color: var(--text-strong);
+  font-weight: 700;
+}
+
+.cms-inline-form {
+  margin-top: 0.25rem;
+}
+
+.cms-list {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.cms-list-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.75rem;
+  align-items: start;
+  padding: 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: var(--hq-radius-control);
+  background: var(--surface-subtle);
+}
+
+.cms-list-actions {
+  flex-wrap: nowrap;
+}
+
+.cms-check-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 0.4rem 1rem;
+}
+
+.cms-image {
+  display: grid;
+  grid-template-columns: 160px minmax(0, 1fr);
+  gap: 1rem;
+  align-items: start;
+}
+
+.cms-image-preview {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 4 / 3;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--hq-radius-control);
+  background: var(--surface-subtle);
+  overflow: hidden;
+}
+
+.cms-image-preview img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.cms-toolbar {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-top: 1rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--hq-radius-control);
+  background: var(--surface);
+  box-shadow: var(--hq-shadow-floating);
+}
+
+.cms-status {
+  margin: 0;
+  color: var(--habitta-muted);
+  font-size: 0.875rem;
+}
+
+.cms-status--dirty {
+  color: var(--amber, #a06400);
+  font-weight: 700;
+}
+
+.cms-preview-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem 1.5rem;
+  margin-bottom: 0.75rem;
+}
+
+.cms-preview-controls .tab-bar {
+  margin: 0;
+}
+
+.cms-preview-stage {
+  display: flex;
+  justify-content: flex-start;
+  overflow: hidden;
+  padding: 0.75rem;
+  border-radius: var(--hq-radius-control);
+  background: var(--surface-subtle);
+}
+
+.cms-preview-frame {
+  flex: none;
+  width: 100%;
+  height: min(70vh, 820px);
+  border: 1px solid var(--border);
+  border-radius: var(--hq-radius-control);
+  background: #fff;
+}
+
+.cms-preview-stage--mobile {
+  justify-content: center;
+}
+
+.cms-preview-stage--mobile .cms-preview-frame {
+  width: 390px;
+  max-width: 100%;
+}
+
+@media (max-width: 700px) {
+  .cms-list-row,
+  .cms-image {
+    grid-template-columns: 1fr;
+  }
+
+  .cms-toolbar {
+    position: static;
+  }
+
+  .cms-toolbar .inline-actions {
+    width: 100%;
+  }
+
+  .cms-toolbar .inline-actions > * {
+    flex: 1 1 auto;
+  }
+}
