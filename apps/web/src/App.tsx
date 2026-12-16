@@ -352,6 +352,20 @@ function HabittaApp() {
     workspaceLoading,
   ]);
 
+  // Release E: for the condominium's administration, Team lives in Configuración → Usuarios y
+  // accesos. Old links keep working by landing there. The organization owner without a role in the
+  // condominium (HAB-629) keeps /app/team, the only module its ownership opens.
+  useEffect(() => {
+    if (!session || workspaceLoading || !selectedCondominiumId || currentRoute.key !== 'team')
+      return;
+    const activeRoles = rolesForCondominium(memberships, selectedCondominiumId);
+    if (!activeRoles.includes('condominium_admin')) return;
+    const settingsRoute = APP_ROUTES.find((route) => route.key === 'settings');
+    if (!settingsRoute) return;
+    window.history.replaceState(window.history.state, '', `${settingsRoute.path}?tab=usuarios`);
+    setCurrentRoute(settingsRoute);
+  }, [currentRoute, memberships, selectedCondominiumId, session, workspaceLoading]);
+
   const completePasswordRecovery = () => {
     setPasswordRecoveryMode(false);
     window.history.replaceState({}, '', DEFAULT_ROUTE.path);
@@ -438,6 +452,11 @@ function HabittaApp() {
   );
   const residentOnly = roles.length > 0 && roles.every((role) => RESIDENT_ROLES.includes(role));
   const visibleRoutes = allowedRoutes(APP_ROUTES, roles, organizationOwner);
+  // Release E: the administration reaches Team from Configuración, so the menu does not list it
+  // twice. The route itself stays (it redirects there) for links written before.
+  const shellRoutes = roles.includes('condominium_admin')
+    ? visibleRoutes.filter((route) => route.key !== 'team')
+    : visibleRoutes;
   // A deep link to a module this role cannot open lands on the first one it can, so the interface
   // never renders a module the API is going to refuse. The effect above also normalizes the URL.
   const safeFallback =
@@ -734,6 +753,10 @@ function HabittaApp() {
       <SettingsPage
         condominiumId={selectedCondominiumId}
         condominiumName={condominiumName}
+        onOpenModule={(module, search) => {
+          const route = visibleRoutes.find((candidate) => candidate.key === module);
+          if (route) navigateWithFilters(route, search ?? '');
+        }}
         session={session}
       />
     );
@@ -767,7 +790,7 @@ function HabittaApp() {
         organizations={organizations}
         selectedCondominiumId={selectedCondominiumId}
         session={session}
-        visibleRoutes={visibleRoutes}
+        visibleRoutes={shellRoutes}
       >
         {/* Each module is its own chunk, so the shell stays on screen while one arrives. A
             condominium switch must remount that module so local rows, drawers, filters and cursors

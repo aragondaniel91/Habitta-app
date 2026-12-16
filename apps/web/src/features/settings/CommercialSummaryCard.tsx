@@ -4,10 +4,14 @@ import { Badge, Button, Field, Surface } from '../../components/ui';
 import { FeesIcon } from '../../components/icons';
 import {
   commercialBenefitLabel,
+  commercialDateRow,
+  commercialPriceRows,
   commercialStatusLabel,
+  commercialStatusNote,
   loadCommercialCheckoutPreview,
   recordCommercialConsent,
 } from '../../lib/commercial';
+import { grantedTrialDays } from '../../lib/trialLength';
 import type { CommercialCheckoutPreview, CommercialSummary } from '../../lib/commercial';
 import {
   browserPromotionStorage,
@@ -126,10 +130,20 @@ export function CommercialSummaryCard({
   if (!summary?.found || !summary.has_term) return null;
 
   const currency = summary.currency ?? 'USD';
-  const currentPrice = formatMoney(summary.current_effective_period_amount, currency);
-  const nextPrice = formatMoney(summary.next_period_amount, currency);
   const period = summary.billing_period === 'annual' ? 'año' : 'mes';
   const trial = summary.status === 'trialing';
+  // Release E: each amount is shown once; contracted and next prices appear only when they differ.
+  const priceRows = commercialPriceRows(summary);
+  const priceLabels = {
+    current: trial ? 'Precio durante la prueba' : 'Precio vigente',
+    contracted: 'Precio contratado',
+    next: trial ? 'Precio después de la prueba' : 'Próximo precio',
+  } as const;
+  const dateRow = commercialDateRow(summary);
+  const trialDays = grantedTrialDays(
+    summary.trial_starts_at,
+    checkout?.trial_ends_at ?? summary.trial_ends_at,
+  );
   const checkoutPeriod = checkout?.billing_period === 'annual' ? 'año' : 'mes';
   const normalizedInputCode = offerCode.trim().toUpperCase();
   const appliedOfferCode = checkout?.promotion?.code ?? '';
@@ -217,27 +231,17 @@ export function CommercialSummaryCard({
       </div>
 
       <dl className="settings-account-details">
+        {priceRows.map((row) => (
+          <div key={row.key}>
+            <dt>{priceLabels[row.key]}</dt>
+            <dd>
+              {formatMoney(row.amount, currency)}/{period}
+            </dd>
+          </div>
+        ))}
         <div>
-          <dt>Precio actual</dt>
-          <dd>
-            {currentPrice}/{period}
-          </dd>
-        </div>
-        <div>
-          <dt>Precio contratado</dt>
-          <dd>
-            {formatMoney(summary.contracted_period_amount, currency)}/{period}
-          </dd>
-        </div>
-        <div>
-          <dt>{trial ? 'Fin de prueba' : 'Próxima fecha'}</dt>
-          <dd>{formatDate(trial ? summary.trial_ends_at : summary.next_billing_date)}</dd>
-        </div>
-        <div>
-          <dt>Próximo precio</dt>
-          <dd>
-            {nextPrice}/{period}
-          </dd>
+          <dt>{dateRow.label}</dt>
+          <dd>{formatDate(dateRow.value)}</dd>
         </div>
         {summary.adjustment_ends_at ? (
           <div>
@@ -370,7 +374,11 @@ export function CommercialSummaryCard({
                       <div>
                         <small>Hasta {formatDate(checkout.trial_ends_at)}</small>
                         <strong>Prueba gratuita · $0</strong>
-                        <p>No hay cargo durante los 30 días de prueba.</p>
+                        <p>
+                          {trialDays
+                            ? `No hay cargo durante los ${trialDays} días de prueba.`
+                            : 'No hay cargo durante la prueba.'}
+                        </p>
                       </div>
                     </article>
                     <article>
@@ -449,17 +457,7 @@ export function CommercialSummaryCard({
         </section>
       ) : null}
 
-      <p className="settings-delivery-note">
-        {trial
-          ? summary.billing_consent_recorded || summary.commercial_status === 'confirmed'
-            ? 'Tu consentimiento comercial ya está registrado. Habitta no intentará un cobro automático mientras no exista también un método de pago preparado y el cobro automático permanezca deshabilitado.'
-            : 'Estás en tu prueba de 30 días. No se cobra hoy. Habitta no intentará un cobro automático al finalizar sin una configuración y consentimiento explícitos.'
-          : summary.adjustment_source === 'gift'
-            ? 'Este período fue otorgado sin costo y no representa un pago ni un abono contable.'
-            : summary.adjustment_source === 'coupon'
-              ? 'El descuento es temporal. Tu precio contractual base permanece registrado por separado.'
-              : 'El precio mostrado corresponde al término comercial vigente de tu suscripción.'}
-      </p>
+      <p className="settings-delivery-note">{commercialStatusNote(summary)}</p>
     </Surface>
   );
 }

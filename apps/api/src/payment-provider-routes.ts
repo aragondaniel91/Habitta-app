@@ -179,11 +179,11 @@ paymentProviderRoutes.post('/:id/payment-providers/stripe/onboarding', async (c)
       accountId,
       refreshUrl: appUrl(
         c,
-        `/app/settings?tab=facturacion&providerRefresh=1&condominium=${condominiumId}`,
+        `/app/settings?tab=cobros&providerRefresh=1&condominium=${condominiumId}`,
       ),
       returnUrl: appUrl(
         c,
-        `/app/settings?tab=facturacion&providerReturn=1&condominium=${condominiumId}`,
+        `/app/settings?tab=cobros&providerReturn=1&condominium=${condominiumId}`,
       ),
     });
     return c.json({

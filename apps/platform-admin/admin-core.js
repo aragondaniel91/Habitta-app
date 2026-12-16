@@ -22,6 +22,7 @@
       'nav.communications': 'Comunicaciones',
       'nav.health': 'Salud de la plataforma',
       'nav.backups': 'Respaldo y recuperación',
+      'nav.paymentIntegrations': 'Integraciones de pago',
       'nav.settings': 'Configuración',
       'nav.group.business': 'Negocio',
       'nav.group.customers': 'Clientes',
@@ -74,6 +75,7 @@
       'nav.communications': 'Communications',
       'nav.health': 'Platform health',
       'nav.backups': 'Backup & recovery',
+      'nav.paymentIntegrations': 'Payment integrations',
       'nav.settings': 'Settings',
       'nav.group.business': 'Business',
       'nav.group.customers': 'Customers',
@@ -1056,6 +1058,7 @@
     backups: 'M3 5a9 3 0 1 0 18 0a9 3 0 1 0-18 0 M3 5v14a9 3 0 0 0 18 0V5 M3 12a9 3 0 0 0 18 0',
     website:
       'M2 12a10 10 0 1 0 20 0a10 10 0 1 0-20 0 M2 12h20 M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z',
+    paymentIntegrations: 'M2 5h20v14H2z M2 10h20 M6 15h4',
     settings: 'M21 4h-7 M10 4H3 M21 12h-9 M8 12H3 M21 20h-5 M12 20H3 M14 2v4 M8 10v4 M16 18v4',
   };
 
@@ -1435,6 +1438,11 @@
         { key: 'communications', href: '/communications.html', icon: 'communications' },
         { key: 'health', href: '/health.html', icon: 'health' },
         { key: 'backups', href: '/backups.html', icon: 'backups' },
+        {
+          key: 'paymentIntegrations',
+          href: '/payment-integrations.html',
+          icon: 'paymentIntegrations',
+        },
         { key: 'settings', href: '/settings.html', icon: 'settings' },
       ],
     },

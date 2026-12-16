@@ -36,6 +36,12 @@ type Props = {
   condominiumId: string;
   condominiumName: string;
   session: Session;
+  /**
+   * Release E: rendered inside Configuración → Usuarios y accesos. The page then leaves the page
+   * title to Settings and shows a section heading instead; data, actions and authorization are the
+   * same component and the same server checks.
+   */
+  embedded?: boolean;
 };
 
 type TeamData = {
@@ -111,7 +117,12 @@ export function invitationDeliveryFailureMessage(delivery: AdminInvitationDelive
   return `${explanation} Código técnico: ${errorCode}.${requestReference}`;
 }
 
-export function TeamAccessPage({ condominiumId, condominiumName, session }: Props) {
+export function TeamAccessPage({
+  condominiumId,
+  condominiumName,
+  session,
+  embedded = false,
+}: Props) {
   const [data, setData] = useState<TeamData | null>(null);
   const [dataScope, setDataScope] = useState<string | null>(condominiumId);
   const [loading, setLoading] = useState(true);
@@ -418,8 +429,16 @@ export function TeamAccessPage({ condominiumId, condominiumName, session }: Prop
   return (
     <>
       <div className="team-access-page">
-        <PageHeader
-          actions={
+        {embedded ? (
+          <div className="settings-section-heading team-access-embedded-heading">
+            <div>
+              <span className="settings-kicker">Seguridad y colaboración</span>
+              <h2>Usuarios y accesos</h2>
+              <p className="settings-muted">
+                {condominiumName} · invita, asigna roles y controla el acceso administrativo. Tus
+                datos personales se editan en Mi cuenta.
+              </p>
+            </div>
             <div className="team-access-metrics">
               <span>
                 <strong>{activeMembers}</strong> activos
@@ -433,11 +452,29 @@ export function TeamAccessPage({ condominiumId, condominiumName, session }: Prop
                 <strong>{pendingInvitations}</strong> pendientes
               </span>
             </div>
-          }
-          description={`${condominiumName} · invita, asigna roles y controla el acceso administrativo.`}
-          eyebrow="Seguridad y colaboración"
-          title="Equipo y accesos"
-        />
+          </div>
+        ) : (
+          <PageHeader
+            actions={
+              <div className="team-access-metrics">
+                <span>
+                  <strong>{activeMembers}</strong> activos
+                </span>
+                {suspendedMembers ? (
+                  <span>
+                    <strong>{suspendedMembers}</strong> suspendidos
+                  </span>
+                ) : null}
+                <span>
+                  <strong>{pendingInvitations}</strong> pendientes
+                </span>
+              </div>
+            }
+            description={`${condominiumName} · invita, asigna roles y controla el acceso administrativo.`}
+            eyebrow="Seguridad y colaboración"
+            title="Equipo y accesos"
+          />
+        )}
 
         {error ? <div className="settings-inline-alert">{error}</div> : null}
         {deliveryWarning ? (

@@ -74,6 +74,8 @@ describe('SettingsPage functional behavior', () => {
     );
     saveNotificationSettings.mockResolvedValue(undefined);
     savePreference.mockResolvedValue(undefined);
+    // Release E: Mi cuenta is the default section; these cases exercise Notificaciones.
+    window.history.replaceState({}, '', '/app/settings?tab=notificaciones');
     host = document.createElement('div');
     document.body.append(host);
     root = createRoot(host);
@@ -99,15 +101,16 @@ describe('SettingsPage functional behavior', () => {
       );
     });
 
-  const saveButton = () =>
+  const findSaveButton = () =>
     Array.from(host.querySelectorAll('button')).find((button) =>
       button.textContent?.includes('Guardar cambios'),
-    )!;
+    );
+  const saveButton = () => findSaveButton()!;
 
-  it('enables Save only for actual global or personal-preference changes', async () => {
+  it('offers Save only while there are actual global or personal-preference changes', async () => {
     await render('c1');
     await flush();
-    expect(saveButton().disabled).toBe(true);
+    expect(findSaveButton()).toBeUndefined();
 
     act(() =>
       host
@@ -115,13 +118,14 @@ describe('SettingsPage functional behavior', () => {
         .click(),
     );
     expect(saveButton().disabled).toBe(false);
+    expect(host.textContent).toContain('1 cambios sin guardar');
 
     act(() =>
       host
         .querySelector<HTMLButtonElement>('[aria-label="Canal de correo del condominio"]')!
         .click(),
     );
-    expect(saveButton().disabled).toBe(true);
+    expect(findSaveButton()).toBeUndefined();
 
     act(() =>
       host
@@ -129,6 +133,22 @@ describe('SettingsPage functional behavior', () => {
         .click(),
     );
     expect(saveButton().disabled).toBe(false);
+  });
+
+  it('discards pending edits on request', async () => {
+    await render('c1');
+    await flush();
+    act(() =>
+      host
+        .querySelector<HTMLButtonElement>('[aria-label="Nueva cuota o cargo dentro de Habitta"]')!
+        .click(),
+    );
+    const discard = Array.from(host.querySelectorAll('button')).find(
+      (button) => button.textContent === 'Descartar cambios',
+    )!;
+    act(() => discard.click());
+    expect(findSaveButton()).toBeUndefined();
+    expect(savePreference).not.toHaveBeenCalled();
   });
 
   it('keeps only unsaved changes dirty and does not report a full save after a partial failure', async () => {
@@ -152,6 +172,7 @@ describe('SettingsPage functional behavior', () => {
     expect(host.textContent).toContain('Se guardaron algunos cambios');
     expect(host.textContent).not.toContain('Configuración guardada correctamente');
     expect(savePreference).toHaveBeenCalledTimes(1);
+    // The failed global change is still pending, so Save stays offered.
     expect(saveButton().disabled).toBe(false);
   });
 
@@ -180,9 +201,18 @@ describe('SettingsPage functional behavior', () => {
   });
 
   it('does not expose developer or authentication implementation copy', () => {
-    const page = readFileSync('src/pages/SettingsPage.tsx', 'utf8');
-    expect(page).not.toContain('Supabase Auth');
-    expect(page).not.toContain('En development el correo');
-    expect(page).not.toContain('session.user.id.slice');
+    for (const file of [
+      'src/pages/SettingsPage.tsx',
+      'src/features/settings/i18n.ts',
+      'src/features/settings/MyAccountSection.tsx',
+      'src/features/settings/SecuritySection.tsx',
+    ]) {
+      const source = readFileSync(file, 'utf8');
+      expect(source, file).not.toContain('Supabase Auth');
+      expect(source, file).not.toContain('En development el correo');
+      expect(source, file).not.toContain('session.user.id.slice');
+    }
+    // No user-visible string in either language names the provider behind sign-in.
+    expect(readFileSync('src/features/settings/i18n.ts', 'utf8')).not.toContain('Supabase');
   });
 });

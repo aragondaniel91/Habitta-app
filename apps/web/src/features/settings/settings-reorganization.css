@@ -1,0 +1,439 @@
+/* Release E — Configuración: grouped navigation and section layout. Uses the existing tokens. */
+
+.settings-shell {
+  display: grid;
+  grid-template-columns: minmax(15rem, 17.5rem) minmax(0, 1fr);
+  gap: 1.25rem;
+  align-items: start;
+}
+
+.settings-nav {
+  position: sticky;
+  top: calc(var(--topbar-height, 64px) + 1rem);
+  display: grid;
+  gap: 0.75rem;
+  padding: 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: 0 5px 18px rgb(13 27 42 / 0.035);
+}
+
+.settings-nav__toggle {
+  display: none;
+}
+
+.settings-nav__groups {
+  display: grid;
+  gap: 0.85rem;
+}
+
+.settings-nav__group-title {
+  margin: 0 0 0.35rem;
+  padding: 0 0.5rem;
+  color: var(--muted);
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.settings-nav__group ul {
+  display: grid;
+  gap: 0.2rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.settings-nav__item {
+  width: 100%;
+  min-height: 48px;
+  display: grid;
+  gap: 0.1rem;
+  padding: 0.55rem 0.7rem;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-strong, inherit);
+  text-align: left;
+  cursor: pointer;
+}
+
+.settings-nav__item strong {
+  font-size: 0.86rem;
+}
+
+.settings-nav__item small {
+  color: var(--muted);
+  font-size: 0.72rem;
+}
+
+.settings-nav__item:hover {
+  background: var(--surface-subtle);
+}
+
+.settings-nav__item[aria-current='page'] {
+  background: var(--blue-soft);
+  color: var(--blue);
+  box-shadow: inset 3px 0 0 var(--blue);
+}
+
+.settings-nav__item:focus-visible,
+.settings-nav__toggle:focus-visible {
+  outline: 3px solid var(--focus-ring, currentColor);
+  outline-offset: 2px;
+}
+
+.settings-content {
+  min-width: 0;
+  display: grid;
+  gap: 1rem;
+  outline: none;
+}
+
+.settings-language-note,
+.settings-scope-note {
+  margin: 0;
+  padding: 0.7rem 0.9rem;
+  border: 1px solid var(--amber-border);
+  border-radius: var(--radius-md);
+  background: var(--amber-soft);
+  color: var(--text-strong, inherit);
+  font-size: 0.84rem;
+}
+
+.settings-scope-note {
+  border-color: var(--border);
+  background: var(--surface-subtle);
+}
+
+.settings-section-stack {
+  display: grid;
+  gap: 1rem;
+  min-width: 0;
+}
+
+.settings-form {
+  display: grid;
+  gap: 1rem;
+}
+
+.settings-form-actions {
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.settings-form-actions .settings-save-state {
+  margin-right: auto;
+  color: var(--muted);
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+
+.settings-subsection {
+  display: grid;
+  gap: 0.5rem;
+  margin-top: 1rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--border);
+}
+
+.settings-subsection h3,
+.settings-subsection h4 {
+  margin: 0;
+}
+
+.settings-inline-alert--info {
+  border-color: var(--border);
+  background: var(--blue-soft);
+  color: var(--navy);
+}
+
+.settings-heading-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius-md);
+  background: var(--blue-soft);
+  color: var(--blue);
+}
+
+.settings-link-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+
+.settings-session-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+  margin-top: 1rem;
+}
+
+.settings-session-actions > div {
+  display: grid;
+  gap: 0.35rem;
+  align-content: start;
+}
+
+.settings-session-actions small {
+  color: var(--muted);
+}
+
+/* Payment collection */
+.settings-collection-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+}
+
+.settings-collection-family h3 {
+  margin: 0;
+}
+
+.settings-collection-list {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0.75rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.settings-collection-list li,
+.settings-provider-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.65rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+
+.settings-collection-list li > div,
+.settings-provider-status > div {
+  flex: 1 1 12rem;
+  min-width: 0;
+  display: grid;
+  gap: 0.1rem;
+}
+
+.settings-collection-list small,
+.settings-provider-status small {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.settings-collection-list li[data-inactive] {
+  background: var(--surface-subtle);
+}
+
+/* Help & support */
+.settings-support-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 1rem;
+  align-items: start;
+}
+
+.settings-support-history {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0.75rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.settings-support-history__item {
+  width: 100%;
+  min-height: 48px;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.65rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.settings-support-history__item > span {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 0.15rem;
+}
+
+.settings-support-history__item small {
+  color: var(--muted);
+}
+
+.settings-support-history__item:hover {
+  border-color: var(--border-strong, var(--border));
+}
+
+.settings-support-history__item:focus-visible {
+  outline: 3px solid var(--focus-ring, currentColor);
+  outline-offset: 2px;
+}
+
+.settings-support-thread {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.settings-support-thread header {
+  display: grid;
+  gap: 0.25rem;
+  justify-items: start;
+}
+
+.settings-support-thread h3 {
+  margin: 0;
+}
+
+.settings-support-messages {
+  display: grid;
+  gap: 0.6rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.settings-support-messages li {
+  display: grid;
+  gap: 0.2rem;
+  padding: 0.65rem 0.8rem;
+  border-radius: var(--radius-md);
+  background: var(--surface-subtle);
+}
+
+.settings-support-messages li[data-author='platform'] {
+  background: var(--blue-soft);
+}
+
+.settings-support-messages p {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.settings-support-messages small {
+  color: var(--muted);
+}
+
+.settings-guides {
+  display: grid;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+
+.settings-guides details {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 0.6rem 0.8rem;
+}
+
+.settings-guides summary {
+  display: grid;
+  gap: 0.15rem;
+  min-height: 44px;
+  cursor: pointer;
+}
+
+.settings-guides summary small {
+  color: var(--muted);
+}
+
+.settings-guides h4 {
+  margin: 0.75rem 0 0.35rem;
+}
+
+.team-access-embedded-heading {
+  flex-wrap: wrap;
+}
+
+@media (max-width: 930px) {
+  .settings-shell {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .settings-nav {
+    position: static;
+    padding: 0.5rem;
+  }
+
+  .settings-nav__toggle {
+    width: 100%;
+    min-height: 48px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.5rem 0.75rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--surface);
+    color: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .settings-nav__toggle span {
+    display: grid;
+  }
+
+  .settings-nav__toggle small {
+    color: var(--muted);
+    font-size: 0.72rem;
+  }
+
+  .settings-nav__toggle svg {
+    transition: transform 0.15s ease;
+  }
+
+  .settings-nav[data-open] .settings-nav__toggle svg {
+    transform: rotate(180deg);
+  }
+
+  .settings-nav__groups {
+    display: none;
+    padding-top: 0.5rem;
+  }
+
+  .settings-nav[data-open] .settings-nav__groups {
+    display: grid;
+  }
+
+  .settings-support-layout,
+  .settings-collection-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 560px) {
+  .settings-session-actions {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .settings-form-actions {
+    justify-content: stretch;
+  }
+
+  .settings-form-actions .button {
+    flex: 1 1 auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .settings-nav__toggle svg {
+    transition: none;
+  }
+}
