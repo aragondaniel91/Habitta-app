@@ -319,8 +319,11 @@ reset role;
 set local role service_role;
 select is(public.service_enqueue_due_data_export_schedules_v1(now() + interval '8 days'), 1,
   'the due schedule creates one export');
+-- The table itself is closed to service_role: read it as the test owner, then go back.
+reset role;
 select is((select language from public.data_export_jobs where condominium_id = 'b2000000-0000-4000-8000-00000000000b'
            and origin = 'scheduled'), 'en', 'the scheduled export keeps the schedule''s language');
+set local role service_role;
 select is(public.service_enqueue_due_data_export_schedules_v1(now() + interval '8 days'), 0,
   'and only one per period');
 reset role;
