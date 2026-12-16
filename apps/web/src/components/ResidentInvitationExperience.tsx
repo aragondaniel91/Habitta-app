@@ -1,3 +1,5 @@
+import { LegalConsentLabel, useCurrentLegal } from './LegalConsentLabel';
+import { rememberLegalAcceptance } from '../lib/legal';
 import { useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
 import type { Session } from '@supabase/supabase-js';
@@ -27,6 +29,7 @@ export function ResidentInvitationExperience({ rawToken }: Props) {
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [acceptedTerms, setAcceptedTerms] = useState(false);
+  const currentLegal = useCurrentLegal();
   const [submitting, setSubmitting] = useState(false);
   const [accepting, setAccepting] = useState(false);
   const [accepted, setAccepted] = useState(false);
@@ -118,6 +121,7 @@ export function ResidentInvitationExperience({ rawToken }: Props) {
       setMessage({ tone: 'error', text: 'Debes aceptar los términos para crear la cuenta.' });
       return;
     }
+    rememberLegalAcceptance('resident_invitation', currentLegal);
 
     setSubmitting(true);
     setMessage(null);
@@ -391,7 +395,7 @@ export function ResidentInvitationExperience({ rawToken }: Props) {
                           onChange={(event) => setAcceptedTerms(event.target.checked)}
                           type="checkbox"
                         />
-                        <span>Acepto los términos y el uso autorizado de Habitta.</span>
+                        <LegalConsentLabel current={currentLegal} />
                       </label>
                       <Button disabled={submitting} type="submit">
                         {submitting ? 'Creando cuenta…' : 'Crear cuenta y continuar'}

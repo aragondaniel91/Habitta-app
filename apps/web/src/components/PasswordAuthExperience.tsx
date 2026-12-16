@@ -1,3 +1,5 @@
+import { LegalConsentLabel, useCurrentLegal } from './LegalConsentLabel';
+import { rememberLegalAcceptance } from '../lib/legal';
 import { useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
 import { ArrowRightIcon, CheckCircleIcon, HomeIcon, LogOutIcon } from './icons';
@@ -163,6 +165,7 @@ export function SignInGate({
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [acceptedTerms, setAcceptedTerms] = useState(false);
+  const currentLegal = useCurrentLegal();
   const [rememberSession, setRememberSessionValue] = useState(() => getRememberSession());
   const [message, setMessage] = useState<AuthMessage>(initialMessage);
   const [confirmation, setConfirmation] = useState<EmailConfirmation>(null);
@@ -222,6 +225,7 @@ export function SignInGate({
       setMessage({ tone: 'error', text: 'Debes aceptar los términos para crear la cuenta.' });
       return;
     }
+    rememberLegalAcceptance('signup', currentLegal);
 
     const normalizedEmail = normalizeEmail(email);
     setSubmitting(true);
@@ -471,7 +475,7 @@ export function SignInGate({
                       onChange={(event) => setAcceptedTerms(event.target.checked)}
                       type="checkbox"
                     />
-                    <span>Acepto los términos y condiciones de Habitta.</span>
+                    <LegalConsentLabel current={currentLegal} />
                   </label>
                   <Button disabled={submitting} type="submit">
                     {submitting ? 'Creando cuenta…' : 'Crear cuenta'}

@@ -1,0 +1,1517 @@
+/*
+ * Habitta Super Admin design system (CR Super Admin V2).
+ *
+ * The console reuses the identity of app.mihabitta.com instead of carrying its own: the palette,
+ * semantic aliases and geometry below are the values of apps/web/src/brand-palette.css and
+ * hq-design-system.css (a contract test keeps them equal). Every console page loads this sheet
+ * after platform-shell.css, so the legacy pages are re-skinned by remapping their --habitta-*
+ * tokens and the shared shell classes, without touching their scripts.
+ */
+
+@font-face {
+  font-family: Inter;
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('/fonts/inter-latin-400-normal.woff2') format('woff2');
+}
+@font-face {
+  font-family: Inter;
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url('/fonts/inter-latin-500-normal.woff2') format('woff2');
+}
+@font-face {
+  font-family: Inter;
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url('/fonts/inter-latin-600-normal.woff2') format('woff2');
+}
+@font-face {
+  font-family: Inter;
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url('/fonts/inter-latin-700-normal.woff2') format('woff2');
+}
+@font-face {
+  font-family: Poppins;
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url('/fonts/poppins-latin-600-normal.woff2') format('woff2');
+}
+@font-face {
+  font-family: Poppins;
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url('/fonts/poppins-latin-700-normal.woff2') format('woff2');
+}
+
+:root {
+  /* app.mihabitta.com palette (apps/web/src/brand-palette.css) */
+  --navy: #0d1b2a;
+  --blue: #1b4f72;
+  --blue-soft: #e6f0fa;
+  --background: #f5f7fa;
+  --surface: #ffffff;
+  --surface-subtle: #f5f7fa;
+  --text: #333d4b;
+  --text-strong: #0d1b2a;
+  --muted: rgb(51 61 75 / 0.72);
+  --border: rgb(51 61 75 / 0.12);
+  --border-strong: rgb(51 61 75 / 0.22);
+  --green: #28a745;
+  --green-dark: #20873a;
+  --green-soft: #e9f7ed;
+  --green-border: #78d58b;
+  --red: #b4232c;
+  --red-soft: #fff0f1;
+  --red-border: #f0b8bd;
+  --amber: #8a5b0a;
+  --amber-soft: #fff8e8;
+  --amber-border: #f4d6a3;
+  --chart-green: #43bd5d;
+  --chart-blue: #3b82c4;
+  --chart-sky: #78aee8;
+  --chart-amber: #e39b45;
+  --font-body: Inter, ui-sans-serif, system-ui, sans-serif;
+  --font-heading: Poppins, Inter, ui-sans-serif, system-ui, sans-serif;
+
+  /* hq-design-system.css geometry */
+  --hq-space-1: 0.25rem;
+  --hq-space-2: 0.5rem;
+  --hq-space-3: 0.75rem;
+  --hq-space-4: 1rem;
+  --hq-space-5: 1.25rem;
+  --hq-space-6: 1.5rem;
+  --hq-space-8: 2rem;
+  --hq-control-compact: 36px;
+  --hq-control-standard: 44px;
+  --hq-radius-small: 0.5rem;
+  --hq-radius-control: 0.6875rem;
+  --hq-radius-card: 0.9375rem;
+  --hq-radius-large: 1.125rem;
+  --hq-shadow-resting: 0 1px 3px color-mix(in srgb, var(--navy) 4%, transparent);
+  --hq-shadow-card: 0 10px 30px color-mix(in srgb, var(--navy) 7.5%, transparent);
+  --hq-shadow-floating: 0 22px 58px color-mix(in srgb, var(--navy) 16%, transparent);
+  --hq-content-max: 1480px;
+
+  /* Legacy console tokens, remapped so the older pages render with the app identity. */
+  --habitta-ink: var(--text-strong);
+  --habitta-ink-soft: var(--text);
+  --habitta-teal-950: var(--navy);
+  --habitta-teal-900: var(--navy);
+  --habitta-teal-800: var(--blue);
+  --habitta-teal-700: var(--blue);
+  --habitta-teal-100: var(--blue-soft);
+  --habitta-teal-50: var(--blue-soft);
+  --habitta-blue: var(--blue);
+  --habitta-blue-soft: var(--blue-soft);
+  --habitta-green: var(--green-dark);
+  --habitta-green-soft: var(--green-soft);
+  --habitta-red: var(--red);
+  --habitta-red-soft: var(--red-soft);
+  --habitta-amber: var(--amber);
+  --habitta-amber-soft: var(--amber-soft);
+  --habitta-purple: var(--blue);
+  --habitta-purple-soft: var(--blue-soft);
+  --habitta-bg: var(--background);
+  --habitta-surface: var(--surface);
+  --habitta-surface-soft: var(--surface-subtle);
+  --habitta-muted: #5c6672;
+  --habitta-border: var(--border);
+  --habitta-border-strong: var(--border-strong);
+  --habitta-shadow: var(--hq-shadow-card);
+  --habitta-shadow-soft: var(--hq-shadow-resting);
+}
+
+/* ------------------------------------------------------------------------------ base type */
+body {
+  background: var(--background);
+  color: var(--text);
+  font-family: var(--font-body);
+  font-size: 0.9375rem;
+  -webkit-font-smoothing: antialiased;
+}
+
+h1,
+h2,
+h3 {
+  color: var(--text-strong);
+  font-family: var(--font-heading);
+  letter-spacing: -0.02em;
+}
+
+:focus-visible {
+  outline: 3px solid color-mix(in srgb, var(--blue) 55%, transparent);
+  outline-offset: 2px;
+}
+
+.muted,
+.section-note {
+  color: var(--habitta-muted);
+}
+
+.numeric {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+/* --------------------------------------------------------------------------------- shell */
+.platform-layout {
+  grid-template-columns: 248px minmax(0, 1fr);
+  background: var(--background);
+}
+
+.platform-sidebar {
+  background: var(--navy);
+  padding: 0;
+}
+
+.platform-brand {
+  min-height: 72px;
+  padding: 0 1.25rem;
+  border-bottom: 1px solid rgb(255 255 255 / 0.08);
+}
+
+.platform-brand img {
+  width: 38px;
+  height: 38px;
+  border-radius: var(--hq-radius-control);
+  background: var(--green);
+  padding: 7px;
+  filter: brightness(0) invert(1);
+  box-sizing: border-box;
+}
+
+.platform-brand strong {
+  font-family: var(--font-heading);
+  font-size: 1rem;
+  letter-spacing: 0.04em;
+}
+
+.platform-nav {
+  flex: 1;
+  gap: 2px;
+  overflow-y: auto;
+  padding: 1rem 0.75rem;
+  scrollbar-color: rgb(255 255 255 / 0.24) transparent;
+  scrollbar-width: thin;
+}
+
+.platform-nav-group {
+  margin: 1rem 0.75rem 0.4rem;
+  color: rgb(255 255 255 / 0.5);
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.platform-nav-group:first-child {
+  margin-top: 0;
+}
+
+.platform-nav a,
+.platform-nav span {
+  min-height: 42px;
+  gap: 0.75rem;
+  border-radius: var(--hq-radius-control);
+  padding: 0 0.75rem;
+  color: rgb(255 255 255 / 0.76);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.platform-nav a::before,
+.platform-nav span::before {
+  content: none;
+}
+
+.platform-nav a svg {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 auto;
+}
+
+.platform-nav a:hover {
+  background: rgb(255 255 255 / 0.07);
+  color: #fff;
+}
+
+.platform-nav a[aria-current='page'] {
+  background: rgb(40 167 69 / 0.2);
+  box-shadow: none;
+  color: #fff;
+}
+
+.platform-nav a[aria-current='page'] svg {
+  color: var(--green-border);
+}
+
+.sidebar-footer {
+  display: grid;
+  gap: 0.6rem;
+  padding: 1rem 1.25rem 1.25rem;
+  border-top: 1px solid rgb(255 255 255 / 0.08);
+}
+
+.language-toggle {
+  justify-self: start;
+  min-height: 36px;
+  border: 1px solid rgb(255 255 255 / 0.22) !important;
+  border-radius: var(--hq-radius-control);
+  padding: 0 0.85rem;
+  background: transparent !important;
+  color: #fff !important;
+  font-weight: 600;
+}
+
+.platform-topbar {
+  min-height: 72px;
+  border-bottom: 1px solid var(--border);
+  background: rgb(255 255 255 / 0.96);
+}
+
+.page-heading h1 {
+  margin: 0;
+  font-size: clamp(1.35rem, 1.8vw, 1.75rem);
+  line-height: 1.2;
+}
+
+.page-subtitle {
+  margin: 0.25rem 0 0;
+  max-width: 70ch;
+  color: var(--habitta-muted);
+  font-size: 0.875rem;
+}
+
+.platform-content {
+  width: min(100% - clamp(24px, 4vw, 64px), var(--hq-content-max));
+  margin: 0 auto;
+  padding: clamp(18px, 2.4vw, 32px) 0 48px;
+}
+
+/* ------------------------------------------------------------------------------- controls */
+.primary-button,
+.secondary-button,
+.ghost-button,
+.danger-button {
+  display: inline-flex;
+  min-height: 42px;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  border: 1px solid transparent;
+  border-radius: var(--hq-radius-control);
+  padding: 0 1rem;
+  font: 700 0.875rem/1 var(--font-body);
+  text-decoration: none;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.primary-button {
+  background: var(--blue);
+  color: #fff;
+}
+
+.primary-button:hover:not(:disabled) {
+  background: var(--navy);
+}
+
+.secondary-button {
+  border-color: var(--border-strong);
+  background: var(--surface);
+  color: var(--text);
+}
+
+.secondary-button:hover:not(:disabled) {
+  border-color: var(--blue);
+  color: var(--blue);
+}
+
+.ghost-button {
+  background: transparent;
+  color: var(--text);
+}
+
+.ghost-button:hover:not(:disabled) {
+  background: var(--surface-subtle);
+}
+
+.danger-button {
+  background: var(--red);
+  color: #fff;
+}
+
+.button-sm {
+  min-height: 34px;
+  padding: 0 0.75rem;
+  font-size: 0.8125rem;
+}
+
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+input:not([type='checkbox']):not([type='radio']),
+select,
+textarea {
+  min-height: var(--hq-control-standard);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--hq-radius-control);
+  padding: 0.55rem 0.8rem;
+  background: var(--surface);
+  color: var(--text-strong);
+  font: 400 0.9rem/1.4 var(--font-body);
+}
+
+textarea {
+  min-height: 96px;
+  resize: vertical;
+}
+
+input:focus,
+select:focus,
+textarea:focus {
+  border-color: var(--blue);
+  outline: 3px solid color-mix(in srgb, var(--blue) 22%, transparent);
+  outline-offset: 0;
+}
+
+.admin-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 0.9rem 1rem;
+}
+
+.admin-form label,
+.field {
+  display: grid;
+  gap: 0.35rem;
+  color: var(--text-strong);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+/* A control takes the width of its field, never the width of its longest option or its
+   default size: long customer or condominium names must not push a select over the next
+   field. min-width: 0 lets grid and flex tracks shrink below the control's intrinsic width;
+   a long selected option is cut with an ellipsis and stays readable in the open list. */
+input:not([type='checkbox']):not([type='radio']),
+select,
+textarea {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+}
+
+select {
+  text-overflow: ellipsis;
+}
+
+.field,
+.admin-form label,
+.field-label,
+.dialog-fields label {
+  min-width: 0;
+}
+
+.field > :is(input:not([type='checkbox']):not([type='radio']), select, textarea),
+.admin-form label > :is(input:not([type='checkbox']):not([type='radio']), select, textarea) {
+  width: 100%;
+}
+
+.admin-form .full,
+.field--full {
+  grid-column: 1 / -1;
+}
+
+.admin-form .check {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-weight: 500;
+}
+
+.field-hint {
+  color: var(--habitta-muted);
+  font-size: 0.78rem;
+  font-weight: 400;
+}
+
+.form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.6rem;
+}
+
+/* ------------------------------------------------------------------------------- surfaces */
+.page-section,
+.surface-card {
+  border: 1px solid var(--border);
+  border-radius: var(--hq-radius-card);
+  background: var(--surface);
+  box-shadow: var(--hq-shadow-resting);
+  padding: clamp(1rem, 1.6vw, 1.5rem);
+}
+
+.page-section + .page-section {
+  margin-top: 1.25rem;
+}
+
+.page-section > header,
+.section-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem 1rem;
+  margin-bottom: 1rem;
+}
+
+.page-section h2,
+.section-header h2 {
+  margin: 0;
+  font-size: 1.05rem;
+}
+
+.section-header p {
+  margin: 0.25rem 0 0;
+  color: var(--habitta-muted);
+  font-size: 0.85rem;
+}
+
+.layout-grid {
+  display: grid;
+  gap: 1.25rem;
+  grid-template-columns: minmax(0, 2fr) minmax(300px, 1fr);
+  align-items: start;
+}
+
+.layout-grid > * + * {
+  margin-top: 0 !important;
+}
+
+.stack {
+  display: grid;
+  gap: 1.25rem;
+}
+
+/* ------------------------------------------------------------------------------ KPI tiles */
+.kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 1rem;
+  margin-bottom: 1.25rem;
+}
+
+.kpi {
+  display: grid;
+  gap: 0.3rem;
+  border: 1px solid var(--border);
+  border-radius: var(--hq-radius-card);
+  background: var(--surface);
+  box-shadow: var(--hq-shadow-resting);
+  padding: 1rem 1.1rem;
+  color: inherit;
+  text-decoration: none;
+}
+
+a.kpi:hover {
+  border-color: var(--blue);
+}
+
+.kpi p {
+  margin: 0;
+  color: var(--habitta-muted);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+.kpi strong {
+  color: var(--text-strong);
+  font-family: var(--font-heading);
+  font-size: clamp(1.35rem, 2vw, 1.7rem);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.03em;
+  line-height: 1.15;
+}
+
+.kpi small {
+  color: var(--habitta-muted);
+  font-size: 0.78rem;
+}
+
+.kpi--attention {
+  border-color: var(--amber-border);
+  background: var(--amber-soft);
+}
+
+.kpi--danger {
+  border-color: var(--red-border);
+  background: var(--red-soft);
+}
+
+/* ----------------------------------------------------------------------------------- tables */
+.admin-table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--hq-radius-control);
+}
+
+.admin-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.85rem;
+}
+
+.admin-table th,
+.admin-table td {
+  border-bottom: 1px solid var(--border);
+  padding: 0.7rem 0.9rem;
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+.admin-table th {
+  background: var(--surface-subtle);
+  color: var(--habitta-muted);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.admin-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.admin-table td.numeric,
+.admin-table th.numeric {
+  text-align: right;
+}
+
+.admin-table tr[data-selectable] {
+  cursor: pointer;
+}
+
+.admin-table tr[data-selectable]:hover,
+.admin-table tr[aria-selected='true'] {
+  background: var(--blue-soft);
+}
+
+.cell-title {
+  display: block;
+  color: var(--text-strong);
+  font-weight: 600;
+}
+
+.cell-sub {
+  display: block;
+  margin-top: 0.15rem;
+  color: var(--habitta-muted);
+  font-size: 0.78rem;
+}
+
+/* Below 900px a table becomes a list of cards: no sideways scrolling to read a row. */
+@media (max-width: 900px) {
+  .admin-table--stack thead {
+    display: none;
+  }
+
+  .admin-table--stack,
+  .admin-table--stack tbody,
+  .admin-table--stack tr,
+  .admin-table--stack td {
+    display: block;
+    width: 100%;
+  }
+
+  .admin-table--stack tr {
+    border-bottom: 1px solid var(--border);
+    padding: 0.5rem 0;
+  }
+
+  .admin-table--stack td {
+    display: grid;
+    grid-template-columns: minmax(110px, 38%) 1fr;
+    gap: 0.75rem;
+    border: 0;
+    padding: 0.35rem 0.9rem;
+    text-align: left !important;
+  }
+
+  .admin-table--stack td::before {
+    color: var(--habitta-muted);
+    content: attr(data-label);
+    font-size: 0.75rem;
+    font-weight: 700;
+  }
+}
+
+/* ---------------------------------------------------------------------------------- badges */
+.status-badge {
+  display: inline-flex;
+  width: max-content;
+  min-height: 24px;
+  align-items: center;
+  border-radius: 999px;
+  padding: 0.2rem 0.6rem;
+  background: var(--surface-subtle);
+  color: var(--text);
+  font-size: 0.75rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.status-badge--success {
+  background: var(--green-soft);
+  color: var(--green-dark);
+}
+
+.status-badge--info {
+  background: var(--blue-soft);
+  color: var(--blue);
+}
+
+.status-badge--warning {
+  background: var(--amber-soft);
+  color: var(--amber);
+}
+
+.status-badge--danger {
+  background: var(--red-soft);
+  color: var(--red);
+}
+
+.status-badge--neutral {
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+
+/* ---------------------------------------------------------------------- tabs, filters, bars */
+.tab-bar {
+  display: flex;
+  gap: 0.25rem;
+  overflow-x: auto;
+  margin-bottom: 1.25rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.tab-bar button,
+.tab-bar a {
+  min-height: 44px;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  padding: 0 0.9rem;
+  background: transparent;
+  color: var(--habitta-muted);
+  font: 600 0.875rem/1 var(--font-body);
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.tab-bar button[aria-selected='true'],
+.tab-bar a[aria-current='page'] {
+  border-bottom-color: var(--blue);
+  color: var(--blue);
+}
+
+.tab-count {
+  min-width: 20px;
+  border-radius: 999px;
+  padding: 0.1rem 0.4rem;
+  background: var(--surface-subtle);
+  color: var(--text);
+  font-size: 0.72rem;
+}
+
+.filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.6rem;
+  margin-bottom: 1rem;
+}
+
+.filter-bar .field {
+  min-width: 160px;
+}
+
+.filter-bar .field--search {
+  flex: 1 1 260px;
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+
+/* ------------------------------------------------------------------------- feedback states */
+.notice {
+  border: 1px solid var(--blue-soft);
+  border-left: 4px solid var(--blue);
+  border-radius: var(--hq-radius-control);
+  padding: 0.75rem 1rem;
+  background: var(--blue-soft);
+  color: var(--text-strong);
+  font-size: 0.875rem;
+}
+
+.notice--warning {
+  border-color: var(--amber-border);
+  border-left-color: var(--amber);
+  background: var(--amber-soft);
+}
+
+.notice--danger {
+  border-color: var(--red-border);
+  border-left-color: var(--red);
+  background: var(--red-soft);
+}
+
+.notice--success {
+  border-color: var(--green-border);
+  border-left-color: var(--green-dark);
+  background: var(--green-soft);
+}
+
+.state-block {
+  display: grid;
+  justify-items: center;
+  gap: 0.5rem;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--hq-radius-card);
+  padding: 2rem 1.25rem;
+  text-align: center;
+}
+
+.state-block h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.state-block p {
+  max-width: 56ch;
+  margin: 0;
+  color: var(--habitta-muted);
+  font-size: 0.875rem;
+}
+
+.state-block--error {
+  border-style: solid;
+  border-color: var(--red-border);
+  background: var(--red-soft);
+}
+
+.skeleton {
+  display: grid;
+  gap: 0.6rem;
+}
+
+.skeleton span {
+  height: 14px;
+  border-radius: 6px;
+  background: linear-gradient(90deg, var(--surface-subtle), #e7ebf0, var(--surface-subtle));
+  background-size: 200% 100%;
+  animation: skeleton 1.2s ease-in-out infinite;
+}
+
+.skeleton span:nth-child(2n) {
+  width: 78%;
+}
+
+@keyframes skeleton {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
+}
+
+#admin-toast {
+  position: fixed;
+  z-index: 80;
+  right: 20px;
+  bottom: 20px;
+}
+
+.admin-toast {
+  margin: 0;
+  border-radius: var(--hq-radius-control);
+  padding: 0.8rem 1rem;
+  background: var(--navy);
+  box-shadow: var(--hq-shadow-floating);
+  color: #fff;
+  font-weight: 600;
+}
+
+.admin-toast-error {
+  background: var(--red);
+}
+
+/* --------------------------------------------------------------------------------- drawer */
+dialog.drawer {
+  width: min(560px, 100vw);
+  max-width: 100vw;
+  height: 100vh;
+  max-height: 100vh;
+  margin: 0 0 0 auto;
+  border: 0;
+  padding: 0;
+  background: var(--surface);
+  box-shadow: var(--hq-shadow-floating);
+}
+
+dialog.drawer--wide {
+  width: min(760px, 100vw);
+}
+
+dialog.drawer::backdrop {
+  background: rgb(13 27 42 / 0.45);
+}
+
+.drawer-shell {
+  display: grid;
+  height: 100%;
+  grid-template-rows: auto 1fr auto;
+}
+
+.drawer-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  border-bottom: 1px solid var(--border);
+  padding: 1.1rem 1.25rem;
+}
+
+.drawer-header h2 {
+  margin: 0;
+  font-size: 1.15rem;
+}
+
+.drawer-header p {
+  margin: 0.25rem 0 0;
+  color: var(--habitta-muted);
+  font-size: 0.85rem;
+}
+
+.drawer-body {
+  overflow-y: auto;
+  padding: 1.25rem;
+}
+
+.drawer-footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.6rem;
+  border-top: 1px solid var(--border);
+  padding: 0.9rem 1.25rem;
+  background: var(--surface-subtle);
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 0.75rem 1rem;
+  margin: 0 0 1.25rem;
+}
+
+.facts div {
+  display: grid;
+  gap: 0.2rem;
+}
+
+.facts dt {
+  color: var(--habitta-muted);
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.facts dd {
+  margin: 0;
+  color: var(--text-strong);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+/* ------------------------------------------------------------------------ lists & threads */
+.item-list {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.item-list li {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: var(--hq-radius-control);
+  padding: 0.7rem 0.85rem;
+}
+
+.item-list a {
+  color: var(--blue);
+  font-weight: 600;
+}
+
+.thread {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.thread-message {
+  border: 1px solid var(--border);
+  border-radius: var(--hq-radius-control);
+  padding: 0.75rem 0.9rem;
+  background: var(--surface);
+}
+
+.thread-message--platform {
+  border-color: var(--blue-soft);
+  background: var(--blue-soft);
+}
+
+.thread-message--internal {
+  border-style: dashed;
+  border-color: var(--amber-border);
+  background: var(--amber-soft);
+}
+
+.thread-message small {
+  display: block;
+  margin-bottom: 0.35rem;
+  color: var(--habitta-muted);
+  font-size: 0.75rem;
+}
+
+.thread-message p {
+  margin: 0;
+  color: var(--text);
+  white-space: pre-wrap;
+}
+
+/* --------------------------------------------------------------------------- comparisons */
+.compare-table th:first-child,
+.compare-table td:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--surface);
+  min-width: 220px;
+}
+
+.compare-table th:first-child {
+  background: var(--surface-subtle);
+}
+
+.compare-table .category-row td {
+  background: var(--surface-subtle);
+  color: var(--text-strong);
+  font-weight: 700;
+}
+
+.compare-mark {
+  color: var(--green-dark);
+  font-weight: 700;
+}
+
+.compare-none {
+  color: var(--habitta-muted);
+}
+
+/* ------------------------------------------------------------------------------- charts */
+.bar-chart {
+  display: grid;
+  gap: 0.45rem;
+}
+
+.bar-row {
+  display: grid;
+  grid-template-columns: 70px 1fr auto;
+  align-items: center;
+  gap: 0.6rem;
+  font-size: 0.8125rem;
+}
+
+.bar-track {
+  height: 12px;
+  border-radius: 4px;
+  background: var(--surface-subtle);
+}
+
+.bar-fill {
+  height: 100%;
+  min-width: 2px;
+  border-radius: 4px;
+  background: var(--chart-blue);
+}
+
+/* ---------------------------------------------------------------------------- responsive */
+@media (max-width: 1100px) {
+  .layout-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 860px) {
+  .platform-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .platform-sidebar {
+    position: relative;
+    height: auto;
+  }
+
+  .platform-nav {
+    display: flex;
+    overflow-x: auto;
+    padding: 0.5rem;
+  }
+
+  .platform-nav-group {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton span {
+    animation: none;
+  }
+}
+
+/* ------------------------------------------------------------------------------ utilities */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.portfolio-heading {
+  margin: 1.75rem 0 0.75rem;
+  font-size: 1.1rem;
+}
+
+.inline-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+/* =====================================================================================
+ * V2 visual correction (second review).
+ * ===================================================================================== */
+
+/* The legacy sheet gives every table `min-width: 1080px`. Inside a grid column that forced the
+ * Dashboard's left column wider than its track, so the charts beside it overlapped it, and it
+ * produced the sideways scroll the legacy tables had. Tables now fit their column and wrap. */
+.admin-table,
+.table-scroll table {
+  min-width: 0;
+}
+
+.table-scroll table th,
+.table-scroll table td {
+  overflow-wrap: break-word;
+  hyphens: manual;
+}
+
+.layout-grid > *,
+.stack > *,
+.kpi-grid > *,
+.ops-layout-grid > * {
+  min-width: 0;
+}
+
+/* Navigation: one icon per item (the legacy glyphs had higher specificity), app logo, denser. */
+.platform-nav a[data-icon]::before,
+.platform-nav span[data-icon]::before {
+  display: none;
+  content: none;
+}
+
+.platform-brand {
+  min-height: 64px;
+  gap: 0.65rem;
+}
+
+.platform-brand img {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: none;
+  padding: 0;
+  filter: none;
+  box-shadow: 0 4px 14px rgb(0 0 0 / 0.16);
+}
+
+.platform-brand strong {
+  letter-spacing: 0;
+}
+
+.platform-nav {
+  gap: 0;
+  padding: 0.6rem 0.6rem 1rem;
+}
+
+.platform-nav-group {
+  margin: 0.85rem 0.65rem 0.3rem;
+  font-size: 0.68rem;
+}
+
+.platform-nav a,
+.platform-nav span {
+  min-height: 36px;
+  gap: 0.65rem;
+  padding: 0 0.65rem;
+  font-size: 0.8438rem;
+  line-height: 1.2;
+}
+
+.platform-nav a svg {
+  width: 17px;
+  height: 17px;
+}
+
+.sidebar-footer {
+  gap: 0.45rem;
+  padding: 0.75rem 1rem 1rem;
+  font-size: 0.72rem;
+}
+
+/* The sidebar colour runs the full height of long pages. */
+@media (min-width: 861px) {
+  .platform-layout {
+    background: linear-gradient(90deg, var(--navy) 0 248px, var(--background) 248px);
+  }
+}
+
+/* KPI tiles: balanced rows instead of 5 + 3. */
+.kpi-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.kpi-grid:has(> :nth-child(3):last-child) {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.kpi-grid:has(> :nth-child(2):last-child) {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+@media (max-width: 1100px) {
+  .kpi-grid,
+  .kpi-grid:has(> :nth-child(3):last-child) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 560px) {
+  .kpi-grid,
+  .kpi-grid:has(> :nth-child(3):last-child),
+  .kpi-grid:has(> :nth-child(2):last-child) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Legacy Suscripciones: the side cards go below the table until there is room for both. */
+@media (max-width: 1700px) {
+  .platform-content .ops-layout-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .platform-content .ops-side-stack {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+    gap: 1rem;
+  }
+}
+
+.ops-toolbar,
+.filters,
+.customer-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+
+.ops-toolbar > *,
+.filters > *,
+.customer-toolbar > * {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+
+/* Legacy tables stack into labelled rows on small screens (labels set by admin-core.js). */
+@media (max-width: 900px) {
+  .table-scroll thead {
+    display: none;
+  }
+
+  .table-scroll table,
+  .table-scroll tbody,
+  .table-scroll tr,
+  .table-scroll td {
+    display: block;
+    width: 100%;
+  }
+
+  .table-scroll tr {
+    border-bottom: 1px solid var(--border);
+    padding: 0.5rem 0;
+  }
+
+  .table-scroll td {
+    display: grid;
+    grid-template-columns: minmax(110px, 38%) 1fr;
+    gap: 0.75rem;
+    border: 0;
+    padding: 0.35rem 0.9rem;
+  }
+
+  .table-scroll td[data-label]::before {
+    color: var(--habitta-muted);
+    content: attr(data-label);
+    font-size: 0.75rem;
+    font-weight: 700;
+  }
+}
+
+/* ------------------------------------------------------------------ central modal dialog */
+dialog.modal {
+  width: min(560px, calc(100vw - 32px));
+  max-width: none;
+  max-height: calc(100dvh - 48px);
+  margin: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--hq-radius-large);
+  padding: 0;
+  background: var(--surface);
+  box-shadow: var(--hq-shadow-floating);
+  color: var(--text);
+  overflow: hidden;
+}
+
+dialog.modal--sm {
+  width: min(440px, calc(100vw - 32px));
+}
+
+dialog.modal--lg {
+  width: min(880px, calc(100vw - 32px));
+}
+
+dialog.modal::backdrop {
+  background: rgb(13 27 42 / 0.5);
+}
+
+dialog.modal[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.modal-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  border-bottom: 1px solid var(--border);
+  padding: 1.1rem 1.35rem;
+}
+
+.modal-header h2 {
+  margin: 0;
+  font-size: 1.15rem;
+  line-height: 1.3;
+}
+
+.modal-header p {
+  margin: 0.3rem 0 0;
+  color: var(--habitta-muted);
+  font-size: 0.85rem;
+  line-height: 1.45;
+}
+
+.modal-close {
+  display: inline-grid;
+  width: 36px;
+  height: 36px;
+  flex: 0 0 auto;
+  place-items: center;
+  border: 0;
+  border-radius: var(--hq-radius-control);
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+  font-size: 1.35rem;
+  line-height: 1;
+}
+
+.modal-close:hover {
+  background: var(--surface-subtle);
+}
+
+.modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 1.25rem 1.35rem;
+}
+
+.modal-body > * + * {
+  margin-top: 1rem;
+}
+
+.modal-footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.6rem;
+  border-top: 1px solid var(--border);
+  padding: 0.9rem 1.35rem;
+  background: var(--surface-subtle);
+}
+
+@media (max-width: 600px) {
+  dialog.modal,
+  dialog.modal--sm,
+  dialog.modal--lg {
+    width: 100vw;
+    max-height: 100dvh;
+    height: 100dvh;
+    border: 0;
+    border-radius: 0;
+  }
+
+  .modal-footer > * {
+    flex: 1 1 auto;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  dialog.modal[open] {
+    animation: modal-in 140ms ease-out;
+  }
+}
+
+@keyframes modal-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* V2 pages: the page header lives in the content, like the legacy pages and the app; the top bar
+ * keeps only the session controls. */
+.topbar-context {
+  color: var(--habitta-muted);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.page-header-v2 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 1rem 1.5rem;
+  margin-bottom: 1.25rem;
+}
+
+.page-header-v2__copy {
+  min-width: min(100%, 22rem);
+  flex: 1 1 32rem;
+}
+
+.page-header-v2 h1 {
+  margin: 0;
+  font-size: clamp(1.6rem, 2.2vw, 2.1rem);
+  line-height: 1.15;
+}
+
+.page-header-v2 .page-subtitle {
+  margin-top: 0.4rem;
+  font-size: 0.95rem;
+}
+
+.page-header-v2__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+
+@media (max-width: 600px) {
+  .page-header-v2__actions,
+  .page-header-v2__actions > * {
+    width: 100%;
+  }
+}
+
+/* Navigation items keep their height; the legacy grid stretched its rows on tall screens. */
+.platform-nav {
+  align-content: start;
+  grid-auto-rows: min-content;
+}
+
+/* Wide screens: use the width for tables and side panels instead of a narrow centred column. */
+@media (min-width: 2000px) {
+  :root {
+    --hq-content-max: 1840px;
+  }
+}
+
+/* Legacy tables: tighter cells so wide tables (Suscripciones has 11 columns) fit at 1440px. */
+@media (max-width: 1600px) {
+  .table-scroll table th,
+  .table-scroll table td {
+    padding: 10px 9px;
+  }
+}
+
+/* Customer 360: the attention panel moved into the Resumen tab, so the header spans the width. */
+#customer-detail-content .customer-hero {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* Facts inside a card read in two columns: shorter, even cards in the operations center. */
+.surface-card .facts {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.6rem 1rem;
+}
+
+.surface-card .facts dd {
+  font-size: 0.9rem;
+}

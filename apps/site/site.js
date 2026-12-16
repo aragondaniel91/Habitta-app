@@ -267,3 +267,51 @@ const loadPublicCatalog = async () => {
 };
 
 void loadPublicCatalog();
+
+// CR-D: demo request form. Posts to the Worker, which rate-limits it and stores it in the Super
+// Admin support queue. The honeypot field stays empty for people.
+const DEMO_URL = 'https://habitta-api-prod.aragondaniel91.workers.dev/public/v1/demo-requests';
+const demoForm = document.querySelector('#demo-form');
+const demoStatus = document.querySelector('#demo-status');
+
+if (demoForm instanceof HTMLFormElement && demoStatus) {
+  demoForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (!demoForm.reportValidity()) return;
+    const data = new FormData(demoForm);
+    const button = demoForm.querySelector('button[type="submit"]');
+    if (button) button.disabled = true;
+    demoStatus.textContent = 'Enviando…';
+    try {
+      const response = await fetch(DEMO_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({
+          name: String(data.get('name') ?? ''),
+          email: String(data.get('email') ?? ''),
+          phone: String(data.get('phone') ?? ''),
+          company: String(data.get('company') ?? ''),
+          units: data.get('units') ? Number(data.get('units')) : undefined,
+          message: String(data.get('message') ?? ''),
+          website: String(data.get('website') ?? ''),
+        }),
+      });
+      if (response.status === 429) {
+        demoStatus.textContent =
+          'Recibimos varias solicitudes seguidas. Inténtalo más tarde o escríbenos a hola@mihabitta.com.';
+      } else if (!response.ok) {
+        throw new Error('demo request failed');
+      } else {
+        const payload = await response.json().catch(() => ({}));
+        demoForm.reset();
+        demoStatus.textContent = payload.reference
+          ? `¡Gracias! Recibimos tu solicitud (${payload.reference}). Te escribiremos pronto.`
+          : '¡Gracias! Recibimos tu solicitud. Te escribiremos pronto.';
+      }
+    } catch {
+      demoStatus.textContent = 'No pudimos enviar la solicitud. Escríbenos a hola@mihabitta.com.';
+    } finally {
+      if (button) button.disabled = false;
+    }
+  });
+}

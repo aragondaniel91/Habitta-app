@@ -960,10 +960,12 @@ for survivor in "${survivors[@]}"; do
 done
 
 # A sweep over every condominium-scoped table, so one nobody thought to name cannot hide rows.
+# Platform-level rows whose condominium link was cleared (support requests, Habitta invoices) are
+# not tenant data; any row still pointing at a condominium is.
 verify_zero 'every condominium-scoped table' "
   select coalesce(sum(rows), 0)::bigint from (
     select (xpath('/row/c/text()',
-      query_to_xml(format('select count(*) as c from public.%I', c.relname), false, true, '')))[1]::text::bigint as rows
+      query_to_xml(format('select count(*) as c from public.%I where condominium_id is not null', c.relname), false, true, '')))[1]::text::bigint as rows
     from pg_class c
     join pg_namespace n on n.oid = c.relnamespace
     join pg_attribute a on a.attrelid = c.oid

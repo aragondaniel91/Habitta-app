@@ -1,3 +1,5 @@
+import { LegalAcceptanceGate } from './LegalAcceptanceGate';
+import { PlatformAnnouncements } from './PlatformAnnouncements';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { Session } from '@supabase/supabase-js';
@@ -308,6 +310,17 @@ export function AppShell({
           </div>
 
           <div className="topbar__actions">
+            {canManage(roles) ? (
+              <a
+                className="button topbar-support-link"
+                data-size="sm"
+                data-variant="secondary"
+                href="/app/settings?tab=condominio#soporte"
+                title="Soporte de Habitta: crea una solicitud o revisa tus tickets"
+              >
+                Soporte
+              </a>
+            ) : null}
             <NotificationBell session={session} onOpen={onOpenNotifications} />
             <div className="profile-menu" ref={profileMenuRef}>
               <button
@@ -349,6 +362,8 @@ export function AppShell({
         />
 
         <main className="main-content">
+          <LegalAcceptanceGate onSignOut={onSignOut} session={session} />
+          <PlatformAnnouncements />
           {contextMessage ? (
             <div className="alert" data-tone={contextMessage.tone} role="status">
               {contextMessage.text}

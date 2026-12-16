@@ -55,6 +55,17 @@ export const runScheduled = async (env: NotificationBindings, runAt = new Date()
   // SaaS billing is isolated from resident notification work. A provider outage is logged and left
   // for the idempotent billing retry path; it must never prevent announcements/notifications from
   // completing their own scheduled cycle.
+  // CR-D04: evidence of deleted accounts is kept only for the configured retention period.
+  try {
+    await serviceRpc<number>(env, 'purge_expired_legal_acceptances', {});
+  } catch (error) {
+    console.error({
+      event: 'legal_evidence_purge_failed',
+      environment: env.APP_ENV,
+      error: error instanceof Error ? error.message : 'unknown_purge_error',
+    });
+  }
+
   try {
     await runSaasBilling(env, runAt);
   } catch (error) {

@@ -30,6 +30,11 @@ where n.nspname = 'public' and c.relkind in ('r', 'v') and a.attnum > 0 and not 
 SQL
 }
 
+# The applied-migration catalog, one version per line.
+migration_catalog() {
+  psql_exec -c "select version from supabase_migrations.schema_migrations order by version;"
+}
+
 c2_present() {
   psql_exec -c "select to_regclass('public.credit_applications') is not null;"
 }
@@ -38,7 +43,12 @@ if [[ "${MODE}" == "success" ]]; then
   [[ "$(psql_exec -c "select count(*) from public.receivable_ledger_entries where credit_application_id is not null;")" == "0" ]] \
     || { echo 'C2 rollback: success rehearsal needs a database without posted applications' >&2; exit 1; }
   # Releases roll back newest first: with Release C3 applied on top, C3 is rolled back before C2,
-  # and `supabase migration up` below re-applies both in order.
+  # and `supabase migration up --include-all` below re-applies both in order.
+  # The complete schema and migration catalog before any rollback: after re-applying, both must
+  # be restored exactly, including every release recorded after C2 (C3, Commercial Readiness).
+  FULL_BEFORE="$(mktemp)"; CATALOG_BEFORE="$(mktemp)"
+  { schema_surface | LC_ALL=C sort; } > "${FULL_BEFORE}"
+  migration_catalog > "${CATALOG_BEFORE}"
   if [[ "$(psql_exec -c "select to_regclass('public.person_capability_grants') is not null;")" == "t" ]]; then
     psql_exec < "${ROOT}/scripts/release/release-c3-rollback.sql"
     echo 'C2 rollback: Release C3 rolled back first.'
@@ -52,12 +62,14 @@ if [[ "${MODE}" == "success" ]]; then
     echo 'C2 rollback: close_treasury_reconciliation was not restored' >&2; exit 1
   fi
   C1_SURFACE="$(mktemp)"; C2_SURFACE="$(mktemp)"
-  trap 'rm -f "${C1_SURFACE}" "${C2_SURFACE}"' EXIT
+  trap 'rm -f "${C1_SURFACE}" "${C2_SURFACE}" "${FULL_BEFORE}" "${CATALOG_BEFORE}"' EXIT
   schema_surface | LC_ALL=C sort > "${C1_SURFACE}"
   echo 'C2 rollback: succeeded and restored the previous functions.'
 
-  # Re-apply exactly the reverted migrations.
-  (cd "${ROOT}" && supabase migration up --local)
+  # Re-apply exactly the reverted migrations. Releases recorded after C2 (e.g. Commercial
+  # Readiness) stay applied, so the reverted versions are older than the last recorded one and the
+  # CLI only applies them with --include-all; it still applies nothing that was not reverted.
+  (cd "${ROOT}" && supabase migration up --local --include-all)
   [[ "$(c2_present)" == "t" ]] || { echo 'C2 rollback: re-applying C2 failed' >&2; exit 1; }
   schema_surface | LC_ALL=C sort > "${C2_SURFACE}"
   MISSING="$(LC_ALL=C comm -23 "${C1_SURFACE}" "${C2_SURFACE}")"
@@ -67,6 +79,13 @@ if [[ "${MODE}" == "success" ]]; then
     exit 1
   fi
   echo "C2 compatibility: every C1 function signature and column exists unchanged on C2 ($(wc -l < "${C1_SURFACE}") checked)."
+  if ! diff <(migration_catalog) "${CATALOG_BEFORE}" >&2; then
+    echo 'C2 rollback: the migration catalog was not restored exactly after re-applying' >&2; exit 1
+  fi
+  if ! diff <(schema_surface | LC_ALL=C sort) "${FULL_BEFORE}" >&2; then
+    echo 'C2 rollback: the schema was not restored exactly after re-applying' >&2; exit 1
+  fi
+  echo "C2 rollback: schema ($(wc -l < "${FULL_BEFORE}") entries) and migration catalog ($(wc -l < "${CATALOG_BEFORE}") versions) restored exactly."
 elif [[ "${MODE}" == "refusal" ]]; then
   POSTED="$(psql_exec -c "select count(*) from public.receivable_ledger_entries where credit_application_id is not null;")"
   [[ "${POSTED}" -gt 0 ]] || { echo 'C2 rollback: refusal rehearsal needs posted applications' >&2; exit 1; }

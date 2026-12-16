@@ -48,7 +48,7 @@ const computeStripeSignature = async (secret: string, timestamp: number, rawBody
   );
 };
 
-const verifyStripeSignature = async (
+export const verifyStripeSignature = async (
   rawBody: string,
   signatureHeader: string | null,
   secret: string,

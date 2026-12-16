@@ -30,6 +30,11 @@ where n.nspname = 'public' and c.relkind in ('r', 'v') and a.attnum > 0 and not 
 SQL
 }
 
+# The applied-migration catalog, one version per line.
+migration_catalog() {
+  psql_exec -c "select version from supabase_migrations.schema_migrations order by version;"
+}
+
 c3_present() {
   psql_exec -c "select to_regclass('public.person_capability_grants') is not null;"
 }
@@ -45,6 +50,11 @@ if [[ "${MODE}" == "success" ]]; then
   [[ "$(c3_present)" == "t" ]] || { echo 'C3 rollback: C3 is not applied' >&2; exit 1; }
   [[ "$(psql_exec -c "select count(*) from public.person_capability_grants;")" == "0" ]] \
     || { echo 'C3 rollback: success rehearsal needs a database without C3 data' >&2; exit 1; }
+  # The complete schema and migration catalog before the rollback: after re-applying, both must
+  # be restored exactly, including every release recorded after C3 (e.g. Commercial Readiness).
+  FULL_BEFORE="$(mktemp)"; CATALOG_BEFORE="$(mktemp)"
+  { schema_surface | LC_ALL=C sort; } > "${FULL_BEFORE}"
+  migration_catalog > "${CATALOG_BEFORE}"
   psql_exec < "${ROLLBACK}"
   [[ "$(c3_present)" == "f" ]] || { echo 'C3 rollback: C3 tables still present' >&2; exit 1; }
   REFS="$(c3_references)"
@@ -52,12 +62,14 @@ if [[ "${MODE}" == "success" ]]; then
   [[ "$(psql_exec -c "select count(*) from supabase_migrations.schema_migrations where version like '20261209%';")" == "0" ]] \
     || { echo 'C3 rollback: C3 migration versions still recorded' >&2; exit 1; }
   C2_SURFACE="$(mktemp)"; C3_SURFACE="$(mktemp)"
-  trap 'rm -f "${C2_SURFACE}" "${C3_SURFACE}"' EXIT
+  trap 'rm -f "${C2_SURFACE}" "${C3_SURFACE}" "${FULL_BEFORE}" "${CATALOG_BEFORE}"' EXIT
   schema_surface | LC_ALL=C sort > "${C2_SURFACE}"
   echo 'C3 rollback: succeeded, no function references a C3 object.'
 
-  # Re-apply exactly the reverted migrations.
-  (cd "${ROOT}" && supabase migration up --local)
+  # Re-apply exactly the reverted migrations. Releases recorded after C3 (e.g. Commercial
+  # Readiness) stay applied, so the reverted versions are older than the last recorded one and the
+  # CLI only applies them with --include-all; it still applies nothing that was not reverted.
+  (cd "${ROOT}" && supabase migration up --local --include-all)
   [[ "$(c3_present)" == "t" ]] || { echo 'C3 rollback: re-applying C3 failed' >&2; exit 1; }
   schema_surface | LC_ALL=C sort > "${C3_SURFACE}"
   MISSING="$(LC_ALL=C comm -23 "${C2_SURFACE}" "${C3_SURFACE}")"
@@ -67,6 +79,13 @@ if [[ "${MODE}" == "success" ]]; then
     exit 1
   fi
   echo "C3 compatibility: every C2 function signature and column exists unchanged on C3 ($(wc -l < "${C2_SURFACE}") checked)."
+  if ! diff <(migration_catalog) "${CATALOG_BEFORE}" >&2; then
+    echo 'C3 rollback: the migration catalog was not restored exactly after re-applying' >&2; exit 1
+  fi
+  if ! diff <(schema_surface | LC_ALL=C sort) "${FULL_BEFORE}" >&2; then
+    echo 'C3 rollback: the schema was not restored exactly after re-applying' >&2; exit 1
+  fi
+  echo "C3 rollback: schema ($(wc -l < "${FULL_BEFORE}") entries) and migration catalog ($(wc -l < "${CATALOG_BEFORE}") versions) restored exactly."
 elif [[ "${MODE}" == "refusal" ]]; then
   [[ "$(c3_present)" == "t" ]] || { echo 'C3 rollback: C3 is not applied' >&2; exit 1; }
   # A tenant with one capability grant, complete enough for the later reset rehearsal to delete

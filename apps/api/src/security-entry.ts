@@ -17,6 +17,9 @@ import {
 } from './observability';
 import type { NotificationBindings, NotificationQueueMessage } from './notifications/types';
 import { publicPlanCatalogRoutes } from './public-plan-catalog-routes';
+import { publicLegalRoutes } from './legal-routes';
+import { publicCommercialRoutes } from './public-commercial-routes';
+import { connectWebhookRoutes } from './connect-webhook-routes';
 import { requestRateLimitScope } from './request-rate-limit';
 
 type Bindings = NotificationBindings;
@@ -24,6 +27,14 @@ type Variables = { token: string; userId: string; requestId: string };
 
 const PUBLIC_SITE_ORIGIN = 'https://mihabitta.com';
 const PUBLIC_PLAN_CATALOG_PATH = '/public/v1/plans';
+// CR-D: the website also reads current legal texts and posts the demo request form.
+const PUBLIC_SITE_PATHS = new Set([
+  PUBLIC_PLAN_CATALOG_PATH,
+  '/public/v1/legal/current',
+  '/public/v1/demo-requests',
+]);
+const PLATFORM_USERS_API_PATH = '/v1/platform/users/';
+const PLATFORM_INTEGRATIONS_API_PATH = '/v1/platform/integrations';
 const PLATFORM_ADMIN_ORIGIN = 'https://admin.mihabitta.com';
 const PLATFORM_ADMIN_PREVIEW_ORIGIN = 'https://admin-preview.mihabitta.com';
 const CUSTOMER_ONBOARDING_API_PATH = '/v1/platform/customer-invitations';
@@ -49,16 +60,20 @@ export const isAllowedRequestOrigin = (
 
   // `mihabitta.com` is deliberately admitted for one read-only acquisition endpoint only. This
   // does not widen CORS for authenticated /v1 application routes or telemetry.
-  if (path === PUBLIC_PLAN_CATALOG_PATH && production && normalized === PUBLIC_SITE_ORIGIN) {
+  if (PUBLIC_SITE_PATHS.has(path) && production && normalized === PUBLIC_SITE_ORIGIN) {
     return true;
   }
 
-  // Platform Admin needs the Worker only for the prospect/customer invitation lifecycle because
-  // that route sends email server-side. Every other Platform Admin read/write remains on hardened
+  // Platform Admin needs the Worker only for the prospect/customer invitation lifecycle (it sends
+  // email server-side), account support actions, and the operations center (the integration
+  // report and the public /health). Every other Platform Admin read/write remains on hardened
   // Postgres RPCs. Keep this exception path-scoped instead of widening the production application
   // CORS allowlist to the whole owner console.
   if (
-    path.startsWith(CUSTOMER_ONBOARDING_API_PATH) &&
+    (path.startsWith(CUSTOMER_ONBOARDING_API_PATH) ||
+      path.startsWith(PLATFORM_USERS_API_PATH) ||
+      path === PLATFORM_INTEGRATIONS_API_PATH ||
+      path === '/health') &&
     ((production && normalized === PLATFORM_ADMIN_ORIGIN) ||
       (!production && normalized === PLATFORM_ADMIN_PREVIEW_ORIGIN))
   ) {
@@ -197,7 +212,10 @@ app.use(
 );
 
 app.route('/public', publicPlanCatalogRoutes);
+app.route('/public', publicLegalRoutes);
+app.route('/public', publicCommercialRoutes);
 app.route('/billing/webhooks', billingWebhookRoutes);
+app.route('/connect/webhooks', connectWebhookRoutes);
 
 app.use('/v1/*', async (c, next) => {
   const scope = await requestRateLimitScope(c.req.raw);

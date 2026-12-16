@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { describe, expect, it } from 'vitest';
 
@@ -103,5 +104,39 @@ describe('HAB-428 public site contract', () => {
     expect(page).toContain('src="./logo-mark.svg"');
     expect(script).toContain("pricingStyles.href = './pricing.css'");
     expect(page).not.toMatch(/(?:href|src)="\/(?:styles\.css|site\.js|logo-mark\.svg)"/);
+  });
+});
+
+describe('Commercial Readiness CR-D additions', () => {
+  const read = (name) => readFileSync(new URL(`./${name}`, import.meta.url), 'utf8');
+
+  it('links the legal pages from the footer and serves only current published texts', () => {
+    const index = read('index.html');
+    expect(index).toContain('href="/terminos"');
+    expect(index).toContain('href="/privacidad"');
+    const legal = read('legal.js');
+    expect(legal).toContain('/public/v1/legal/current');
+    expect(legal).toContain('está en preparación');
+    expect(legal).toContain('escapeHtml');
+    for (const [page, kind] of [
+      ['terminos.html', 'terms'],
+      ['privacidad.html', 'privacy'],
+    ]) {
+      expect(read(page)).toContain(`data-legal-kind="${kind}"`);
+    }
+  });
+
+  it('sends demo requests to the Worker with a honeypot and keeps email as a fallback', () => {
+    const index = read('index.html');
+    expect(index).toContain('id="demo-form"');
+    expect(index).toContain('name="website"');
+    const script = read('site.js');
+    expect(script).toContain('/public/v1/demo-requests');
+    expect(script).toContain('hola@mihabitta.com');
+  });
+
+  it('publishes robots.txt and a sitemap', () => {
+    expect(read('robots.txt')).toContain('Sitemap: https://mihabitta.com/sitemap.xml');
+    expect(read('sitemap.xml')).toContain('<loc>https://mihabitta.com/terminos</loc>');
   });
 });

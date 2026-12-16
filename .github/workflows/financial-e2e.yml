@@ -203,16 +203,23 @@ jobs:
 
       # Release A required tests: own clean database, synthetic local users only. The local report
       # stays on the runner (HAB-528).
+      # `supabase db reset` restarts Auth, Storage and PostgREST and returns before they answer;
+      # provisioning in that window failed with Kong's "invalid response from the upstream server"
+      # (runs 48671521839 and the first attempt on 09116695). Wait for readiness, never retry.
       - name: Reset and provision data for the Release A required tests
+        id: release_a_data
         if: ${{ !cancelled() && steps.scope.outputs.relevant == 'true' }}
         run: |
           set -euo pipefail
           npm --prefix e2e run fixture:reset
+          bash e2e/scripts/wait-for-local-supabase.sh 'Release A data'
           npm --prefix e2e run fixture:provision
           npm --prefix e2e run release-a:seed
 
+      # Without its data the suite only produces sixteen login failures that hide the step above;
+      # the job is already failed by then, so nothing passes unverified.
       - name: Run Release A required tests
-        if: ${{ !cancelled() && steps.scope.outputs.relevant == 'true' }}
+        if: ${{ !cancelled() && steps.release_a_data.outcome == 'success' }}
         env:
           E2E_ADMIN_EMAIL: habitta-e2e-admin@example.invalid
           E2E_ADMIN_PASSWORD: ${{ env.E2E_FIXTURE_PASSWORD }}
@@ -224,7 +231,7 @@ jobs:
           npm --prefix e2e run test:release-a -- --reporter=github,json
 
       - name: Require every Release A test to have passed
-        if: ${{ !cancelled() && steps.scope.outputs.relevant == 'true' }}
+        if: ${{ !cancelled() && steps.release_a_data.outcome == 'success' }}
         run: npm --prefix e2e run release-a:check -- result "$RUNNER_TEMP/release-a-e2e.json"
 
       - name: Rehearse application rollback for Release A PR 645
