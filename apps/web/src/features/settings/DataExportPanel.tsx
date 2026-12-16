@@ -30,6 +30,7 @@ type ExportJob = {
   formats: string[];
   include_files: boolean;
   language?: ExportLanguage;
+  csv_fallback?: boolean;
   period_from: string | null;
   period_to: string | null;
   status: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled' | 'expired';
@@ -41,6 +42,10 @@ type ExportJob = {
     records?: number;
     files?: { included?: number; missing?: number; mismatched?: number };
     xlsx_omitted?: boolean;
+    /** Formats the package really carries. */
+    formats?: string[];
+    /** CSV delivered instead of a workbook over the limit, as accepted when requested. */
+    csv_fallback?: boolean;
   };
   error_code: string | null;
   created_at: string;
@@ -58,6 +63,7 @@ type Schedule = {
   formats: string[];
   include_files: boolean;
   language?: ExportLanguage;
+  csv_fallback?: boolean;
   next_run_at: string | null;
   suspended_reason: string | null;
 };
@@ -101,6 +107,8 @@ const ERRORS: Record<string, string> = {
   permission_revoked: 'Quien la pidió ya no tiene permiso para exportar este condominio.',
   attempts_exhausted: 'Falló tres veces seguidas. Escríbenos desde Soporte si vuelve a ocurrir.',
   export_generation_failed: 'Ocurrió un error al prepararla. Vuelve a intentarlo.',
+  xlsx_too_large:
+    'El Excel superaría las 60.000 filas y no se aceptó recibir los datos en CSV. Pídela de nuevo con CSV, o marca la opción de recibirla en CSV si el Excel no cabe.',
 };
 
 const WEEKDAYS = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'];
@@ -176,6 +184,7 @@ export function DataExportPanel({
   const [formats, setFormats] = useState<string[]>(['xlsx', 'csv']);
   const [includeFiles, setIncludeFiles] = useState(true);
   const [language, setLanguage] = useState<ExportLanguage>('es');
+  const [csvFallback, setCsvFallback] = useState(false);
   const [periodFrom, setPeriodFrom] = useState('');
   const [periodTo, setPeriodTo] = useState('');
   const [downloading, setDownloading] = useState<{ id: string; percent: number | null } | null>(
@@ -189,6 +198,7 @@ export function DataExportPanel({
     formats: ['xlsx', 'csv'],
     includeFiles: true,
     language: 'es' as ExportLanguage,
+    csvFallback: false,
   });
   const scopeRef = useRef(condominiumId);
   scopeRef.current = condominiumId;
@@ -226,6 +236,7 @@ export function DataExportPanel({
         formats: next.schedule.formats,
         includeFiles: next.schedule.include_files,
         language: next.schedule.language ?? 'es',
+        csvFallback: next.schedule.csv_fallback ?? false,
       });
   }, [condominiumId]);
 
@@ -264,6 +275,7 @@ export function DataExportPanel({
       p_period_from: scope === 'custom' && periodFrom ? periodFrom : null,
       p_period_to: scope === 'custom' && periodTo ? periodTo : null,
       p_language: language,
+      p_csv_fallback: !formats.includes('csv') && formats.includes('xlsx') && csvFallback,
     });
     setBusy(false);
     if (rpcError) {
@@ -335,6 +347,7 @@ export function DataExportPanel({
       p_period_from: job.period_from,
       p_period_to: job.period_to,
       p_language: job.language ?? 'es',
+      p_csv_fallback: job.csv_fallback ?? false,
     });
     setBusy(false);
     if (rpcError) {
@@ -361,6 +374,10 @@ export function DataExportPanel({
       p_formats: schedule.formats,
       p_include_files: schedule.includeFiles,
       p_language: schedule.language,
+      p_csv_fallback:
+        !schedule.formats.includes('csv') &&
+        schedule.formats.includes('xlsx') &&
+        schedule.csvFallback,
     });
     if (rpcError) return setError(friendlyExportError(rpcError));
     setMessage(schedule.active ? 'Programación guardada.' : 'Programación guardada y desactivada.');
@@ -495,6 +512,21 @@ export function DataExportPanel({
                 />{' '}
                 CSV (para llevar los datos a otro sistema)
               </label>
+              {formats.includes('xlsx') && !formats.includes('csv') ? (
+                <label>
+                  <input
+                    checked={csvFallback}
+                    onChange={() => setCsvFallback(!csvFallback)}
+                    type="checkbox"
+                  />{' '}
+                  Si el Excel superara las 60.000 filas, entregar los datos en CSV
+                  <small>
+                    {' '}
+                    Sin esta opción, una exportación demasiado grande para Excel no se genera y te
+                    avisamos.
+                  </small>
+                </label>
+              ) : null}
               <label>
                 <input
                   checked={includeFiles}
@@ -564,9 +596,11 @@ export function DataExportPanel({
                           {job.summary.files?.missing
                             ? ` · ${job.summary.files.missing} archivos no disponibles (detalle en el índice)`
                             : ''}
-                          {job.summary.xlsx_omitted
-                            ? ' · Excel omitido por tamaño, usa los CSV'
-                            : ''}
+                          {job.summary.csv_fallback
+                            ? ' · Entregada en CSV: el Excel superaba 60.000 filas (aceptado al pedirla)'
+                            : job.summary.xlsx_omitted
+                              ? ' · Excel omitido por tamaño: los datos van en los CSV'
+                              : ''}
                           {' · '}
                           {formatSize(job.byte_size)} · vence el {formatDate(job.expires_at, true)}
                         </p>
@@ -712,6 +746,18 @@ export function DataExportPanel({
                 />{' '}
                 CSV
               </label>
+              {schedule.formats.includes('xlsx') && !schedule.formats.includes('csv') ? (
+                <label>
+                  <input
+                    checked={schedule.csvFallback}
+                    onChange={() =>
+                      setSchedule({ ...schedule, csvFallback: !schedule.csvFallback })
+                    }
+                    type="checkbox"
+                  />{' '}
+                  CSV si el Excel supera 60.000 filas
+                </label>
+              ) : null}
               <label>
                 <input
                   checked={schedule.includeFiles}

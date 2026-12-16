@@ -602,6 +602,9 @@ create table public.data_export_schedules (
   include_files boolean not null default true,
   -- Language of the workbook's headings, values and guide; the CSV stays technical either way.
   language text not null default 'es' check (language in ('es', 'en')),
+  -- Accepted by whoever saved the schedule: if the workbook would exceed what Excel opens
+  -- comfortably, the data is delivered as CSV instead. Without it such an export fails.
+  csv_fallback boolean not null default false,
   next_run_at timestamptz,
   last_enqueued_at timestamptz,
   suspended_reason text check (suspended_reason is null or suspended_reason in ('owner_without_permission')),
@@ -628,6 +631,7 @@ create table public.data_export_jobs (
   period_from date,
   period_to date,
   language text not null default 'es' check (language in ('es', 'en')),
+  csv_fallback boolean not null default false,
   status text not null default 'queued'
     check (status in ('queued', 'running', 'succeeded', 'failed', 'cancelled', 'expired')),
   attempts integer not null default 0 check (attempts between 0 and 10),
@@ -695,10 +699,16 @@ create trigger data_export_events_append_only
   for each row execute function habitta_internal.data_export_events_append_only();
 
 -- Objects of exports whose rows disappear (condominium deleted) are still swept from R2.
+-- Every object an export may have left in R2 and that no export owns any more: an abandoned or
+-- failed attempt, the package of a deleted condominium. A row is removed only after the Worker
+-- confirms the object is gone (service_settle_data_export_orphan_v1); a claim only leases it.
 create table habitta_internal.data_export_orphan_objects (
   object_key text primary key,
   upload_id text,
-  recorded_at timestamptz not null default now()
+  recorded_at timestamptz not null default now(),
+  attempts integer not null default 0 check (attempts >= 0),
+  claimed_until timestamptz,
+  last_error text check (last_error is null or last_error ~ '^[a-z][a-z0-9_]{2,60}$')
 );
 revoke all on habitta_internal.data_export_orphan_objects from public, anon, authenticated, service_role;
 
@@ -723,6 +733,53 @@ $$;
 create trigger data_export_jobs_keep_objects
   before delete on public.data_export_jobs
   for each row execute function habitta_internal.data_export_jobs_keep_objects();
+
+-- An attempt's object (recorded, or possibly written) is handed to the orphan queue before the
+-- job forgets it, so nothing in R2 is ever left without a reference.
+create function habitta_internal.data_export_release_pending(p_object_key text, p_upload_id text)
+returns void
+language sql
+security definer
+set search_path = ''
+as $$
+  insert into habitta_internal.data_export_orphan_objects (object_key, upload_id)
+  select p_object_key, p_upload_id where p_object_key is not null
+  on conflict (object_key) do update
+    set upload_id = coalesce(excluded.upload_id, habitta_internal.data_export_orphan_objects.upload_id);
+$$;
+revoke all on function habitta_internal.data_export_release_pending(text, text)
+  from public, anon, authenticated, service_role;
+
+-- Leases orphan objects for deletion. A key that a succeeded export or a live attempt still owns
+-- is never handed out, whatever the queue says.
+create function habitta_internal.data_export_take_orphans(p_limit integer)
+returns jsonb
+language sql
+security definer
+set search_path = ''
+as $$
+  with picked as (
+    select o.object_key from habitta_internal.data_export_orphan_objects o
+    where (o.claimed_until is null or o.claimed_until < now())
+      and not exists (select 1 from public.data_export_jobs j
+                      where j.object_key = o.object_key and j.status = 'succeeded')
+      and not exists (select 1 from public.data_export_jobs j
+                      where j.pending_object_key = o.object_key and j.status = 'running'
+                        and j.lease_until > now())
+    order by o.recorded_at
+    limit least(greatest(coalesce(p_limit, 20), 1), 100)
+    for update of o skip locked),
+  leased as (
+    update habitta_internal.data_export_orphan_objects o
+    set claimed_until = now() + interval '10 minutes', attempts = o.attempts + 1
+    from picked where o.object_key = picked.object_key
+    returning o.object_key, o.upload_id)
+  select coalesce(jsonb_agg(jsonb_build_object('object_key', l.object_key, 'upload_id', l.upload_id)
+                            order by l.object_key), '[]'::jsonb)
+  from leased l;
+$$;
+revoke all on function habitta_internal.data_export_take_orphans(integer)
+  from public, anon, authenticated, service_role;
 
 -- Everything is read and written through the functions below.
 alter table public.data_export_schedules enable row level security;
@@ -754,6 +811,7 @@ as $$
   select jsonb_build_object(
     'id', j.id, 'origin', j.origin, 'scope', j.scope, 'modules', to_jsonb(j.modules),
     'formats', to_jsonb(j.formats), 'include_files', j.include_files, 'language', j.language,
+    'csv_fallback', j.csv_fallback,
     'period_from', j.period_from, 'period_to', j.period_to, 'status', j.status,
     'attempts', j.attempts, 'file_name', j.file_name, 'byte_size', j.byte_size,
     'sha256', j.sha256, 'summary', j.summary, 'error_code', j.error_code,
@@ -855,7 +913,8 @@ begin
     'schedule', case when s.id is null then null else jsonb_build_object(
       'active', s.active, 'frequency', s.frequency, 'day_of_week', s.day_of_week,
       'day_of_month', s.day_of_month, 'modules', to_jsonb(s.modules), 'formats', to_jsonb(s.formats),
-      'include_files', s.include_files, 'language', s.language, 'next_run_at', s.next_run_at,
+      'include_files', s.include_files, 'language', s.language, 'csv_fallback', s.csv_fallback,
+      'next_run_at', s.next_run_at,
       'last_enqueued_at', s.last_enqueued_at, 'suspended_reason', s.suspended_reason,
       'updated_at', s.updated_at) end,
     'jobs', coalesce((
@@ -876,7 +935,8 @@ create function public.request_condominium_data_export_v1(
   p_include_files boolean,
   p_period_from date default null,
   p_period_to date default null,
-  p_language text default 'es')
+  p_language text default 'es',
+  p_csv_fallback boolean default false)
 returns jsonb
 language plpgsql
 security definer
@@ -939,21 +999,23 @@ begin
         'headers', json_build_object('Retry-After', retry_after::text))::text;
   end if;
   insert into public.data_export_jobs
-    (condominium_id, requested_by, origin, scope, modules, formats, include_files, period_from, period_to, language)
+    (condominium_id, requested_by, origin, scope, modules, formats, include_files, period_from, period_to, language,
+     csv_fallback)
   values
     (p_condominium, auth.uid(), 'manual', p_scope, chosen,
      (select array_agg(distinct f order by f) from unnest(p_formats) f),
-     coalesce(p_include_files, false), p_period_from, p_period_to, coalesce(p_language, 'es'))
+     coalesce(p_include_files, false), p_period_from, p_period_to, coalesce(p_language, 'es'),
+     coalesce(p_csv_fallback, false))
   returning * into j;
   perform habitta_internal.record_data_export_event(p_condominium, j.id, auth.uid(), 'requested',
     jsonb_build_object('scope', j.scope, 'modules', to_jsonb(j.modules), 'formats', to_jsonb(j.formats),
       'include_files', j.include_files, 'period_from', j.period_from, 'period_to', j.period_to,
-      'language', j.language));
+      'language', j.language, 'csv_fallback', j.csv_fallback));
   return habitta_internal.data_export_job_json(j);
 end;
 $$;
-revoke all on function public.request_condominium_data_export_v1(uuid, text, text[], text[], boolean, date, date, text) from public, anon;
-grant execute on function public.request_condominium_data_export_v1(uuid, text, text[], text[], boolean, date, date, text) to authenticated;
+revoke all on function public.request_condominium_data_export_v1(uuid, text, text[], text[], boolean, date, date, text, boolean) from public, anon;
+grant execute on function public.request_condominium_data_export_v1(uuid, text, text[], text[], boolean, date, date, text, boolean) to authenticated;
 
 create function public.cancel_condominium_data_export_v1(p_job uuid)
 returns jsonb
@@ -992,7 +1054,8 @@ create function public.save_condominium_data_export_schedule_v1(
   p_modules text[],
   p_formats text[],
   p_include_files boolean,
-  p_language text default 'es')
+  p_language text default 'es',
+  p_csv_fallback boolean default false)
 returns jsonb
 language plpgsql
 security definer
@@ -1016,13 +1079,13 @@ begin
   end if;
   insert into public.data_export_schedules as x
     (condominium_id, active, frequency, day_of_week, day_of_month, modules, formats, include_files,
-     language, next_run_at, created_by, updated_by)
+     language, csv_fallback, next_run_at, created_by, updated_by)
   values
     (p_condominium, coalesce(p_active, true), p_frequency,
      case when p_frequency = 'weekly' then p_day end,
      case when p_frequency = 'monthly' then p_day end,
      chosen, (select array_agg(distinct f order by f) from unnest(p_formats) f), coalesce(p_include_files, true),
-     coalesce(p_language, 'es'),
+     coalesce(p_language, 'es'), coalesce(p_csv_fallback, false),
      habitta_internal.data_export_next_run(p_frequency,
        case when p_frequency = 'weekly' then p_day end,
        case when p_frequency = 'monthly' then p_day end, now()),
@@ -1030,19 +1093,20 @@ begin
   on conflict (condominium_id) do update set
     active = excluded.active, frequency = excluded.frequency, day_of_week = excluded.day_of_week,
     day_of_month = excluded.day_of_month, modules = excluded.modules, formats = excluded.formats,
-    include_files = excluded.include_files, language = excluded.language, next_run_at = excluded.next_run_at,
+    include_files = excluded.include_files, language = excluded.language,
+    csv_fallback = excluded.csv_fallback, next_run_at = excluded.next_run_at,
     -- Whoever saves the schedule becomes the account it runs as and is re-authorized each time.
     created_by = auth.uid(), updated_by = auth.uid(), suspended_reason = null, updated_at = now()
   returning * into s;
   perform habitta_internal.record_data_export_event(p_condominium, null, auth.uid(), 'schedule_saved',
     jsonb_build_object('active', s.active, 'frequency', s.frequency, 'day_of_week', s.day_of_week,
       'day_of_month', s.day_of_month, 'modules', to_jsonb(s.modules), 'formats', to_jsonb(s.formats),
-      'include_files', s.include_files, 'language', s.language));
+      'include_files', s.include_files, 'language', s.language, 'csv_fallback', s.csv_fallback));
   return public.get_condominium_data_export_overview_v1(p_condominium) -> 'schedule';
 end;
 $$;
-revoke all on function public.save_condominium_data_export_schedule_v1(uuid, boolean, text, integer, text[], text[], boolean, text) from public, anon;
-grant execute on function public.save_condominium_data_export_schedule_v1(uuid, boolean, text, integer, text[], text[], boolean, text) to authenticated;
+revoke all on function public.save_condominium_data_export_schedule_v1(uuid, boolean, text, integer, text[], text[], boolean, text, boolean) from public, anon;
+grant execute on function public.save_condominium_data_export_schedule_v1(uuid, boolean, text, integer, text[], text[], boolean, text, boolean) to authenticated;
 
 -- The Worker calls this with the downloader's own session, so revoking a role revokes the link
 -- immediately; there is no bearer URL that outlives the permission.
@@ -1081,28 +1145,20 @@ declare
   j public.data_export_jobs;
   cleanup jsonb := '[]'::jsonb;
 begin
-  -- Objects left by deleted condominiums go back to the Worker for removal.
-  with taken as (
-    delete from habitta_internal.data_export_orphan_objects o
-    where o.object_key in (select x.object_key from habitta_internal.data_export_orphan_objects x
-                           order by x.recorded_at limit 20)
-    returning o.object_key, o.upload_id)
-  select coalesce(jsonb_agg(jsonb_build_object('object_key', t.object_key, 'upload_id', t.upload_id)), '[]'::jsonb)
-  into cleanup from taken t;
-
   select * into j from public.data_export_jobs x
   where x.status = 'queued' or (x.status = 'running' and x.lease_until < now())
   order by x.created_at
   limit 1
   for update skip locked;
-  if not found then
-    return jsonb_build_object('job', null, 'cleanup', cleanup);
+  -- A previous attempt that died mid-upload: its object goes to the orphan queue (persistent)
+  -- before the job forgets it, and is deleted from there.
+  if found and j.pending_object_key is not null then
+    perform habitta_internal.data_export_release_pending(j.pending_object_key, j.pending_upload_id);
   end if;
-
-  -- A previous attempt that died mid-upload: its partial object is aborted before anything else.
-  if j.pending_object_key is not null then
-    cleanup := cleanup || jsonb_build_array(jsonb_build_object(
-      'object_key', j.pending_object_key, 'upload_id', j.pending_upload_id));
+  -- Objects to delete: leased, not removed, until the Worker confirms each deletion.
+  cleanup := habitta_internal.data_export_take_orphans(20);
+  if j.id is null then
+    return jsonb_build_object('job', null, 'cleanup', cleanup);
   end if;
 
   if j.attempts >= 3 then
@@ -1141,6 +1197,7 @@ begin
       'condominium_name', (select c.name from public.condominiums c where c.id = j.condominium_id),
       'condominium_timezone', (select c.timezone from public.condominiums c where c.id = j.condominium_id),
       'language', j.language,
+      'csv_fallback', j.csv_fallback,
       'scope', j.scope, 'modules', to_jsonb(j.modules), 'formats', to_jsonb(j.formats),
       'include_files', j.include_files, 'period_from', j.period_from, 'period_to', j.period_to,
       'origin', j.origin, 'created_at', j.created_at,
@@ -1242,7 +1299,14 @@ begin
   if p_object_key !~ ('^exports/' || j.condominium_id::text || '/' || j.id::text || '/[A-Za-z0-9._-]{1,120}$') then
     raise exception 'invalid export object key' using errcode = '22023';
   end if;
-  update public.data_export_jobs set pending_object_key = p_object_key, pending_upload_id = p_upload_id
+  -- Called first with no upload id (before anything exists in R2), then with the multipart
+  -- upload's id. A different key recorded earlier is handed to the orphan queue, never dropped.
+  if j.pending_object_key is not null and j.pending_object_key <> p_object_key then
+    perform habitta_internal.data_export_release_pending(j.pending_object_key, j.pending_upload_id);
+  end if;
+  update public.data_export_jobs set pending_object_key = p_object_key,
+    pending_upload_id = coalesce(p_upload_id, case when j.pending_object_key = p_object_key
+                                                   then j.pending_upload_id end)
   where id = p_job;
 end;
 $$;
@@ -1292,6 +1356,9 @@ declare
   j public.data_export_jobs := habitta_internal.data_export_running_job(p_job, p_lease);
   code text := case when p_error_code ~ '^[a-z][a-z0-9_]{2,60}$' then p_error_code else 'export_failed' end;
 begin
+  -- The attempt's object may exist (a completed upload whose completion was not recorded): it
+  -- goes to the orphan queue before the reference is cleared.
+  perform habitta_internal.data_export_release_pending(j.pending_object_key, j.pending_upload_id);
   if coalesce(p_retryable, false) and j.attempts < 3 then
     update public.data_export_jobs set status = 'queued', error_code = code, lease_id = null,
       lease_until = null, pending_object_key = null, pending_upload_id = null
@@ -1306,6 +1373,32 @@ begin
       jsonb_build_object('error_code', code, 'attempt', j.attempts));
   end if;
   return habitta_internal.data_export_job_json(j);
+end;
+$$;
+
+-- The Worker reports each leased orphan: deleted (the reference goes) or not (it stays, with
+-- the error, and is leased again later). A key a succeeded export owns is never forgotten.
+create function public.service_settle_data_export_orphan_v1(
+  p_object_key text, p_deleted boolean, p_error text default null)
+returns boolean
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if exists (select 1 from public.data_export_jobs j
+             where j.object_key = p_object_key and j.status = 'succeeded') then
+    raise exception 'object belongs to a valid export' using errcode = '55000';
+  end if;
+  if coalesce(p_deleted, false) then
+    delete from habitta_internal.data_export_orphan_objects o where o.object_key = p_object_key;
+    return found;
+  end if;
+  update habitta_internal.data_export_orphan_objects o
+  set last_error = case when p_error ~ '^[a-z][a-z0-9_]{2,60}$' then p_error else 'delete_failed' end,
+      claimed_until = now() + make_interval(mins => least(o.attempts, 12) * 10)
+  where o.object_key = p_object_key;
+  return false;
 end;
 $$;
 
@@ -1342,11 +1435,12 @@ begin
     if not exists (select 1 from public.data_export_jobs x
                    where x.condominium_id = s.condominium_id and x.status in ('queued', 'running')) then
       insert into public.data_export_jobs
-        (condominium_id, requested_by, origin, schedule_id, schedule_period, scope, modules, formats, include_files, language)
+        (condominium_id, requested_by, origin, schedule_id, schedule_period, scope, modules, formats, include_files, language,
+         csv_fallback)
       values
         (s.condominium_id, s.created_by, 'scheduled', s.id, period,
          case when s.modules @> habitta_internal.data_export_all_modules() then 'full' else 'custom' end,
-         s.modules, s.formats, s.include_files, s.language)
+         s.modules, s.formats, s.include_files, s.language, s.csv_fallback)
       on conflict do nothing
       returning id into inserted;
     end if;
@@ -1406,6 +1500,7 @@ begin
     'public.service_record_data_export_upload_v1(uuid, uuid, text, text)',
     'public.service_complete_data_export_job_v1(uuid, uuid, text, text, bigint, text, jsonb)',
     'public.service_fail_data_export_job_v1(uuid, uuid, text, boolean)',
+    'public.service_settle_data_export_orphan_v1(text, boolean, text)',
     'public.service_enqueue_due_data_export_schedules_v1(timestamptz)',
     'public.service_list_expired_data_exports_v1(integer)',
     'public.service_mark_data_export_expired_v1(uuid)']
@@ -1867,6 +1962,119 @@ begin
 end;
 $$;
 
+-- ============================================================== restore of one document object
+-- A recovery request reference is only a name. Before the Worker writes a recovered document
+-- back to R2, the database checks, for the Super Admin making the call:
+--   - the request exists, is for documents, is AUTHORIZED (not executed, failed, rejected or
+--     cancelled) and was authorized within the last 7 days;
+--   - the object key belongs to a document record of that request's condominium (any table the
+--     export catalogue lists with a file), still kept (not removed by retention);
+--   - the record has a checksum; the Worker writes only bytes that match it.
+-- It returns that checksum. The write itself is a conditional create in R2 (never an overwrite).
+create function habitta_internal.recovery_object_record(p_condominium uuid, p_object_key text)
+returns table (dataset text, sha256 text)
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  d habitta_internal.data_export_datasets;
+  hit boolean;
+  found_sha text;
+begin
+  for d in select * from habitta_internal.data_export_datasets x
+           where x.file_key_column is not null order by x.sort_order loop
+    hit := null;
+    execute format(
+      'select true, (%1$s)::text from public.%2$I t where (%3$s) and (%4$s)::text = $2 limit 1',
+      case when d.file_sha_column is null then 'null' else format('t.%I', d.file_sha_column) end,
+      d.source_table, d.scope_sql, coalesce(d.file_key_sql, format('t.%I', d.file_key_column)))
+    into hit, found_sha using p_condominium, p_object_key;
+    if hit then
+      dataset := d.dataset;
+      sha256 := found_sha;
+      return next;
+      return;
+    end if;
+  end loop;
+end;
+$$;
+revoke all on function habitta_internal.recovery_object_record(uuid, text)
+  from public, anon, authenticated, service_role;
+
+create function public.platform_authorize_object_restore_v1(p_reference text, p_object_key text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  r public.platform_recovery_requests;
+  rec record;
+begin
+  if not public.is_platform_admin() then
+    raise exception 'platform administrator required' using errcode = '42501';
+  end if;
+  select * into r from public.platform_recovery_requests x where x.reference = p_reference for update;
+  if not found then
+    raise exception 'recovery request not found' using errcode = '22023', hint = 'request_not_found';
+  end if;
+  if r.scope <> 'documents' or r.condominium_id is null then
+    raise exception 'this recovery request is not for documents of a condominium'
+      using errcode = '22023', hint = 'request_scope';
+  end if;
+  if r.status <> 'authorized' then
+    raise exception 'this recovery request is not authorized' using errcode = '55000', hint = 'request_not_authorized';
+  end if;
+  if r.authorized_at is null or r.authorized_at < now() - interval '7 days' then
+    raise exception 'the authorization has lapsed; authorize the request again'
+      using errcode = '55000', hint = 'request_expired';
+  end if;
+  select * into rec from habitta_internal.recovery_object_record(r.condominium_id, p_object_key);
+  if rec.dataset is null then
+    raise exception 'the object is not a kept document of this condominium'
+      using errcode = '22023', hint = 'object_out_of_scope';
+  end if;
+  if rec.sha256 is null or rec.sha256 !~ '^[0-9a-f]{64}$' then
+    raise exception 'the document has no recorded checksum' using errcode = '22023', hint = 'object_without_checksum';
+  end if;
+  perform habitta_internal.record_platform_audit('recovery.object_restore_authorized', 'recovery_request',
+    r.id::text, null, r.reference, jsonb_build_object('object_key', p_object_key, 'dataset', rec.dataset));
+  return jsonb_build_object('request_id', r.id, 'reference', r.reference, 'condominium_id', r.condominium_id,
+    'object_key', p_object_key, 'dataset', rec.dataset, 'sha256', rec.sha256);
+end;
+$$;
+
+-- The Worker's outcome, in the platform audit: restored, already present (identical), refused
+-- (an object exists) or uncertain (the storage did not answer). Only for an authorized request.
+create function public.platform_record_object_restore_v1(
+  p_reference text, p_object_key text, p_result text, p_sha256 text default null)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  r public.platform_recovery_requests;
+begin
+  if not public.is_platform_admin() then
+    raise exception 'platform administrator required' using errcode = '42501';
+  end if;
+  select * into r from public.platform_recovery_requests x
+  where x.reference = p_reference and x.scope = 'documents' and x.status = 'authorized';
+  if not found then
+    raise exception 'recovery request not found' using errcode = '22023';
+  end if;
+  if p_result not in ('restored', 'already_present', 'refused_existing', 'checksum_mismatch', 'uncertain') then
+    raise exception 'invalid restore result' using errcode = '22023';
+  end if;
+  perform habitta_internal.record_platform_audit('recovery.object_' || p_result, 'recovery_request',
+    r.id::text, null, r.reference, jsonb_build_object('object_key', p_object_key,
+      'sha256', case when p_sha256 ~ '^[0-9a-f]{64}$' then p_sha256 end));
+end;
+$$;
+
 do $$
 declare
   f text;
@@ -1878,7 +2086,9 @@ begin
     'public.platform_list_backup_runs_v1(text, integer, timestamptz)',
     'public.platform_list_data_exports_v1(text, integer)',
     'public.platform_list_recovery_requests_v1()',
-    'public.platform_update_backup_policy_v1(jsonb)']
+    'public.platform_update_backup_policy_v1(jsonb)',
+    'public.platform_authorize_object_restore_v1(text, text)',
+    'public.platform_record_object_restore_v1(text, text, text, text)']
   loop
     execute format('revoke all on function %s from public, anon', f);
     execute format('grant execute on function %s to authenticated', f);

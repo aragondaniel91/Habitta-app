@@ -437,6 +437,8 @@ insert into hab571_sd_registry (proname, overloads, anon_allowed, category, reas
   ('platform_list_backup_runs_v1', 1, false, 'gate', 'raises before reading unless is_platform_admin() (BDR)'),
   ('platform_list_data_exports_v1', 1, false, 'gate', 'raises before reading unless is_platform_admin() (BDR)'),
   ('platform_list_recovery_requests_v1', 1, false, 'gate', 'raises before reading unless is_platform_admin() (BDR)'),
+  ('platform_authorize_object_restore_v1', 1, false, 'gate', 'raises before reading unless is_platform_admin(); checks request status, validity, scope and the object record (BDR)'),
+  ('platform_record_object_restore_v1', 1, false, 'gate', 'raises before acting unless is_platform_admin() and the request is authorized (BDR)'),
   ('platform_update_backup_policy_v1', 1, false, 'gate', 'raises before acting unless is_platform_admin() (BDR)');
 
 -- Findings for the whole public schema: unregistered, new overload, or anon reach not approved.

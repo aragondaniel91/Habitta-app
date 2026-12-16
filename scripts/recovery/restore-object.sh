@@ -7,14 +7,20 @@
 #   ARCHIVE=objects-20261213.tar.gz.enc OBJECT_KEY=maintenance/<id> EXPECTED_SHA256=<sha> \
 #   BACKUP_ENCRYPTION_PASSPHRASE=... scripts/recovery/restore-object.sh
 #
-# Step 2 (production, only with an AUTHORIZED recovery request in Super Admin):
+# Step 2 (production, only with an AUTHORIZED documents recovery request in Super Admin):
 #
-#   ... APPLY=true RECOVERY_REQUEST=REC-XXXXXXXX CONFIRM=RESTORE-OBJECT scripts/recovery/restore-object.sh
+#   ... APPLY=true RECOVERY_REQUEST=REC-XXXXXXXX CONFIRM=RESTORE-OBJECT \
+#       API_URL=https://api.mihabitta.com SUPER_ADMIN_TOKEN=<session token> \
+#       scripts/recovery/restore-object.sh
 #
-# uploads the verified object back to the same key with Wrangler. It refuses when the checksum does
-# not match, when the key is not one of Habitta's document prefixes, or when the object still
-# exists (a damaged object must be moved aside by the operator first, so nothing is overwritten
-# by accident). Record the result in the recovery request afterwards.
+# sends the verified object to the Worker (POST /v1/platform/recovery/objects/restore). The
+# reference alone authorizes nothing: the database checks, for that Super Admin session, that the
+# request exists, is for documents, is authorized, was authorized less than 7 days ago, and that
+# the key is a kept document of the request's condominium; only bytes matching the checksum the
+# database recorded are written. The write is a conditional create in R2 (If-None-Match: *): an
+# existing object is never replaced, not even by two restores at once. If the storage does not
+# answer, nothing is written again; the result says whether it is safe to retry. Record the
+# execution in the recovery request afterwards.
 set -euo pipefail
 
 : "${ARCHIVE:?ARCHIVE (local .tar.gz.enc) is required}"
@@ -61,11 +67,19 @@ fi
   echo "RECOVERY_REQUEST must be the reference of an authorized request (REC-XXXXXXXX)." >&2
   exit 2
 }
-if pnpm --filter @habitta/api exec wrangler r2 object get "${BUCKET}/${OBJECT_KEY}" --remote \
-  --file "$work/existing" >/dev/null 2>&1; then
-  echo "Refusing: an object already exists at this key. Move it aside first (it is evidence)." >&2
-  exit 1
-fi
-pnpm --filter @habitta/api exec wrangler r2 object put "${BUCKET}/${OBJECT_KEY}" --remote \
-  --file "recovered/$(basename "$OBJECT_KEY")"
-echo "Restored ${OBJECT_KEY} for ${RECOVERY_REQUEST}. Record the execution in Super Admin."
+: "${API_URL:?API_URL (the Habitta API) is required to write}"
+: "${SUPER_ADMIN_TOKEN:?SUPER_ADMIN_TOKEN (a Super Admin session) is required to write}"
+# Never an unconditional write: the Worker creates the object only if the key is empty.
+status="$(curl -sS -o "$work/result.json" -w '%{http_code}' -X POST \
+  -H "Authorization: Bearer ${SUPER_ADMIN_TOKEN}" -H 'Content-Type: application/octet-stream' \
+  --data-binary "@recovered/$(basename "$OBJECT_KEY")" \
+  "${API_URL%/}/v1/platform/recovery/objects/restore?reference=${RECOVERY_REQUEST}&key=$(python3 -c 'import sys,urllib.parse;print(urllib.parse.quote(sys.argv[1],safe=""))' "$OBJECT_KEY")" \
+  || echo 000)"
+cat "$work/result.json" 2>/dev/null; echo
+case "$status" in
+  201) echo "Restored ${OBJECT_KEY} for ${RECOVERY_REQUEST}. Record the execution in Super Admin." ;;
+  200) echo "The same document is already at ${OBJECT_KEY}; nothing was written." ;;
+  409) echo "Refused: see the reason above (an existing object is never replaced)." >&2; exit 1 ;;
+  000) echo "No answer from the API: check the key before retrying (the write is conditional)." >&2; exit 1 ;;
+  *) echo "Not restored (HTTP ${status}). Nothing is retried automatically." >&2; exit 1 ;;
+esac

@@ -411,7 +411,10 @@ describe('export processing in the scheduled handler', () => {
         calls.push(name);
         if (name === 'service_claim_data_export_job_v1')
           return new Response(JSON.stringify({ job: job(), cleanup: [] }));
-        if (name === 'service_data_export_dataset_v1') return new Response('boom', { status: 500 });
+        if (name === 'service_data_export_dataset_v1')
+          return Response.json({ count: 1, columns: [{ name: 'id', type: 'uuid' }] });
+        // The database stops answering half way through the package.
+        if (name === 'service_data_export_page_v1') return new Response('boom', { status: 500 });
         return new Response('null');
       }),
     );

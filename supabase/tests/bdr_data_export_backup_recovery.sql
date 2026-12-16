@@ -1,6 +1,6 @@
 -- Backup, Data Export & Disaster Recovery (20261213120000).
 begin;
-select plan(108);
+select plan(130);
 
 -- Users: 1 platform admin, 2 admin of A, 3 accountant of A, 4 owner of org B, 5 admin of B,
 -- 6 a second admin of A whose role is revoked during the test.
@@ -42,6 +42,11 @@ insert into public.service_requests(id,condominium_id,category_id,submitted_by_u
 insert into public.service_request_comments(id,condominium_id,request_id,author_user_id,body) values
 ('ba000000-0000-4000-8000-00000000000a','b2000000-0000-4000-8000-00000000000a','b9000000-0000-4000-8000-00000000000a','b0000000-0000-4000-8000-000000000002','Plomero asignado.'),
 ('ba000000-0000-4000-8000-00000000000b','b2000000-0000-4000-8000-00000000000b','b9000000-0000-4000-8000-00000000000b','b0000000-0000-4000-8000-000000000004','Comentario Beta.');
+insert into public.service_request_attachments(id,condominium_id,request_id,comment_id,storage_key,original_filename,content_type,size_bytes,sha256,uploaded_by) values
+('bb000000-0000-4000-8000-00000000000a','b2000000-0000-4000-8000-00000000000a','b9000000-0000-4000-8000-00000000000a','ba000000-0000-4000-8000-00000000000a',
+ 'requests/b2000000-0000-4000-8000-00000000000a/acta.pdf','acta.pdf','application/pdf',10,repeat('a',64),'b0000000-0000-4000-8000-000000000002'),
+('bb000000-0000-4000-8000-00000000000b','b2000000-0000-4000-8000-00000000000b','b9000000-0000-4000-8000-00000000000b','ba000000-0000-4000-8000-00000000000b',
+ 'requests/b2000000-0000-4000-8000-00000000000b/acta.pdf','acta.pdf','application/pdf',10,repeat('b',64),'b0000000-0000-4000-8000-000000000004');
 
 create temporary table bdr (key text primary key, value text) on commit drop;
 grant all on bdr to authenticated, anon, service_role;
@@ -145,6 +150,8 @@ select throws_ok($$ select public.request_condominium_data_export_v1('b2000000-0
 
 insert into bdr values ('job1', public.request_condominium_data_export_v1('b2000000-0000-4000-8000-00000000000a',
   'full', null, array['xlsx','csv'], true) ->> 'id');
+select is((public.get_condominium_data_export_overview_v1('b2000000-0000-4000-8000-00000000000a') -> 'jobs' -> 0 ->> 'csv_fallback'),
+  'false', 'the CSV fallback is off unless the administrator accepts it');
 select is((public.get_condominium_data_export_overview_v1('b2000000-0000-4000-8000-00000000000a') -> 'jobs' -> 0 ->> 'status'),
   'queued', 'the administrator of A queues a complete export');
 select ok(not ((public.get_condominium_data_export_overview_v1('b2000000-0000-4000-8000-00000000000a') -> 'jobs' -> 0) ? 'object_key'),
@@ -217,10 +224,42 @@ insert into bdr select 'claim', public.service_claim_data_export_job_v1()::text;
 select is((select value::jsonb -> 'cleanup' -> 0 ->> 'upload_id' from bdr where key = 'claim'), 'u1',
   'the abandoned upload is returned for abort before the retry');
 select is((select value::jsonb -> 'job' ->> 'attempt' from bdr where key = 'claim'), '2', 'the retry is attempt 2');
+-- R2 lifecycle: the abandoned object is kept in a persistent queue until its deletion is confirmed.
+reset role;
+select is((select count(*) from habitta_internal.data_export_orphan_objects
+           where object_key like '%/Alfa-1.zip' and upload_id = 'u1' and claimed_until > now()), 1::bigint,
+  'the abandoned object stays queued (leased) until its deletion is confirmed');
+set local role service_role;
+select is(public.service_claim_data_export_job_v1() -> 'cleanup', '[]'::jsonb,
+  'a leased orphan is not handed out twice');
+select is(public.service_settle_data_export_orphan_v1(
+  'exports/b2000000-0000-4000-8000-00000000000a/' || (select value from bdr where key = 'job1') || '/Alfa-1.zip',
+  false, 'delete_failed'), false, 'a failed deletion keeps the reference');
+reset role;
+select is((select last_error from habitta_internal.data_export_orphan_objects where object_key like '%/Alfa-1.zip'),
+  'delete_failed', 'with the error, for a later attempt');
+set local role service_role;
+select is(public.service_settle_data_export_orphan_v1(
+  'exports/b2000000-0000-4000-8000-00000000000a/' || (select value from bdr where key = 'job1') || '/Alfa-1.zip',
+  true), true, 'a confirmed deletion removes the reference');
+-- The key is recorded before the upload exists, then with the upload id; a failure after the
+-- upload completed hands the object to the queue instead of forgetting it.
+select lives_ok($$ select public.service_record_data_export_upload_v1((select value::uuid from bdr where key = 'job1'),
+  (select (value::jsonb -> 'job' ->> 'lease_id')::uuid from bdr where key = 'claim'),
+  'exports/b2000000-0000-4000-8000-00000000000a/' || (select value from bdr where key = 'job1') || '/Alfa-2.zip', null) $$,
+  'the key is recorded before the upload exists');
+select lives_ok($$ select public.service_record_data_export_upload_v1((select value::uuid from bdr where key = 'job1'),
+  (select (value::jsonb -> 'job' ->> 'lease_id')::uuid from bdr where key = 'claim'),
+  'exports/b2000000-0000-4000-8000-00000000000a/' || (select value from bdr where key = 'job1') || '/Alfa-2.zip', 'u2') $$,
+  'and again with the upload id');
 -- A handled failure: the Worker aborted its own upload, so the job simply goes back to the queue.
 select is(public.service_fail_data_export_job_v1((select value::uuid from bdr where key = 'job1'),
   (select (value::jsonb -> 'job' ->> 'lease_id')::uuid from bdr where key = 'claim'), 'r2_unavailable', true) ->> 'status',
   'queued', 'a retryable failure requeues the export');
+reset role;
+select is((select upload_id from habitta_internal.data_export_orphan_objects where object_key like '%/Alfa-2.zip'),
+  'u2', 'the failed attempt''s object (perhaps complete) goes to the queue before the job forgets it');
+set local role service_role;
 delete from bdr where key = 'claim';
 insert into bdr select 'claim', public.service_claim_data_export_job_v1()::text;
 select is((select value::jsonb -> 'job' ->> 'attempt' from bdr where key = 'claim'), '3', 'the last attempt is attempt 3');
@@ -236,6 +275,19 @@ select is(public.service_complete_data_export_job_v1((select value::uuid from bd
   (select (value::jsonb -> 'job' ->> 'lease_id')::uuid from bdr where key = 'claim'),
   'exports/b2000000-0000-4000-8000-00000000000a/' || (select value from bdr where key = 'job1') || '/Alfa-3.zip',
   'Alfa-datos.zip', 2048, repeat('a', 64), '{"records": 7}') ->> 'status', 'succeeded', 'the export completes');
+-- A key a succeeded export owns is never handed out for deletion, even if it reaches the queue.
+reset role;
+insert into habitta_internal.data_export_orphan_objects (object_key)
+values ('exports/b2000000-0000-4000-8000-00000000000a/' || (select value from bdr where key = 'job1') || '/Alfa-3.zip');
+set local role service_role;
+select ok(not (public.service_claim_data_export_job_v1() -> 'cleanup')::text like '%Alfa-3.zip%',
+  'a registered export object is never leased for deletion');
+select throws_ok($$ select public.service_settle_data_export_orphan_v1(
+  'exports/b2000000-0000-4000-8000-00000000000a/' || (select value from bdr where key = 'job1') || '/Alfa-3.zip', true) $$,
+  '55000', null, 'nor forgotten as deleted');
+reset role;
+delete from habitta_internal.data_export_orphan_objects where object_key like '%/Alfa-3.zip';
+set local role service_role;
 
 -- ============================================================================ private download
 reset role;
@@ -313,7 +365,7 @@ select set_config('request.jwt.claim.sub','b0000000-0000-4000-8000-000000000005'
 select throws_ok($$ select public.save_condominium_data_export_schedule_v1('b2000000-0000-4000-8000-00000000000b',
   true, 'monthly', 31, array['pagos'], array['csv'], false) $$, '22023', null, 'a monthly schedule runs on day 1 to 28');
 select ok((public.save_condominium_data_export_schedule_v1('b2000000-0000-4000-8000-00000000000b',
-  true, 'weekly', 1, array['pagos','gastos'], array['csv'], false, 'en') ->> 'next_run_at')::timestamptz > now(),
+  true, 'weekly', 1, array['pagos','gastos'], array['xlsx'], false, 'en', true) ->> 'next_run_at')::timestamptz > now(),
   'a weekly schedule gets its next run in the future');
 reset role;
 set local role service_role;
@@ -323,6 +375,8 @@ select is(public.service_enqueue_due_data_export_schedules_v1(now() + interval '
 reset role;
 select is((select language from public.data_export_jobs where condominium_id = 'b2000000-0000-4000-8000-00000000000b'
            and origin = 'scheduled'), 'en', 'the scheduled export keeps the schedule''s language');
+select is((select csv_fallback from public.data_export_jobs where condominium_id = 'b2000000-0000-4000-8000-00000000000b'
+           and origin = 'scheduled'), true, 'and the CSV fallback accepted when the schedule was saved');
 set local role service_role;
 select is(public.service_enqueue_due_data_export_schedules_v1(now() + interval '8 days'), 0,
   'and only one per period');
@@ -389,6 +443,47 @@ select is(public.platform_advance_recovery_request_v1((select (value::jsonb ->> 
 select throws_ok($$ select public.platform_advance_recovery_request_v1((select (value::jsonb ->> 'id')::uuid from bdr where key = 'req'),
   'authorize', '{"authorization_reference": "Autorizado por correo"}') $$, '55000', null,
   'authorization still needs a backup taken after the request');
+
+-- ========================================================== restore of one document object
+-- A REC reference is only a name: existence, status, validity, scope and the object record are
+-- checked in the database for the Super Admin making the call.
+reset role;
+insert into public.platform_recovery_requests (reference, scope, condominium_id, reason, status, authorized_at, authorized_by)
+values ('REC-DOCSA001', 'documents', 'b2000000-0000-4000-8000-00000000000a', 'Acta borrada por error en Residencias Alfa', 'authorized', now() - interval '1 hour', 'b0000000-0000-4000-8000-000000000001'),
+       ('REC-DOCSOLD1', 'documents', 'b2000000-0000-4000-8000-00000000000a', 'Autorización antigua de documentos de Alfa', 'authorized', now() - interval '8 days', 'b0000000-0000-4000-8000-000000000001'),
+       ('REC-DOCSPEN1', 'documents', 'b2000000-0000-4000-8000-00000000000a', 'Solicitud de documentos todavía sin autorizar', 'impact_assessed', null, null),
+       ('REC-CONDO001', 'condominium', 'b2000000-0000-4000-8000-00000000000a', 'Recuperación de filas, no de documentos', 'authorized', now(), 'b0000000-0000-4000-8000-000000000001');
+set local role authenticated;
+select set_config('request.jwt.claim.sub','b0000000-0000-4000-8000-000000000001',true);
+select is(public.platform_authorize_object_restore_v1('REC-DOCSA001',
+  'requests/b2000000-0000-4000-8000-00000000000a/acta.pdf') ->> 'sha256', repeat('a', 64),
+  'an authorized, current documents request returns the checksum recorded for that document');
+select throws_ok($$ select public.platform_authorize_object_restore_v1('REC-ZZZZZZZZ',
+  'requests/b2000000-0000-4000-8000-00000000000a/acta.pdf') $$, '22023', null,
+  'a well-formed reference that does not exist authorizes nothing');
+select throws_ok($$ select public.platform_authorize_object_restore_v1('REC-DOCSPEN1',
+  'requests/b2000000-0000-4000-8000-00000000000a/acta.pdf') $$, '55000', null, 'nor does one not yet authorized');
+select throws_ok($$ select public.platform_authorize_object_restore_v1('REC-DOCSOLD1',
+  'requests/b2000000-0000-4000-8000-00000000000a/acta.pdf') $$, '55000', null, 'nor one authorized more than 7 days ago');
+select throws_ok($$ select public.platform_authorize_object_restore_v1('REC-CONDO001',
+  'requests/b2000000-0000-4000-8000-00000000000a/acta.pdf') $$, '22023', null, 'nor one that is not for documents');
+select throws_ok($$ select public.platform_authorize_object_restore_v1('REC-DOCSA001',
+  'requests/b2000000-0000-4000-8000-00000000000b/acta.pdf') $$, '22023', null,
+  'a document of another condominium is outside the request''s scope');
+select throws_ok($$ select public.platform_authorize_object_restore_v1('REC-DOCSA001',
+  'requests/b2000000-0000-4000-8000-00000000000a/inventado.pdf') $$, '22023', null,
+  'and so is a key no document record names');
+select lives_ok($$ select public.platform_record_object_restore_v1('REC-DOCSA001',
+  'requests/b2000000-0000-4000-8000-00000000000a/acta.pdf', 'restored', repeat('a', 64)) $$,
+  'the outcome is recorded');
+select set_config('request.jwt.claim.sub','b0000000-0000-4000-8000-000000000002',true);
+select throws_ok($$ select public.platform_authorize_object_restore_v1('REC-DOCSA001',
+  'requests/b2000000-0000-4000-8000-00000000000a/acta.pdf') $$, '42501', null,
+  'only a Super Admin can ask, not the condominium''s administrator');
+reset role;
+select is((select count(*) from public.platform_admin_audit_events
+           where action in ('recovery.object_restore_authorized', 'recovery.object_restored') and summary = 'REC-DOCSA001'),
+  2::bigint, 'the authorization and the outcome are audited');
 
 -- ================================================================== selective condominium recovery
 reset role;

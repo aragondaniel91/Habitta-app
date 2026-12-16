@@ -130,16 +130,24 @@ Las filas que existen pero difieren del respaldo no se tocan. Si alguna debe cor
    ARCHIVE=… OBJECT_KEY=… EXPECTED_SHA256=… scripts/recovery/restore-object.sh
    ```
 
-4. **Paso en producción**, con la solicitud autorizada:
+4. **Paso en producción**, con una solicitud de **documentos** autorizada y una sesión de Super Admin:
 
    ```bash
-   … APPLY=true RECOVERY_REQUEST=REC-XXXXXXXX CONFIRM=RESTORE-OBJECT scripts/recovery/restore-object.sh
+   … APPLY=true RECOVERY_REQUEST=REC-XXXXXXXX CONFIRM=RESTORE-OBJECT \
+     API_URL=https://api.mihabitta.com SUPER_ADMIN_TOKEN=… scripts/recovery/restore-object.sh
    ```
 
-   Se niega en estos casos:
-   - el objeto todavía existe: si está dañado, muévelo aparte primero, porque es evidencia;
-   - la huella no coincide;
-   - la clave no es de un prefijo de documentos de Habitta.
+   El script ya no escribe en R2 con Wrangler: envía el archivo verificado al Worker (`POST /v1/platform/recovery/objects/restore`). La referencia `REC-…` no autoriza nada por sí sola; la base de datos comprueba para esa sesión (`platform_authorize_object_restore_v1`):
+   - que la solicitud existe, es de documentos, está **autorizada** y se autorizó hace **menos de 7 días**;
+   - que la clave es de un documento conservado del condominio de la solicitud (no de otro, ni uno eliminado por la política de conservación);
+   - y devuelve la huella registrada: solo se escriben bytes que coinciden con ella.
+
+   La escritura es una **creación condicional** en R2 (`If-None-Match: *`, atómica): si ya existe un objeto en la clave no se reemplaza nunca, ni siquiera con dos restauraciones a la vez. Respuestas:
+   - `201`: restaurado; `200`: el mismo documento ya estaba (no se escribe de nuevo);
+   - `409`: existe otro objeto (si está dañado, muévelo aparte primero, porque es evidencia), la huella no coincide o la solicitud no autoriza esa clave;
+   - `503`: el almacenamiento no confirmó el resultado. No se reintenta una escritura: el Worker mira la clave y dice si es seguro repetir.
+
+   Cada autorización y cada resultado quedan en la auditoría de Super Admin.
 5. **Registrar** en el paso 5 de la solicitud.
 
 ## 5. Después de cualquier recuperación

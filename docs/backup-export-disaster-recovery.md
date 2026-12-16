@@ -125,11 +125,20 @@ Cambiar la retención en Super Admin no cambia la regla de R2. La comprobación 
   - La tarea cron del Worker reserva una exportación por ejecución y la escribe en R2 por partes, con el SHA-256 calculado al vuelo.
   - Solo puede haber una exportación en curso por condominio, y como máximo 5 manuales cada 24 horas.
   - Ambos rechazos son respuestas esperadas, no errores del servidor: la API responde **409** si ya hay una en curso y **429** (con `Retry-After`) al llegar al límite diario. El cuerpo conserva el código (`55P03`, `54000`) y la pista (`export_in_progress`, `export_daily_limit`) que la web traduce. Cancelar una exportación que ya empezó responde 409 (`export_not_queued`).
-  - Cada conjunto admite hasta 100.000 registros. El Excel se omite si el total supera 60.000 filas; en ese caso se usan los CSV.
-- **Fallos parciales:**
-  - Si la generación falla, se aborta la subida parcial y se reintenta hasta 3 veces.
-  - Si el Worker muere, el arrendamiento vence y la siguiente reserva aborta la subida que quedó a medias.
-  - Si se borra el condominio, sus archivos de exportación se siguen limpiando de R2.
+  - Cada conjunto admite hasta 100.000 registros. El Excel admite hasta 60.000 filas en total (60.000 cabe; 60.001 no). El Worker cuenta todos los conjuntos **antes** de escribir nada:
+    - si cabe, entrega el Excel;
+    - si no cabe y se pidió también CSV, entrega los CSV e informa que el Excel se omitió;
+    - si no cabe, solo se pidió Excel y quien la pidió **aceptó** recibir CSV en ese caso (`csv_fallback`, en la solicitud o en la programación), entrega CSV;
+    - si no hay alternativa aceptada, la exportación **falla** con `xlsx_too_large`, sin crear ningún objeto, y la web explica qué hacer.
+  - Una exportación nunca termina con éxito sin sus datos tabulares. El formato entregado queda en el resumen (`summary.formats`, `summary.csv_fallback`), en el manifiesto (`delivered_formats`, `csv_fallback_accepted`, `csv_fallback_used`), en la guía y en el historial de la web.
+- **Ciclo de vida de los archivos en R2.** Todo objeto queda referenciado en la base desde antes de existir hasta que se confirma su borrado:
+  - la clave se registra **antes** de crear la subida (`pending_object_key`) y de nuevo con el identificador de la subida;
+  - si falla la RPC que cierra la exportación (o su respuesta se pierde), el Worker **no** borra ni aborta el objeto completado: si el cierre se registró, el archivo es válido; si no, la RPC de fallo pasa la clave a la cola de huérfanos en la misma transacción;
+  - si el Worker muere, la siguiente reserva pasa la clave abandonada a la cola;
+  - la cola (`habitta_internal.data_export_orphan_objects`) es persistente: cada objeto se **arrienda** para borrarlo y la referencia solo se elimina cuando el Worker confirma el borrado (`service_settle_data_export_orphan_v1`); si R2 falla, queda con el error y se reintenta más tarde. Borrar una clave que ya no existe es correcto, así que repetir es inocuo;
+  - una clave que pertenece a una exportación válida nunca se entrega para borrar ni se da por borrada;
+  - una subida multiparte creada sin llegar a registrarse no deja objeto visible y R2 la aborta sola (regla de subidas incompletas);
+  - si se borra el condominio, sus archivos de exportación pasan a la misma cola.
 
 **Importación:** no existe ninguna ruta para importar una exportación sobre información financiera activa. Las importaciones que ya existen (personas, estructura y saldos iniciales) no cambian.
 

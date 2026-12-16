@@ -70,6 +70,7 @@ La copia queda en el historial para descargarla. Si quien la programó deja de a
 
 - **Datos personales.** La copia contiene datos personales de propietarios y residentes. Guárdala en un lugar seguro y compártela solo con quien deba verla.
 - **Vencimiento.** La descarga vence a los **7 días**; después prepara una nueva. Solo funciona con la sesión de la administración: no hay enlaces públicos.
+- **Tamaño del Excel.** Un Excel admite hasta 60.000 filas en total. Si pides solo Excel, puedes marcar «Si el Excel superara las 60.000 filas, entregar los datos en CSV». Sin esa opción, una exportación más grande no se genera y el historial te explica qué hacer. El historial siempre dice en qué formato se entregó.
 - **Límite.** Puedes preparar hasta 5 copias al día por condominio, y solo una a la vez. Mientras una se prepara, el botón «Preparar exportación» queda desactivado y la verás en el historial.
 
 ## Si algo falla

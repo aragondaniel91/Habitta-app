@@ -276,12 +276,17 @@ describe('recovery scripts are safe by default', () => {
 
   it('verifies a recovered document against the recorded checksum before anything else', () => {
     expect(objectScript.indexOf('Checksum mismatch')).toBeLessThan(
-      objectScript.indexOf('wrangler r2 object put'),
+      objectScript.indexOf('curl -sS -o "$work/result.json"'),
     );
     expect(objectScript).toContain('APPLY:-false');
     expect(objectScript).toContain('CONFIRM:-}" == "RESTORE-OBJECT"');
     expect(objectScript).toContain('REC-[A-Z0-9]{8}');
-    expect(objectScript).toContain('an object already exists at this key');
+  });
+
+  it('never writes to R2 directly: no GET-then-PUT, only the conditional, authorized route', () => {
+    expect(objectScript).not.toMatch(/wrangler r2 object (put|get)/);
+    expect(objectScript).toContain('SUPER_ADMIN_TOKEN');
+    expect(objectScript).toContain('/v1/platform/recovery/objects/restore');
   });
 
   it('applies a condominium recovery in one transaction, with the reviewed fingerprint and confirmation', () => {

@@ -143,8 +143,50 @@ describe('data export panel', () => {
       p_period_from: null,
       p_period_to: null,
       p_language: 'es',
+      p_csv_fallback: false,
     });
     expect(container.textContent).toContain('Exportación en cola');
+  });
+
+  it('asks before delivering CSV instead of an Excel that would not fit', async () => {
+    rpc.mockResolvedValue({ data: overview([]), error: null });
+    await render();
+    const box = (text: string) =>
+      [...container.querySelectorAll('label')]
+        .find((label) => label.textContent?.includes(text))!
+        .querySelector('input')!;
+    // Excel only: the option appears, unchecked; accepting it is sent with the request.
+    await act(async () => box('CSV (para llevar').click());
+    expect(container.textContent).toContain('Si el Excel superara las 60.000 filas');
+    expect(box('Si el Excel superara').checked).toBe(false);
+    await act(async () => box('Si el Excel superara').click());
+    await act(async () => {
+      container
+        .querySelector('form')!
+        .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    expect(rpc).toHaveBeenCalledWith(
+      'request_condominium_data_export_v1',
+      expect.objectContaining({ p_formats: ['xlsx'], p_csv_fallback: true }),
+    );
+  });
+
+  it('says in the history which format was delivered and why an export failed', async () => {
+    rpc.mockResolvedValue({
+      data: overview([
+        job({ summary: { records: 60001, formats: ['csv'], csv_fallback: true } }),
+        job({
+          id: '66666666-6666-4666-8666-666666666666',
+          status: 'failed',
+          error_code: 'xlsx_too_large',
+          downloadable: false,
+        }),
+      ]),
+      error: null,
+    });
+    await render();
+    expect(container.textContent).toContain('Entregada en CSV: el Excel superaba 60.000 filas');
+    expect(container.textContent).toContain('El Excel superaría las 60.000 filas');
   });
 
   it('sends the workbook language chosen by the administrator', async () => {

@@ -50,6 +50,8 @@ export type ClaimedJob = {
   condominium_name: string | null;
   condominium_timezone?: string | null;
   language?: ExportLanguage;
+  /** Accepted when the export was requested: CSV instead of a workbook that would not fit. */
+  csv_fallback?: boolean;
   scope: 'full' | 'custom';
   modules: string[];
   formats: Array<'xlsx' | 'csv'>;
@@ -183,18 +185,74 @@ const uniqueHeadings = (columns: ViewColumn[]) => {
   });
 };
 
-async function cleanupObject(env: NotificationBindings, item: Cleanup) {
+// An orphan is forgotten only after R2 confirms the deletion; a failure leaves it queued (with
+// the error) for a later attempt. Deleting a key that is already gone succeeds, so a retry after
+// an unanswered confirmation is harmless.
+export async function cleanupObject(env: NotificationBindings, item: Cleanup) {
   try {
     if (item.upload_id)
       await env.PAYMENT_PROOFS.resumeMultipartUpload(item.object_key, item.upload_id)
         .abort()
-        .catch(() => undefined);
+        .catch(() => undefined); // already completed or aborted: the delete below decides
     await env.PAYMENT_PROOFS.delete(item.object_key);
   } catch (error) {
-    console.error('data_export_cleanup_failed', {
-      error: error instanceof Error ? error.name : 'unknown_error',
-    });
+    console.error('data_export_cleanup_failed', { cause: describeError(error) });
+    await serviceRpc(env, 'service_settle_data_export_orphan_v1', {
+      p_object_key: item.object_key,
+      p_deleted: false,
+      p_error: 'delete_failed',
+    }).catch(() => undefined);
+    return false;
   }
+  await serviceRpc(env, 'service_settle_data_export_orphan_v1', {
+    p_object_key: item.object_key,
+    p_deleted: true,
+  });
+  return true;
+}
+
+export type DatasetInfo = { columns: ExportColumn[]; count: number };
+/** What the package will contain, decided before anything is written to R2. */
+export type ExportPlan = {
+  infos: DatasetInfo[];
+  total: number;
+  xlsx: boolean;
+  csv: boolean;
+  /** CSV delivered instead of a workbook that would not fit, as accepted by the requester. */
+  csvFallback: boolean;
+  xlsxOmitted: boolean;
+};
+
+/**
+ * Counts every dataset first. A workbook only fits up to MAX_XLSX_ROWS rows in all; beyond that
+ * the data goes as CSV when CSV was requested too, or when the requester accepted it in advance.
+ * Otherwise the export fails with a clear reason instead of finishing without its data.
+ */
+export async function planExport(env: NotificationBindings, job: ClaimedJob): Promise<ExportPlan> {
+  const infos: DatasetInfo[] = [];
+  for (const dataset of job.datasets) {
+    const info = await serviceRpc<DatasetInfo>(env, 'service_data_export_dataset_v1', {
+      p_job: job.id,
+      p_lease: job.lease_id,
+      p_dataset: dataset.dataset,
+    });
+    if (info.count > MAX_ROWS_PER_DATASET) throw new ExportFailure('dataset_too_large', false);
+    infos.push(info);
+  }
+  const total = infos.reduce((sum, info) => sum + info.count, 0);
+  const wantsXlsx = job.formats.includes('xlsx');
+  const wantsCsv = job.formats.includes('csv');
+  const fits = total <= MAX_XLSX_ROWS;
+  if (wantsXlsx && !fits && !wantsCsv && !job.csv_fallback)
+    throw new ExportFailure('xlsx_too_large', false);
+  return {
+    infos,
+    total,
+    xlsx: wantsXlsx && fits,
+    csv: wantsCsv || (wantsXlsx && !fits),
+    csvFallback: wantsXlsx && !fits && !wantsCsv,
+    xlsxOmitted: wantsXlsx && !fits,
+  };
 }
 
 export async function buildExportPackage(
@@ -202,29 +260,34 @@ export async function buildExportPackage(
   job: ClaimedJob,
   zip: ZipStreamWriter,
   generatedAt: Date,
+  givenPlan?: ExportPlan,
 ) {
   const rpc = <T>(name: string, payload: Record<string, unknown>) =>
     serviceRpc<T>(env, name, { p_job: job.id, p_lease: job.lease_id, ...payload });
-  const wantsCsv = job.formats.includes('csv');
+  const plan = givenPlan ?? (await planExport(env, job));
+  const wantsCsv = plan.csv;
   const language: ExportLanguage = job.language === 'en' ? 'en' : 'es';
   const timeZone = validTimeZone(job.condominium_timezone);
   const condominiumName = job.condominium_name ?? say(WORDING.condominium, language);
   // The workbook is written sheet by sheet as pages arrive, compressed in memory; it is dropped
   // (with a warning) if the data outgrows what Excel can open comfortably.
-  let workbook: XlsxWorkbook | null = job.formats.includes('xlsx')
+  let workbook: XlsxWorkbook | null = plan.xlsx
     ? new XlsxWorkbook({
         title: `${say(WORDING.workbookTitle, language)} ${condominiumName}`,
         subject: language === 'en' ? 'Habitta data export' : 'Exportación de datos de Habitta',
         created: generatedAt,
       })
     : null;
-  let xlsxOmitted = false;
+  const warnings0: string[] = [];
+  let xlsxOmitted = plan.xlsxOmitted;
+  if (plan.xlsxOmitted)
+    warnings0.push(plan.csvFallback ? 'csv_fallback_used' : 'xlsx_omitted_too_large');
   let xlsxRows = 0;
   const dictionary: string[][] = [];
   const results: DatasetResult[] = [];
   const checksums: string[] = [];
   const fileEntries: Array<Record<string, unknown>> = [];
-  const warnings: string[] = [];
+  const warnings: string[] = warnings0;
   const fileRefs: Array<{
     dataset: string;
     record: string;
@@ -246,7 +309,10 @@ export async function buildExportPackage(
         : say(WORDING.fullHistory, language)
     } · ${timeZone ? `${say(WORDING.timeZone, language)} (${timeZone})` : say(WORDING.utc, language)}`,
   ];
+  // Rows added while the export runs can still push the workbook over the limit: without CSV in
+  // the package that attempt fails (and the retry plans again), it never succeeds without data.
   const omitXlsx = () => {
+    if (!wantsCsv) throw new ExportFailure('xlsx_too_large', true);
     workbook = null;
     xlsxOmitted = true;
     warnings.push('xlsx_omitted_too_large');
@@ -260,13 +326,7 @@ export async function buildExportPackage(
   };
 
   for (const [position, dataset] of job.datasets.entries()) {
-    const info = await rpc<{ columns: ExportColumn[]; count: number }>(
-      'service_data_export_dataset_v1',
-      {
-        p_dataset: dataset.dataset,
-      },
-    );
-    if (info.count > MAX_ROWS_PER_DATASET) throw new ExportFailure('dataset_too_large', false);
+    const info = plan.infos[position]!;
     const columns = info.columns;
     // CSV goes straight into a deflate stream, hashed as it is written: never held as text.
     const csvHash = new Sha256();
@@ -455,6 +515,10 @@ export async function buildExportPackage(
     await add(xlsxPath, await finalWorkbook.finish());
   }
 
+  // What the package really carries. A finished export always has its tabular data.
+  const deliveredFormats = [...(xlsxPath ? ['xlsx'] : []), ...(wantsCsv ? ['csv'] : [])];
+  if (!deliveredFormats.length) throw new ExportFailure('xlsx_too_large', false);
+
   const files = results.reduce(
     (total, item) => ({
       listed: total.listed + item.files.listed,
@@ -481,6 +545,9 @@ export async function buildExportPackage(
         .filter((item) => job.datasets.find((d) => d.dataset === item.dataset)?.period_filtered)
         .map((item) => item.dataset),
       formats: job.formats,
+      delivered_formats: deliveredFormats,
+      csv_fallback_accepted: job.csv_fallback === true,
+      csv_fallback_used: plan.csvFallback,
       include_files: job.include_files,
       language,
     },
@@ -536,7 +603,8 @@ export async function buildExportPackage(
       generatedAt: generated,
       periodFrom: job.period_from,
       periodTo: job.period_to,
-      formats: job.formats,
+      formats: deliveredFormats,
+      csvFallback: plan.csvFallback,
       includeFiles: job.include_files,
       xlsxOmitted,
       xlsxPath,
@@ -562,6 +630,8 @@ export async function buildExportPackage(
       },
       xlsx: xlsxPath !== null,
       xlsx_omitted: xlsxOmitted,
+      formats: deliveredFormats,
+      csv_fallback: plan.csvFallback,
       warnings,
     },
   };
@@ -579,20 +649,29 @@ async function processJob(env: NotificationBindings, job: ClaimedJob) {
   const generatedAt = new Date();
   const objectKey = `exports/${job.condominium_id}/${job.id}/${safeDownloadName(job.condominium_name ?? 'condominio')}-${job.attempt}.zip`;
   let upload: R2MultipartUpload | null = null;
-  try {
-    upload = await env.PAYMENT_PROOFS.createMultipartUpload(objectKey, {
-      httpMetadata: { contentType: 'application/zip' },
-    });
-    await serviceRpc(env, 'service_record_data_export_upload_v1', {
+  let completed = false;
+  const record = (uploadId: string | null) =>
+    serviceRpc(env, 'service_record_data_export_upload_v1', {
       p_job: job.id,
       p_lease: job.lease_id,
       p_object_key: objectKey,
-      p_upload_id: upload.uploadId,
+      p_upload_id: uploadId,
     });
+  try {
+    // Decided before anything exists in R2: an export that cannot deliver its data fails here.
+    const plan = await planExport(env, job);
+    // The key is recorded before the upload exists, and again with the upload's id, so every
+    // object this attempt may create is traceable whatever happens next.
+    await record(null);
+    upload = await env.PAYMENT_PROOFS.createMultipartUpload(objectKey, {
+      httpMetadata: { contentType: 'application/zip' },
+    });
+    await record(upload.uploadId);
     const sink = new MultipartSink(upload);
     const zip = new ZipStreamWriter(sink.write, generatedAt);
-    const built = await buildExportPackage(env, job, zip, generatedAt);
+    const built = await buildExportPackage(env, job, zip, generatedAt, plan);
     await sink.complete();
+    completed = true;
     await serviceRpc(env, 'service_complete_data_export_job_v1', {
       p_job: job.id,
       p_lease: job.lease_id,
@@ -617,7 +696,9 @@ async function processJob(env: NotificationBindings, job: ClaimedJob) {
       code: failure.code,
       cause: describeError(error),
     });
-    if (upload) await upload.abort().catch(() => undefined);
+    // A completed object is never deleted here: if its completion was in fact recorded the
+    // export is valid; if not, the failure below hands it to the orphan queue for deletion.
+    if (upload && !completed) await upload.abort().catch(() => undefined);
     try {
       await serviceRpc(env, 'service_fail_data_export_job_v1', {
         p_job: job.id,
@@ -626,8 +707,8 @@ async function processJob(env: NotificationBindings, job: ClaimedJob) {
         p_retryable: failure.retryable,
       });
     } catch {
-      // The lease is gone or the database is unreachable: the lease expires and the next claim
-      // retries the job (or gives up after three attempts) and aborts the recorded upload.
+      // The lease is gone (the export may have completed after all) or the database is
+      // unreachable: the next claim moves the recorded key to the orphan queue and retries.
     }
   }
 }
@@ -638,7 +719,7 @@ async function expireDataExports(env: NotificationBindings) {
     'service_list_expired_data_exports_v1',
     { p_limit: 25 },
   );
-  for (const item of expired) {
+  for (const item of expired ?? []) {
     try {
       await env.PAYMENT_PROOFS.delete(item.object_key);
       await serviceRpc(env, 'service_mark_data_export_expired_v1', { p_job: item.job_id });
@@ -669,7 +750,11 @@ export async function runDataExports(env: NotificationBindings, now = new Date()
       'service_claim_data_export_job_v1',
       {},
     );
-    for (const item of claim?.cleanup ?? []) await cleanupObject(env, item);
+    for (const item of claim?.cleanup ?? [])
+      // A deletion that could not be confirmed stays leased in the queue and is retried.
+      await cleanupObject(env, item).catch((error: unknown) =>
+        console.error('data_export_cleanup_unconfirmed', { cause: describeError(error) }),
+      );
     if (claim?.job) await processJob(env, claim.job);
   });
 }

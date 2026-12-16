@@ -89,6 +89,8 @@ type ReadmeInput = {
   periodFrom: string | null;
   periodTo: string | null;
   formats: string[];
+  /** CSV delivered instead of a workbook that would not fit, as accepted when requested. */
+  csvFallback?: boolean;
   includeFiles: boolean;
   xlsxOmitted: boolean;
   xlsxPath: string | null;
@@ -135,11 +137,13 @@ export const readme = (input: ReadmeInput) => {
           : 'Period: the whole available history.',
         '',
         'CONTENTS',
-        input.xlsxPath
-          ? `- ${input.xlsxPath}: an Excel workbook with one sheet per kind of information, a "Summary" sheet and a "Dictionary" sheet that explains every column.`
-          : input.xlsxOmitted
-            ? '- The Excel workbook was not generated because it is larger than Excel handles comfortably. Use the CSV files.'
-            : '- No Excel workbook was requested.',
+        input.csvFallback
+          ? '- The Excel workbook would have exceeded 60,000 rows. As accepted when the export was requested, the data is delivered as CSV instead.'
+          : input.xlsxPath
+            ? `- ${input.xlsxPath}: an Excel workbook with one sheet per kind of information, a "Summary" sheet and a "Dictionary" sheet that explains every column.`
+            : input.xlsxOmitted
+              ? '- The Excel workbook was not generated because it is larger than Excel handles comfortably. Use the CSV files.'
+              : '- No Excel workbook was requested.',
         input.formats.includes('csv')
           ? '- datos/: one CSV file per kind of information (UTF-8, comma separated), to take the data to other systems.'
           : '- No CSV files were requested.',
@@ -171,11 +175,13 @@ export const readme = (input: ReadmeInput) => {
           : 'Periodo: todo el historial disponible.',
         '',
         'QUÉ CONTIENE',
-        input.xlsxPath
-          ? `- ${input.xlsxPath}: un libro de Excel con una hoja por tipo de información, una hoja "Resumen" y una hoja "Diccionario" que explica cada columna.`
-          : input.xlsxOmitted
-            ? '- El libro de Excel no se generó porque supera el tamaño que Excel maneja con comodidad. Use los archivos CSV.'
-            : '- No se pidió el libro de Excel.',
+        input.csvFallback
+          ? '- El libro de Excel habría superado las 60.000 filas. Como se aceptó al pedir la exportación, los datos se entregan en CSV.'
+          : input.xlsxPath
+            ? `- ${input.xlsxPath}: un libro de Excel con una hoja por tipo de información, una hoja "Resumen" y una hoja "Diccionario" que explica cada columna.`
+            : input.xlsxOmitted
+              ? '- El libro de Excel no se generó porque supera el tamaño que Excel maneja con comodidad. Use los archivos CSV.'
+              : '- No se pidió el libro de Excel.',
         input.formats.includes('csv')
           ? '- datos/: un archivo CSV por tipo de información (UTF-8, separado por comas), para llevar los datos a otros sistemas.'
           : '- No se pidieron archivos CSV.',
