@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import type { ComponentProps, FormEvent, ReactNode } from 'react';
+import { DocumentExport } from '../components/DocumentExport';
 import { ConfirmDialog, Dialog, DialogBody } from '../components/Dialog';
 import { useDialogBehavior } from '../components/Drawer';
 import { CheckCircleIcon } from '../components/icons';
@@ -685,9 +686,16 @@ function ReceiptView({
         </div>
         {message ? <div className="payments-form__message">{message}</div> : null}
         <div className="payments-review__actions">
-          <Button onClick={() => window.print()} variant="secondary">
-            Imprimir recibo
-          </Button>
+          <DocumentExport
+            fallbackName={`recibo-${receipt.receipt_number}`}
+            formats={['pdf', 'xlsx', 'csv']}
+            label="Descargar recibo"
+            path={(format) =>
+              `/v1/condominiums/${condominiumId}/payments/${payment.id}/receipt/export?format=${format}`
+            }
+            session={session}
+            size="md"
+          />
           {payment.status === 'approved' && manage ? (
             <Button
               onClick={() => {

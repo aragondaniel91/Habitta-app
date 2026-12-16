@@ -9,6 +9,18 @@ const EVENT_PROCESS_CONCURRENCY = 4;
 const QUEUE_ENQUEUE_CONCURRENCY = 5;
 const QUEUE_DELIVERY_CONCURRENCY = 5;
 
+/** A failed service RPC: the HTTP status and the PostgREST/SQLSTATE code, never the payload. */
+export class ServiceRpcError extends Error {
+  constructor(
+    readonly rpc: string,
+    readonly status: number,
+    readonly code: string | null,
+  ) {
+    super(`rpc_${rpc}_failed`);
+    this.name = 'ServiceRpcError';
+  }
+}
+
 export const serviceRpc = async <T>(env: NotificationBindings, name: string, payload: unknown) => {
   const response = await fetch(`${env.SUPABASE_URL}/rest/v1/rpc/${name}`, {
     method: 'POST',
@@ -19,8 +31,18 @@ export const serviceRpc = async <T>(env: NotificationBindings, name: string, pay
     },
     body: JSON.stringify(payload),
   });
-  if (!response.ok) throw new Error(`rpc_${name}_failed`);
-  return (await response.json()) as T;
+  if (!response.ok) {
+    const body = (await response.json().catch(() => null)) as { code?: unknown } | null;
+    throw new ServiceRpcError(
+      name,
+      response.status,
+      typeof body?.code === 'string' ? body.code.slice(0, 16) : null,
+    );
+  }
+  // PostgREST 12+ answers a function returning void with 204 and no body: response.json() threw
+  // there, which failed every data export right after its upload was recorded.
+  const text = await response.text();
+  return (text ? JSON.parse(text) : null) as T;
 };
 
 export const enqueuePendingNotifications = async (env: NotificationBindings) => {

@@ -26,6 +26,7 @@ describe('role-aware settings (Epic #515 point 17)', () => {
       'cuenta',
       'condominio',
       'facturacion',
+      'respaldo',
       'seguridad',
     ]);
     expect(access.canManageRules).toBe(true);

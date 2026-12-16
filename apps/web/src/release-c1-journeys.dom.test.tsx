@@ -304,6 +304,7 @@ describe('Release C1 journeys', () => {
       'Cuenta y accesos',
       'Perfil del condominio',
       'Plan y cobros',
+      'Respaldo y exportación de datos',
       'Seguridad',
     ]);
     expect(document.body.textContent).toContain('Pago enviado');

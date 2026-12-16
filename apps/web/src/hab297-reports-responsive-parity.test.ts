@@ -14,7 +14,16 @@ describe('HAB-297 Reports responsive parity', () => {
     expect(pageSource).toContain("import { PageHeader } from '../components/PageHeader'");
     expect(pageSource).toContain('title="Reportes y análisis"');
     expect(pageSource).toContain('aria-label="Período del reporte"');
-    expect(pageSource).toContain('Exportar CSV');
+    expect(pageSource).toContain('<DocumentExport');
+    expect(pageSource).toContain("formats={['pdf', 'xlsx', 'csv']}");
+    // Every panel and the accounting export go through the API document engine; nothing is
+    // generated in the browser any more, and accounting is offered only to who can manage it.
+    for (const panel of ['units', 'monthly', 'aging', 'statuses'])
+      expect(pageSource).toContain(`panelExport('${panel}'`);
+    expect(pageSource).toContain('/reports/panels/export?panel=${panel}&format=${format}');
+    expect(pageSource).toContain('/reports/accounting-export/export?format=${format}');
+    expect(pageSource).toContain('{manage ? <AccountingExport');
+    expect(pageSource).not.toContain('downloadCsv');
     expect(cssSource).not.toContain('.reports-overview');
   });
 

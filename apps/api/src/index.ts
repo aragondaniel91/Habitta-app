@@ -46,6 +46,7 @@ import { importRoutes } from './import-routes';
 import { privateDocumentRoutes } from './private-document-routes';
 import { treasuryRoutes } from './treasury-routes';
 import { financialExportRoutes } from './financial-export-routes';
+import { dataExportRoutes } from './data-export-routes';
 import { peopleRelationshipRoutes } from './people-relationships-routes';
 import { recurringDuesRoutes } from './recurring-dues-routes';
 import { receivablesC2Routes } from './receivables-c2-routes';
@@ -55,6 +56,7 @@ import { tenancyRoutes } from './tenancy-routes';
 import { paymentProviderRoutes } from './payment-provider-routes';
 import { legalRoutes } from './legal-routes';
 import { platformUserRoutes } from './platform-user-routes';
+import { recoveryObjectRoutes } from './recovery-object-routes';
 import { withinRateLimit } from './http-security';
 import { attachPaymentActorNames } from './payment-actor-names';
 import { attachPaymentChargeConceptNames } from './payment-charge-concepts';
@@ -62,6 +64,13 @@ import { buildReviewQueueQuery } from './payment-review-query';
 import { registerPaymentAgreementRoutes } from './payment-agreement-routes';
 import { consumeNotificationQueue, runScheduled } from './notifications/worker';
 import type { NotificationBindings, NotificationQueueMessage } from './notifications/types';
+import {
+  paymentReceiptSpec,
+  unitStatementSpec,
+  type ReceiptData,
+  type UnitStatementRow,
+} from './documents/financial-specs';
+import { documentResponse, parseDocumentFormat } from './documents/render';
 
 type Bindings = NotificationBindings;
 type Variables = { token: string; userId: string };
@@ -97,12 +106,14 @@ app.route('/', tenancyRoutes);
 app.route('/v1/condominiums', adminInvitationRoutes);
 app.route('/v1/platform', customerInvitationRoutes);
 app.route('/v1/platform', platformUserRoutes);
+app.route('/v1/platform', recoveryObjectRoutes);
 app.route('/v1/legal', legalRoutes);
 app.route('/v1/condominiums', operationsRoutes);
 app.route('/v1/condominiums', importRoutes);
 app.route('/v1/condominiums', privateDocumentRoutes);
 app.route('/v1/condominiums', treasuryRoutes);
 app.route('/v1/condominiums', financialExportRoutes);
+app.route('/v1/condominiums', dataExportRoutes);
 app.route('/v1/condominiums', peopleRelationshipRoutes);
 app.route('/v1/condominiums', recurringDuesRoutes);
 // Before the generic /receivables/:receivableId route below, so its static paths win.
@@ -795,6 +806,35 @@ app.get('/v1/condominiums/:id/units/:unitId/statement', async (c) => {
     body: JSON.stringify({ target: id, target_unit: unit }),
   });
   return c.json(await r.json(), r.ok ? 200 : 400);
+});
+app.get('/v1/condominiums/:id/units/:unitId/statement/export', async (c) => {
+  const format = parseDocumentFormat(c.req.query('format'));
+  if (!format) return c.json({ error: 'invalid_format' }, 400);
+  const id = uuidSchema.parse(c.req.param('id')),
+    unit = uuidSchema.parse(c.req.param('unitId'));
+  const [statement, units, condominiums] = await Promise.all([
+    rest(c, 'rpc/get_unit_statement', {
+      method: 'POST',
+      body: JSON.stringify({ target: id, target_unit: unit }),
+    }),
+    rest(c, `units?id=eq.${unit}&condominium_id=eq.${id}&select=code`),
+    rest(c, `condominiums?id=eq.${id}&select=name`),
+  ]);
+  if (!statement.ok)
+    return c.json({ error: 'statement_forbidden' }, statement.status === 403 ? 403 : 400);
+  const unitRows = units.ok ? ((await units.json()) as Array<{ code?: string }>) : [];
+  const condominiumRows = condominiums.ok
+    ? ((await condominiums.json()) as Array<{ name?: string }>)
+    : [];
+  const spec = unitStatementSpec(
+    {
+      condominiumName: condominiumRows[0]?.name || 'Condominio',
+      unitCode: unitRows[0]?.code || 'unidad',
+      rows: (await statement.json()) as UnitStatementRow[],
+    },
+    new Date(),
+  );
+  return documentResponse(spec, format);
 });
 app.get('/v1/condominiums/:id/receivables/summary', async (c) => {
   const r = await rest(c, 'rpc/get_receivables_summary', {
@@ -1574,6 +1614,51 @@ app.get('/v1/condominiums/:id/payments/:paymentId/receipt', async (c) => {
   if (!r.ok) return c.json({ error: 'Request failed' }, r.status === 403 ? 403 : 404);
   const rows = (await r.json()) as unknown[];
   return rows.length ? c.json(rows[0]) : c.json({ error: 'Receipt not found' }, 404);
+});
+// The receipt as a document (PDF, Excel or CSV), from the snapshot frozen at approval. Read with
+// the caller's token, so the same people who can see the receipt can download it; a reversed
+// payment is marked as such.
+app.get('/v1/condominiums/:id/payments/:paymentId/receipt/export', async (c) => {
+  const format = parseDocumentFormat(c.req.query('format') ?? 'pdf');
+  if (!format) return c.json({ error: 'invalid_format' }, 400);
+  const id = uuidSchema.parse(c.req.param('id'));
+  const paymentId = uuidSchema.parse(c.req.param('paymentId'));
+  const [receipts, payments] = await Promise.all([
+    rest(
+      c,
+      `payment_receipts?payment_id=eq.${paymentId}&condominium_id=eq.${id}&select=receipt_number,issued_at,snapshot`,
+    ),
+    rest(c, `payments?id=eq.${paymentId}&condominium_id=eq.${id}&select=status`),
+  ]);
+  if (!receipts.ok) return c.json({ error: 'Request failed' }, receipts.status === 403 ? 403 : 404);
+  const receipt = ((await receipts.json()) as ReceiptData[])[0];
+  if (!receipt) return c.json({ error: 'Receipt not found' }, 404);
+  const status = payments.ok
+    ? (((await payments.json()) as Array<{ status?: string }>)[0]?.status ?? null)
+    : null;
+  const itemIds = [
+    ...new Set(
+      (receipt.snapshot.approval?.allocations ?? []).map((item) => item.receivable_item_id),
+    ),
+  ].filter((value) => uuidSchema.safeParse(value).success);
+  const items = new Map<string, { description: string; due_date?: string | null }>();
+  if (itemIds.length) {
+    const response = await rest(
+      c,
+      `receivable_items?id=in.(${itemIds.join(',')})&condominium_id=eq.${id}&select=id,description,due_date`,
+    );
+    if (response.ok)
+      for (const item of (await response.json()) as Array<{
+        id: string;
+        description: string;
+        due_date?: string | null;
+      }>)
+        items.set(item.id, item);
+  }
+  return documentResponse(
+    paymentReceiptSpec(receipt, { paymentStatus: status, items }, new Date()),
+    format,
+  );
 });
 app.get('/v1/condominiums/:id/payments/:paymentId/events', async (c) => {
   const id = uuidSchema.parse(c.req.param('id'));

@@ -283,6 +283,7 @@ describe('Super Admin console V2', () => {
       '/support.html',
       '/communications.html',
       '/health.html',
+      '/backups.html',
       '/settings.html',
     ]);
     expect(links.every((a) => a.querySelector('svg'))).toBe(true);

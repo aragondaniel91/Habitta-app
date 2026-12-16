@@ -1,0 +1,215 @@
+// Turning exported rows into files a non-technical administrator can open, without changing a
+// single value: amounts keep their exact decimal text, dates stay dates, identifiers stay intact so
+// the sheets can be related again, and nothing a spreadsheet would execute survives as a formula.
+
+export type ExportColumn = { name: string; type: string };
+export type ExportRow = Record<string, unknown>;
+
+export const FORMAT_VERSION = 'habitta-export/1';
+
+const NUMERIC_TYPE = /^(numeric|integer|bigint|smallint|real|double precision)/;
+const DATE_TYPE = /^date$/;
+const DECIMAL = /^-?\d{1,18}(\.\d{1,12})?$/;
+
+export const isNumericColumn = (column: ExportColumn) => NUMERIC_TYPE.test(column.type);
+export const isDateColumn = (column: ExportColumn) => DATE_TYPE.test(column.type);
+
+/**
+ * Spreadsheet formula injection: a text value starting with = + - @ (or a tab / carriage return
+ * that some tools strip first) is executed by Excel, LibreOffice and Google Sheets. Text gets a
+ * leading apostrophe; numeric columns are never touched, so a negative amount stays a number.
+ */
+export const neutralizeFormula = (value: string) =>
+  /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+
+/** Exact text of a cell; JSON objects and arrays are kept as JSON. */
+export const cellText = (value: unknown): string => {
+  if (value === null || value === undefined) return '';
+  if (typeof value === 'string') return value;
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+  return JSON.stringify(value);
+};
+
+// Excel reads a CSV as UTF-8 only when it starts with a byte order mark.
+const BOM = String.fromCharCode(0xfeff);
+const csvField = (value: string) => `"${value.replace(/"/g, '""')}"`;
+
+export const csvValue = (column: ExportColumn, value: unknown) => {
+  const text = cellText(value);
+  if (isNumericColumn(column) && (text === '' || DECIMAL.test(text))) return csvField(text);
+  return csvField(neutralizeFormula(text));
+};
+
+export const csvHeader = (columns: ExportColumn[]) =>
+  `${BOM}${columns.map((column) => csvField(column.name)).join(',')}\r\n`;
+
+export const csvLine = (columns: ExportColumn[], row: ExportRow) =>
+  `${columns.map((column) => csvValue(column, row[column.name])).join(',')}\r\n`;
+
+/** Excel sheet names: at most 31 characters, none of []:*?/\ and unique in the workbook. */
+export const uniqueSheetName = (label: string, used: Set<string>) => {
+  const base =
+    label
+      .replace(/[[\]:*?/\\]/g, ' ')
+      .trim()
+      .slice(0, 31) || 'Datos';
+  let name = base;
+  for (let suffix = 2; used.has(name.toLowerCase()); suffix += 1)
+    name = `${base.slice(0, 31 - String(suffix).length - 1)} ${suffix}`;
+  used.add(name.toLowerCase());
+  return name;
+};
+
+export const safeDownloadName = (value: string) =>
+  value
+    .normalize('NFKD')
+    .replace(/[̀-ͯ]/g, '')
+    .replace(/[^\w.-]+/g, '-')
+    .replace(/^[-.]+|[-.]+$/g, '')
+    .slice(0, 80) || 'condominio';
+
+export type DatasetResult = {
+  dataset: string;
+  module: string;
+  label: string;
+  description: string;
+  columns: ExportColumn[];
+  records: number;
+  expected: number;
+  csv_path: string | null;
+  sheet: string | null;
+  files: { listed: number; included: number; missing: number; mismatched: number; removed: number };
+};
+
+type ReadmeInput = {
+  condominiumName: string;
+  language?: 'es' | 'en';
+  timeZone?: string | null;
+  generatedAt: string;
+  periodFrom: string | null;
+  periodTo: string | null;
+  formats: string[];
+  /** CSV delivered instead of a workbook that would not fit, as accepted when requested. */
+  csvFallback?: boolean;
+  includeFiles: boolean;
+  xlsxOmitted: boolean;
+  xlsxPath: string | null;
+  datasets: DatasetResult[];
+};
+
+const fileSummary = (dataset: DatasetResult, en: boolean) => {
+  const f = dataset.files;
+  if (!f.listed) return '';
+  const parts = [
+    en ? `${f.included} file(s) included` : `${f.included} archivo(s) incluido(s)`,
+    f.missing ? (en ? `${f.missing} not available` : `${f.missing} no disponible(s)`) : '',
+    f.mismatched
+      ? en
+        ? `${f.mismatched} with a different checksum`
+        : `${f.mismatched} con huella distinta`
+      : '',
+    f.removed
+      ? en
+        ? `${f.removed} removed by the retention policy`
+        : `${f.removed} eliminado(s) por la política de conservación`
+      : '',
+  ].filter(Boolean);
+  return `, ${parts.join(', ')}`;
+};
+
+/** The guide in the package, in the language chosen for the export (LEEME.txt / README.txt). */
+export const readme = (input: ReadmeInput) => {
+  const en = input.language === 'en';
+  const clock = input.timeZone
+    ? en
+      ? `in the condominium's time zone (${input.timeZone})`
+      : `en la zona horaria del condominio (${input.timeZone})`
+    : en
+      ? 'in UTC'
+      : 'en UTC';
+  const lines = en
+    ? [
+        `DATA COPY OF ${input.condominiumName.toUpperCase()}`,
+        '',
+        `Generated by Habitta on ${input.generatedAt} (UTC).`,
+        input.periodFrom
+          ? `Period: ${input.periodFrom} to ${input.periodTo} (catalogues such as units and people are complete).`
+          : 'Period: the whole available history.',
+        '',
+        'CONTENTS',
+        input.csvFallback
+          ? '- The Excel workbook would have exceeded 60,000 rows. As accepted when the export was requested, the data is delivered as CSV instead.'
+          : input.xlsxPath
+            ? `- ${input.xlsxPath}: an Excel workbook with one sheet per kind of information, a "Summary" sheet and a "Dictionary" sheet that explains every column.`
+            : input.xlsxOmitted
+              ? '- The Excel workbook was not generated because it is larger than Excel handles comfortably. Use the CSV files.'
+              : '- No Excel workbook was requested.',
+        input.formats.includes('csv')
+          ? '- datos/: one CSV file per kind of information (UTF-8, comma separated), to take the data to other systems.'
+          : '- No CSV files were requested.',
+        input.includeFiles
+          ? '- archivos/: the original proofs, supporting documents and files, in one folder per kind and record.'
+          : '- The original files were not requested.',
+        '- manifest.json: the technical index of the package (scope, format version, record counts, relationships and checks).',
+        '- SHA256SUMS.txt: the checksum of every file, to verify that nothing changed after the download.',
+        '',
+        'HOW TO READ IT',
+        '- The workbook is the readable view: it shows the unit, person, concept, account or document by name, and statuses, roles and categories in words.',
+        '- The CSV files are the technical view: every record keeps its identifier ("id") and the columns ending in "_id" point to the related record, with the codes as stored.',
+        `- Amounts keep all their decimals and carry their currency. Different currencies are never added together. Dates and times in the workbook are ${clock}; in the CSV they are ISO 8601 in UTC.`,
+        '- In the CSV, a text starting with "=", "+", "-" or "@" has an apostrophe in front so a spreadsheet does not run it as a formula. In the workbook such texts are stored as text.',
+        '',
+        'IMPORTANT',
+        "- This copy is for the condominium's own reference and backup. It is not a Habitta technical backup and cannot be imported back over the financial information.",
+        '- It contains personal data of owners and residents. Keep it in a safe place and share it only with those who need it.',
+        '- It contains no passwords, keys, Habitta internal information or data of other condominiums.',
+        '',
+        'SUMMARY',
+      ]
+    : [
+        `COPIA DE DATOS DE ${input.condominiumName.toUpperCase()}`,
+        '',
+        `Generada por Habitta el ${input.generatedAt} (UTC).`,
+        input.periodFrom
+          ? `Periodo: del ${input.periodFrom} al ${input.periodTo} (los catálogos, como unidades y personas, van completos).`
+          : 'Periodo: todo el historial disponible.',
+        '',
+        'QUÉ CONTIENE',
+        input.csvFallback
+          ? '- El libro de Excel habría superado las 60.000 filas. Como se aceptó al pedir la exportación, los datos se entregan en CSV.'
+          : input.xlsxPath
+            ? `- ${input.xlsxPath}: un libro de Excel con una hoja por tipo de información, una hoja "Resumen" y una hoja "Diccionario" que explica cada columna.`
+            : input.xlsxOmitted
+              ? '- El libro de Excel no se generó porque supera el tamaño que Excel maneja con comodidad. Use los archivos CSV.'
+              : '- No se pidió el libro de Excel.',
+        input.formats.includes('csv')
+          ? '- datos/: un archivo CSV por tipo de información (UTF-8, separado por comas), para llevar los datos a otros sistemas.'
+          : '- No se pidieron archivos CSV.',
+        input.includeFiles
+          ? '- archivos/: los comprobantes, soportes y documentos originales, en una carpeta por tipo y por registro.'
+          : '- No se pidieron los archivos originales.',
+        '- manifest.json: el índice técnico del paquete (alcance, versión del formato, cantidad de registros, relaciones y comprobaciones).',
+        '- SHA256SUMS.txt: la huella de cada archivo, para comprobar que nada cambió después de la descarga.',
+        '',
+        'CÓMO LEERLO',
+        '- El Excel es la vista legible: muestra la unidad, la persona, el concepto, la cuenta o el documento por su nombre, y los estados, roles y categorías en palabras.',
+        '- Los CSV son la vista técnica: cada registro conserva su identificador ("id") y las columnas que terminan en "_id" señalan el registro relacionado, con los códigos tal como están guardados.',
+        `- Los importes conservan todos sus decimales y van acompañados de su moneda. Nunca se suman monedas distintas. Las fechas con hora del Excel están ${clock}; en los CSV, en ISO 8601 y UTC.`,
+        '- En los CSV, un texto que empieza por "=", "+", "-" o "@" lleva un apóstrofo delante para que la hoja de cálculo no lo ejecute como fórmula. En el Excel esos textos se guardan como texto.',
+        '',
+        'IMPORTANTE',
+        '- Esta copia es para consulta y respaldo propio del condominio. No es un respaldo técnico de Habitta ni puede importarse de vuelta sobre la información financiera.',
+        '- Contiene datos personales de propietarios y residentes. Guárdela en un lugar seguro y compártala solo con quien deba verla.',
+        '- No incluye contraseñas, claves, información interna de Habitta ni datos de otros condominios.',
+        '',
+        'RESUMEN',
+      ];
+  return [
+    ...lines,
+    ...input.datasets.map(
+      (dataset) =>
+        `- ${dataset.label}: ${dataset.records} ${en ? 'record(s)' : 'registro(s)'}${fileSummary(dataset, en)}`,
+    ),
+    '',
+  ].join('\r\n');
+};

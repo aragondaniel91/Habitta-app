@@ -2,7 +2,23 @@ import { Hono } from 'hono';
 import type { Context } from 'hono';
 import { z } from 'zod';
 import { uuidSchema } from '@habitta/validation';
-import { buildXlsx, type XlsxSheet } from './financial-xlsx';
+import { decimalText, formatDateEs, formatDateTimeEs, sumDecimals } from './documents/decimal';
+import {
+  expenseStatusLabels,
+  label,
+  movementDirectionLabels,
+  paymentStatusLabels,
+  receivableStatusLabels,
+  treasuryMovementKindLabels,
+} from './documents/labels';
+import { DOCUMENT_FORMATS, row, type DocumentFormat, type DocumentSpec } from './documents/model';
+import {
+  REPORT_PANELS,
+  reportPanelSpec,
+  type PanelData,
+  type ReportMonths,
+} from './documents/report-panels';
+import { documentResponse, parseDocumentFormat } from './documents/render';
 import type { NotificationBindings } from './notifications/types';
 
 type Variables = { token: string; userId: string };
@@ -12,7 +28,6 @@ type Row = Record<string, unknown>;
 
 const PAGE_SIZE = 500;
 const MAX_ROWS = 20_000;
-const MAX_WORKBOOK_BYTES = 15 * 1024 * 1024;
 const currency = z.string().regex(/^[A-Z]{3}$/);
 const querySchema = z.object({
   months: z.coerce
@@ -39,25 +54,10 @@ const dateBeforeMonths = (date: Date, months: number) => {
 };
 const dateOnly = (value: unknown) =>
   typeof value === 'string' && /^\d{4}-\d{2}-\d{2}/.test(value) ? value.slice(0, 10) : '';
-const numeric = (value: unknown) => {
-  const result = typeof value === 'number' ? value : Number(value);
-  return Number.isFinite(result) ? result : 0;
-};
+const amount = (value: unknown) =>
+  typeof value === 'string' || typeof value === 'number' ? value : null;
 const text = (value: unknown) =>
   typeof value === 'string' ? value : value == null ? '' : String(value);
-const sheetName = (kind: string, code: string) => `${kind}-${code}`.slice(0, 31);
-const safeFileName = (value: string) =>
-  value
-    .normalize('NFKD')
-    .split('')
-    .map((character) =>
-      /^[\\/:*?"<>|]$/.test(character) || character.charCodeAt(0) < 32 ? '_' : character,
-    )
-    .join('')
-    .replace(/[^\w.-]+/g, '_')
-    .replace(/^[_ .]+|[_ .]+$/g, '')
-    .slice(0, 70) || 'financial-report';
-
 async function requireReportAccess(c: AppContext, condominiumId: string) {
   const capability = await Promise.all(
     ['can_read_receivables', 'can_read_expenses', 'can_read_treasury'].map((name) =>
@@ -74,7 +74,7 @@ async function requireReportAccess(c: AppContext, condominiumId: string) {
   );
 }
 
-async function readAll(c: AppContext, path: string) {
+async function readAll(c: AppContext, path: string, maxRows = MAX_ROWS) {
   const rows: Row[] = [];
   let expectedTotal: number | undefined;
   for (let offset = 0; ; offset += PAGE_SIZE) {
@@ -91,31 +91,17 @@ async function readAll(c: AppContext, path: string) {
       throw new Error('Pagination metadata unavailable');
     expectedTotal ??= total;
     if (total !== expectedTotal) throw new Error('Financial data changed while preparing export');
-    if (total > MAX_ROWS || rows.length + page.length > MAX_ROWS)
-      throw new Error('Export exceeds 20,000 rows per report source');
+    if (total > maxRows || rows.length + page.length > maxRows)
+      throw new Error(`Export exceeds ${maxRows} rows per report source`);
     rows.push(...(page as Row[]));
     if (rows.length === total) return rows;
     if (!page.length) throw new Error('Financial history ended before exact count');
   }
 }
 
-const dataRows = (headers: string[], records: Array<Array<string | number>>) => [
-  headers.map((value) => ({ type: 'text' as const, value })),
-  ...records.map((record) =>
-    record.map((value, index) => ({
-      type:
-        headers[index]?.includes('Fecha') && /^\d{4}-\d{2}-\d{2}$/.test(String(value))
-          ? ('date' as const)
-          : typeof value === 'number'
-            ? ('number' as const)
-            : ('text' as const),
-      value,
-    })),
-  ),
-];
-
 export const financialExportRoutes = new Hono<Environment>();
-financialExportRoutes.get('/:id/reports/financial.xlsx', async (c) => {
+
+async function financialDocument(c: AppContext, format: DocumentFormat) {
   const condominiumId = uuidSchema.parse(c.req.param('id'));
   const parsed = querySchema.safeParse({ months: c.req.query('months') ?? undefined });
   if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
@@ -146,168 +132,282 @@ financialExportRoutes.get('/:id/reports/financial.xlsx', async (c) => {
       `treasury_movements?condominium_id=eq.${condominiumId}&occurred_on=gte.${from}&created_at=lte.${createdBefore}&select=id,occurred_on,direction,movement_kind,amount,currency_code,description,source_type&order=occurred_on.asc,id.asc`,
     ),
   ]);
-  const condominiumName = text(condominiums[0]?.name) || 'Condominium';
+  const condominiumName = text(condominiums[0]?.name) || 'Condominio';
   const unitCodes = new Map(units.map((unit) => [text(unit.id), text(unit.code)]));
-  const grouped = new Map<
-    string,
-    { receivables: Row[]; payments: Row[]; expenses: Row[]; movements: Row[] }
-  >();
-  for (const [kind, rows, key] of [
-    ['receivables', receivables, 'currency_code'],
-    ['payments', payments, 'original_currency_code'],
-    ['expenses', expenses, 'currency_code'],
-    ['movements', movements, 'currency_code'],
+  const to = generatedAt.toISOString().slice(0, 10);
+  const currencyOf = (row: Row, key: string) => {
+    const code = currency.safeParse(row[key]);
+    return code.success ? code.data : null;
+  };
+  const currencies = new Set<string>();
+  for (const [rows, key] of [
+    [receivables, 'currency_code'],
+    [payments, 'original_currency_code'],
+    [expenses, 'currency_code'],
+    [movements, 'currency_code'],
   ] as const)
-    for (const row of rows) {
-      const code = currency.safeParse(row[key]);
-      if (!code.success) continue;
-      const current = grouped.get(code.data) ?? {
-        receivables: [],
-        payments: [],
-        expenses: [],
-        movements: [],
-      };
-      current[kind].push(row);
-      grouped.set(code.data, current);
+    for (const item of rows) {
+      const code = currencyOf(item, key);
+      if (code) currencies.add(code);
     }
-  const sheets: XlsxSheet[] = [
-    {
-      name: 'Metadata',
-      rows: dataRows(
-        ['Campo', 'Valor'],
-        [
-          ['Condominio', condominiumName],
-          ['Desde', from],
-          ['Hasta', generatedAt.toISOString().slice(0, 10)],
-          ['Generado (UTC)', generatedAt.toISOString()],
-          [
-            'Filtros',
-            `Últimos ${parsed.data.months} meses; registros creados hasta ${createdBefore}`,
-          ],
-          ['Moneda', 'Las sumas se mantienen separadas por hoja y moneda'],
-          [
-            'Privacidad',
-            'No incluye referencias bancarias, pagador, proveedor, facturas, notas ni URLs de soporte',
-          ],
+  const sumWhere = (
+    rows: Row[],
+    key: string,
+    amountKey: string,
+    code: string,
+    keep: (row: Row) => boolean = () => true,
+  ) =>
+    decimalText(
+      sumDecimals(
+        rows
+          .filter((item) => currencyOf(item, key) === code && keep(item))
+          .map((item) => item[amountKey]),
+      ),
+    );
+  const withCurrency = (rows: Row[], key: string) =>
+    rows.filter((item) => currencyOf(item, key) !== null);
+
+  const spec: DocumentSpec = {
+    title: 'Reporte financiero',
+    issuer: condominiumName,
+    subtitle: `Del ${formatDateEs(from)} al ${formatDateEs(to)} · últimos ${parsed.data.months} meses`,
+    generatedAt,
+    orientation: 'landscape',
+    fileBase: `${condominiumName}-reporte-financiero-${from}`,
+    footerNote: `Registros creados hasta ${formatDateTimeEs(createdBefore)}. Las sumas se mantienen separadas por moneda. No incluye referencias bancarias, pagador, proveedor, facturas, notas ni soportes.`,
+    sections: [
+      {
+        kind: 'table',
+        title: 'Resumen por moneda',
+        sheet: 'Resumen',
+        columns: [
+          { key: 'currency', label: 'Moneda' },
+          {
+            key: 'receivables',
+            label: 'Cuentas por cobrar (saldo)',
+            kind: 'money',
+            currencyKey: 'currency',
+          },
+          { key: 'payments', label: 'Pagos', kind: 'money', currencyKey: 'currency' },
+          { key: 'expenses', label: 'Gastos', kind: 'money', currencyKey: 'currency' },
+          { key: 'debits', label: 'Movimientos débito', kind: 'money', currencyKey: 'currency' },
+          { key: 'credits', label: 'Movimientos crédito', kind: 'money', currencyKey: 'currency' },
         ],
-      ),
-    },
-  ];
-  for (const [code, groups] of [...grouped.entries()].sort(([a], [b]) => a.localeCompare(b))) {
-    const totals = [
-      [
-        'Cuentas por cobrar',
-        groups.receivables.reduce((sum, row) => sum + numeric(row.outstanding_amount), 0),
-      ],
-      ['Pagos', groups.payments.reduce((sum, row) => sum + numeric(row.original_amount), 0)],
-      ['Gastos', groups.expenses.reduce((sum, row) => sum + numeric(row.amount), 0)],
-      [
-        'Movimientos débito',
-        groups.movements
-          .filter((row) => row.direction === 'debit')
-          .reduce((sum, row) => sum + numeric(row.amount), 0),
-      ],
-      [
-        'Movimientos crédito',
-        groups.movements
-          .filter((row) => row.direction === 'credit')
-          .reduce((sum, row) => sum + numeric(row.amount), 0),
-      ],
-    ];
-    sheets.push({
-      name: sheetName('Resumen', code),
-      rows: dataRows(['Concepto', `Total ${code}`], totals),
-      tableName: `Summary_${code}`,
-    });
-    sheets.push({
-      name: sheetName('Cobrar', code),
-      rows: dataRows(
-        [
-          'ID',
-          'Unidad',
-          'Descripción',
-          'Fecha emisión',
-          'Fecha vencimiento',
-          `Importe ${code}`,
-          `Saldo ${code}`,
-          'Estado',
+        rows: [...currencies].sort().map((code) =>
+          row({
+            currency: code,
+            receivables: sumWhere(receivables, 'currency_code', 'outstanding_amount', code),
+            payments: sumWhere(payments, 'original_currency_code', 'original_amount', code),
+            expenses: sumWhere(expenses, 'currency_code', 'amount', code),
+            debits: sumWhere(
+              movements,
+              'currency_code',
+              'amount',
+              code,
+              (item) => item.direction === 'debit',
+            ),
+            credits: sumWhere(
+              movements,
+              'currency_code',
+              'amount',
+              code,
+              (item) => item.direction === 'credit',
+            ),
+          }),
+        ),
+        emptyText: 'No hay movimientos financieros para los filtros seleccionados.',
+        csv: false,
+      },
+      {
+        kind: 'table',
+        title: 'Cuentas por cobrar',
+        sheet: 'Cobrar',
+        columns: [
+          { key: 'id', label: 'ID', pdf: false },
+          { key: 'unit', label: 'Unidad' },
+          { key: 'description', label: 'Descripción', weight: 1.5 },
+          { key: 'issue', label: 'Emisión', kind: 'date' },
+          { key: 'due', label: 'Vencimiento', kind: 'date' },
+          { key: 'currency', label: 'Moneda', pdf: false },
+          { key: 'original', label: 'Importe', kind: 'money', currencyKey: 'currency' },
+          { key: 'outstanding', label: 'Saldo', kind: 'money', currencyKey: 'currency' },
+          { key: 'status', label: 'Estado' },
         ],
-        groups.receivables.map((row) => [
-          text(row.id),
-          unitCodes.get(text(row.unit_id)) ?? '',
-          text(row.description),
-          dateOnly(row.issue_date),
-          dateOnly(row.due_date),
-          numeric(row.original_amount),
-          numeric(row.outstanding_amount),
-          text(row.status),
-        ]),
+        rows: withCurrency(receivables, 'currency_code').map((item) =>
+          row({
+            id: text(item.id),
+            unit: unitCodes.get(text(item.unit_id)) ?? '',
+            description: text(item.description),
+            issue: dateOnly(item.issue_date),
+            due: dateOnly(item.due_date),
+            currency: text(item.currency_code),
+            original: amount(item.original_amount),
+            outstanding: amount(item.outstanding_amount),
+            status: label(receivableStatusLabels, item.status),
+          }),
+        ),
+        totals: {
+          labelKey: 'description',
+          sumKeys: ['original', 'outstanding'],
+          currencyKey: 'currency',
+        },
+      },
+      {
+        kind: 'table',
+        title: 'Pagos',
+        columns: [
+          { key: 'id', label: 'ID', pdf: false },
+          { key: 'unit', label: 'Unidad' },
+          { key: 'date', label: 'Fecha de pago', kind: 'date' },
+          { key: 'currency', label: 'Moneda', pdf: false },
+          { key: 'amount', label: 'Importe', kind: 'money', currencyKey: 'currency' },
+          { key: 'status', label: 'Estado' },
+        ],
+        rows: withCurrency(payments, 'original_currency_code').map((item) =>
+          row({
+            id: text(item.id),
+            unit: unitCodes.get(text(item.unit_id)) ?? '',
+            date: dateOnly(item.payment_date),
+            currency: text(item.original_currency_code),
+            amount: amount(item.original_amount),
+            status: label(paymentStatusLabels, item.status),
+          }),
+        ),
+        totals: { labelKey: 'unit', sumKeys: ['amount'], currencyKey: 'currency' },
+      },
+      {
+        kind: 'table',
+        title: 'Gastos',
+        columns: [
+          { key: 'id', label: 'ID', pdf: false },
+          { key: 'date', label: 'Fecha del gasto', kind: 'date' },
+          { key: 'due', label: 'Vencimiento', kind: 'date' },
+          { key: 'description', label: 'Descripción', weight: 1.5 },
+          { key: 'currency', label: 'Moneda', pdf: false },
+          { key: 'amount', label: 'Importe', kind: 'money', currencyKey: 'currency' },
+          { key: 'status', label: 'Estado' },
+        ],
+        rows: withCurrency(expenses, 'currency_code').map((item) =>
+          row({
+            id: text(item.id),
+            date: dateOnly(item.expense_date),
+            due: dateOnly(item.due_date),
+            description: text(item.description),
+            currency: text(item.currency_code),
+            amount: amount(item.amount),
+            status: label(expenseStatusLabels, item.status),
+          }),
+        ),
+        totals: { labelKey: 'description', sumKeys: ['amount'], currencyKey: 'currency' },
+      },
+      {
+        kind: 'table',
+        title: 'Movimientos de tesorería',
+        sheet: 'Movimientos',
+        columns: [
+          { key: 'id', label: 'ID', pdf: false },
+          { key: 'date', label: 'Fecha', kind: 'date' },
+          { key: 'direction', label: 'Dirección' },
+          { key: 'kind', label: 'Tipo' },
+          { key: 'currency', label: 'Moneda', pdf: false },
+          { key: 'amount', label: 'Importe', kind: 'money', currencyKey: 'currency' },
+          { key: 'description', label: 'Descripción', weight: 1.5 },
+          { key: 'source', label: 'Origen', pdf: false },
+        ],
+        rows: withCurrency(movements, 'currency_code').map((item) =>
+          row({
+            id: text(item.id),
+            date: dateOnly(item.occurred_on),
+            direction: label(movementDirectionLabels, item.direction),
+            kind: label(treasuryMovementKindLabels, item.movement_kind),
+            currency: text(item.currency_code),
+            amount: amount(item.amount),
+            description: text(item.description),
+            source: text(item.source_type),
+          }),
+        ),
+      },
+    ],
+  };
+  return documentResponse(spec, format);
+}
+
+financialExportRoutes.get('/:id/reports/financial/export', async (c) => {
+  const format = parseDocumentFormat(c.req.query('format'));
+  if (!format) return c.json({ error: 'invalid_format' }, 400);
+  return financialDocument(c, format);
+});
+financialExportRoutes.get('/:id/reports/financial.xlsx', (c) => financialDocument(c, 'xlsx'));
+
+// The Reports page panels (by unit, monthly, aging, payment statuses) for the currency and period
+// on screen. Same sources as the page -- units, receivable balances, every payment and the aging
+// RPC, read with the caller's token so RLS decides what comes back -- and the same 50,000-row
+// ceiling as its complete reads.
+const SCREEN_MAX_ROWS = 50_000;
+const panelQuerySchema = z.object({
+  panel: z.enum(REPORT_PANELS),
+  format: z.enum(DOCUMENT_FORMATS),
+  currency,
+  months: z.coerce
+    .number()
+    .int()
+    .refine((value): value is ReportMonths => [3, 6, 12].includes(value)),
+});
+
+financialExportRoutes.get('/:id/reports/panels/export', async (c) => {
+  const condominiumId = uuidSchema.parse(c.req.param('id'));
+  const parsed = panelQuerySchema.safeParse(c.req.query());
+  if (!parsed.success) return c.json({ error: 'invalid_report_filters' }, 400);
+  const { panel, format, months } = parsed.data;
+  try {
+    const [condominiums, units, receivables, payments, aging] = await Promise.all([
+      readAll(c, `condominiums?id=eq.${condominiumId}&select=name`),
+      readAll(
+        c,
+        `units?condominium_id=eq.${condominiumId}&select=id,code&order=code.asc,id.asc`,
+        SCREEN_MAX_ROWS,
       ),
-      tableName: `Receivables_${code}`,
-    });
-    sheets.push({
-      name: sheetName('Pagos', code),
-      rows: dataRows(
-        ['ID', 'Unidad', 'Fecha pago', `Importe ${code}`, 'Estado'],
-        groups.payments.map((row) => [
-          text(row.id),
-          unitCodes.get(text(row.unit_id)) ?? '',
-          dateOnly(row.payment_date),
-          numeric(row.original_amount),
-          text(row.status),
-        ]),
+      readAll(
+        c,
+        `receivable_balances?condominium_id=eq.${condominiumId}&select=unit_id,currency_code,status,outstanding_amount,original_amount,issue_date,due_date,created_at&order=issue_date.desc,id.desc`,
+        SCREEN_MAX_ROWS,
       ),
-      tableName: `Payments_${code}`,
-    });
-    sheets.push({
-      name: sheetName('Gastos', code),
-      rows: dataRows(
-        ['ID', 'Fecha gasto', 'Fecha vencimiento', `Importe ${code}`, 'Estado', 'Descripción'],
-        groups.expenses.map((row) => [
-          text(row.id),
-          dateOnly(row.expense_date),
-          dateOnly(row.due_date),
-          numeric(row.amount),
-          text(row.status),
-          text(row.description),
-        ]),
+      readAll(
+        c,
+        `payments?condominium_id=eq.${condominiumId}&select=unit_id,status,original_amount,original_currency_code,payment_date,created_at&order=created_at.desc,id.desc`,
+        SCREEN_MAX_ROWS,
       ),
-      tableName: `Expenses_${code}`,
-    });
-    sheets.push({
-      name: sheetName('Movimientos', code),
-      rows: dataRows(
-        ['ID', 'Fecha movimiento', 'Dirección', 'Tipo', `Importe ${code}`, 'Descripción', 'Origen'],
-        groups.movements.map((row) => [
-          text(row.id),
-          dateOnly(row.occurred_on),
-          text(row.direction),
-          text(row.movement_kind),
-          numeric(row.amount),
-          text(row.description),
-          text(row.source_type),
-        ]),
-      ),
-      tableName: `Movements_${code}`,
-    });
+      rest(c, 'rpc/get_receivables_aging', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ target: condominiumId }),
+      }),
+    ]);
+    if (!aging.ok) return c.json({ error: 'Forbidden' }, aging.status === 403 ? 403 : 502);
+    const spec = reportPanelSpec(
+      panel,
+      {
+        units: units as PanelData['units'],
+        receivables: receivables as PanelData['receivables'],
+        payments: payments as PanelData['payments'],
+        aging: (await aging.json()) as PanelData['aging'],
+      },
+      {
+        condominiumName: text(condominiums[0]?.name) || 'Condominio',
+        currency: parsed.data.currency,
+        months: months as ReportMonths,
+      },
+      new Date(),
+    );
+    return await documentResponse(spec, format);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : '';
+    if (message === 'Forbidden') return c.json({ error: 'Forbidden' }, 403);
+    if (message.startsWith('Export exceeds'))
+      return c.json(
+        { error: 'export_too_large', publicMessage: 'Hay demasiados registros para este reporte.' },
+        413,
+      );
+    return c.json({ error: 'report_unavailable' }, 502);
   }
-  if (sheets.length === 1)
-    sheets.push({
-      name: 'Sin datos',
-      rows: dataRows(
-        ['Estado'],
-        [['No hay movimientos financieros para los filtros seleccionados.']],
-      ),
-    });
-  const workbook = buildXlsx(sheets);
-  if (workbook.byteLength > MAX_WORKBOOK_BYTES)
-    return c.json({ error: 'Export exceeds the 15 MB workbook limit' }, 413);
-  return new Response(workbook, {
-    headers: {
-      'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-      'Content-Disposition': `attachment; filename="${safeFileName(`${condominiumName}-reporte-financiero-${from}`)}.xlsx"`,
-      'Cache-Control': 'no-store',
-      'X-Content-Type-Options': 'nosniff',
-    },
-  });
 });

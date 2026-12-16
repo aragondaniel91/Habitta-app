@@ -11,13 +11,14 @@ import type { NotificationType } from './settings';
  * ever touches the caller's own rows. Nothing here can grant a role or widen a permission.
  */
 export type SettingsSection =
-  'notificaciones' | 'cuenta' | 'condominio' | 'facturacion' | 'seguridad';
+  'notificaciones' | 'cuenta' | 'condominio' | 'facturacion' | 'respaldo' | 'seguridad';
 
 export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
   'notificaciones',
   'cuenta',
   'condominio',
   'facturacion',
+  'respaldo',
   'seguridad',
 ];
 
@@ -71,6 +72,8 @@ export function settingsAccess(roles: readonly CondominiumRole[]): SettingsAcces
   const sections: SettingsSection[] = ['notificaciones', 'cuenta'];
   if (isAdmin) sections.push('condominio');
   if (canManageRules) sections.push('facturacion');
+  // BDR: the condominium's data export (server: can_export_condominium_data).
+  if (isAdmin) sections.push('respaldo');
   if (isAdmin) sections.push('seguridad');
   return {
     isStaff,

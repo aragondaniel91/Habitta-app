@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { financialExportRoutes } from './financial-export-routes';
-import { buildXlsx } from './financial-xlsx';
+import { readXlsxSheets } from './documents/zip-reader.test-helper';
 
 const condominium = '42720000-0000-4000-8000-000000000001';
 const env = { SUPABASE_URL: 'https://supabase.test', SUPABASE_ANON_KEY: 'anon-key' };
@@ -85,9 +85,18 @@ describe('financial XLSX export', () => {
     }
     const bytes = new Uint8Array(await response.arrayBuffer());
     expect([...bytes.slice(0, 4)]).toEqual([80, 75, 3, 4]);
-    const contents = new TextDecoder().decode(bytes);
-    expect(contents).toContain("'=formula");
-    expect(contents).toContain('tableStyleInfo');
+    const { sheets, styles, workbook } = readXlsxSheets(bytes);
+    expect([...sheets.keys()]).toEqual(['Resumen', 'Cobrar', 'Pagos', 'Gastos', 'Movimientos']);
+    const receivables = sheets.get('Cobrar')!;
+    // Text that looks like a formula stays text (quotePrefix), amounts are exact numbers.
+    expect(receivables).toContain('>=formula<');
+    expect(receivables).not.toContain('<f>');
+    expect(styles).toContain('quotePrefix="1"');
+    expect(receivables).toContain('<v>10</v>');
+    expect(receivables).toContain('<autoFilter ref=');
+    expect(receivables).toContain('state="frozen"');
+    expect(styles).toContain('&quot;USD &quot;#,##0.00');
+    expect(workbook).toContain('_xlnm._FilterDatabase');
   });
 
   it('refuses a report when any required financial scope is not authorized', async () => {
@@ -100,30 +109,5 @@ describe('financial XLSX export', () => {
     );
     const response = await app().request(`/${condominium}/reports/financial.xlsx`, {}, env);
     expect(response.status).toBe(403);
-  });
-
-  it('generates typed cells and blocks every spreadsheet formula prefix in text values', () => {
-    const workbook = buildXlsx([
-      {
-        name: 'Datos',
-        tableName: 'Safe_Table',
-        rows: [
-          [
-            { type: 'text', value: 'Descripción' },
-            { type: 'text', value: 'Monto' },
-          ],
-          ...['=danger', '+danger', '-danger', '@danger', '\tdanger', '\rdanger'].map((value) => [
-            { type: 'text' as const, value },
-            { type: 'number' as const, value: 12.5 },
-          ]),
-        ],
-      },
-    ]);
-    expect([...workbook.slice(0, 4)]).toEqual([80, 75, 3, 4]);
-    const contents = new TextDecoder().decode(workbook);
-    for (const prefix of ['=danger', '+danger', '-danger', '@danger', '\tdanger', '\rdanger'])
-      expect(contents).toContain(`'${prefix}`);
-    expect(contents).toContain('<v>12.5</v>');
-    expect(contents).toContain('Safe_Table');
   });
 });

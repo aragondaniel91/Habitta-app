@@ -161,7 +161,9 @@ For a real production database-loss incident:
 
 ## Retention
 
-Target retention is 30 daily backups. The private R2 bucket uses the configured lifecycle policy for objects under `daily/`. Lifecycle configuration is part of the backup platform evidence and must remain enabled.
+Target retention is 30 daily backups and 12 monthly backups. The first backup of each month is also stored under `monthly/`. The private R2 bucket must apply lifecycle rules to `daily/` (30 days) and `monthly/` (12 months); `scripts/backup/configure-r2-lifecycle.sh` sets them after the founder authorizes it.
+
+Every backup run checks those rules against the policy stored in the database and records the result (`retention_check`). It also records its own outcome, success or failure, in `platform_backup_runs`. Super Admin > Respaldo y recuperación shows that evidence, and anything never recorded as not verifiable. See [disaster-recovery.md](disaster-recovery.md) for the full recovery runbook.
 
 ## Drill evidence required after HAB-153
 

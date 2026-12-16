@@ -1,0 +1,60 @@
+.document-export {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+}
+
+.document-export__label {
+  color: var(--muted, #5b6b7b);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.document-export__buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.document-export__status {
+  flex-basis: 100%;
+  font-size: 0.85rem;
+  min-height: 0;
+}
+
+.document-export__status:empty {
+  display: none;
+}
+
+.document-export__progress {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--muted, #5b6b7b);
+}
+
+.document-export__progress progress {
+  width: 8rem;
+  height: 0.5rem;
+  accent-color: var(--blue, #1b4f72);
+}
+
+.document-export__done {
+  color: var(--green-dark, #20873a);
+}
+
+.document-export__error {
+  color: var(--red, #b4232c);
+}
+
+.document-export__retry {
+  background: none;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  font-weight: 600;
+  padding: 0;
+  text-decoration: underline;
+}

@@ -2,7 +2,11 @@ import { Hono } from 'hono';
 import type { Context } from 'hono';
 import { z } from 'zod';
 import { uuidSchema } from '@habitta/validation';
-import { buildXlsx, type XlsxSheet } from './financial-xlsx';
+import { formatDateEs } from './documents/decimal';
+import { treasuryLedgerSpec, type LedgerData } from './documents/financial-specs';
+import { label, statementEntryLabel, treasuryMovementKindLabels } from './documents/labels';
+import { row, type DocumentFormat, type DocumentSpec } from './documents/model';
+import { documentResponse, parseDocumentFormat } from './documents/render';
 import type { NotificationBindings } from './notifications/types';
 
 /*
@@ -442,25 +446,6 @@ receivablesC2Routes.put('/:id/receivables/currency-rate-rules', async (c) => {
 });
 
 // ---- Point 25: treasury auxiliary book and exports ----------------------------------------------
-type LedgerRow = {
-  occurred_on: string;
-  description: string;
-  reference: string | null;
-  movement_kind: string;
-  source_type: string;
-  debit: string | null;
-  credit: string | null;
-  running_balance: string;
-  reconciliation_status: string | null;
-  late_entry: boolean;
-};
-type Ledger = {
-  account: { name: string; currency_code: string };
-  opening_balance: string;
-  closing_balance: string;
-  rows: LedgerRow[];
-};
-
 async function loadLedger(c: AppContext) {
   const period = periodSchema.safeParse({ from: c.req.query('from'), to: c.req.query('to') });
   if (!period.success) return { response: c.json({ error: 'invalid_period' }, 400) };
@@ -471,52 +456,8 @@ async function loadLedger(c: AppContext) {
     to_date: period.data.to,
   });
   if (!response.ok) return { response: await result(c, response) };
-  return { ledger: (await response.json()) as Ledger, period: period.data };
+  return { ledger: (await response.json()) as LedgerData, period: period.data };
 }
-
-const movementKindLabels: Record<string, string> = {
-  opening_balance: 'Saldo inicial',
-  deposit: 'Depósito',
-  withdrawal: 'Retiro',
-  fee: 'Comisión',
-  adjustment: 'Ajuste',
-  transfer_in: 'Transferencia recibida',
-  transfer_out: 'Transferencia enviada',
-  reversal: 'Reverso',
-};
-
-const ledgerHeaders = [
-  'Fecha',
-  'Descripción',
-  'Referencia',
-  'Tipo',
-  'Origen',
-  'Débito',
-  'Crédito',
-  'Saldo',
-  'Conciliación',
-  'Registrado tras el cierre',
-];
-
-const ledgerRecord = (row: LedgerRow) => [
-  row.occurred_on,
-  row.description,
-  row.reference ?? '',
-  movementKindLabels[row.movement_kind] ?? row.movement_kind,
-  row.source_type,
-  row.debit ?? '',
-  row.credit ?? '',
-  row.running_balance,
-  row.reconciliation_status === 'closed'
-    ? 'Conciliado (cerrado)'
-    : row.reconciliation_status === 'draft'
-      ? 'En conciliación'
-      : 'Pendiente',
-  row.late_entry ? 'Sí' : '',
-];
-
-/** Lets spreadsheet tools detect UTF-8 (accents in descriptions). */
-const UTF8_BOM = '\uFEFF';
 
 /** CSV cell, protected against spreadsheet formula injection. */
 export function csvCell(value: string) {
@@ -525,101 +466,47 @@ export function csvCell(value: string) {
   return /[",\n\r;]/.test(guarded) ? `"${guarded.replace(/"/g, '""')}"` : guarded;
 }
 
-const fileName = (value: string) =>
-  value
-    .normalize('NFKD')
-    .replace(/[^\w.-]+/g, '_')
-    .replace(/^[_.]+|[_.]+$/g, '')
-    .slice(0, 70) || 'libro-auxiliar';
+async function condominiumName(c: AppContext) {
+  const response = await rest(c, `condominiums?id=eq.${condominium(c)}&select=name`);
+  const rows = response.ok ? ((await response.json()) as Array<{ name?: string }>) : [];
+  return rows[0]?.name || 'Condominio';
+}
 
 receivablesC2Routes.get('/:id/treasury/accounts/:accountId/ledger', async (c) => {
   const loaded = await loadLedger(c);
   return loaded.response ?? c.json(loaded.ledger);
 });
 
-receivablesC2Routes.get('/:id/treasury/accounts/:accountId/ledger.csv', async (c) => {
+// Point 25 exports, now through the shared document engine: one spec, three formats. The .csv and
+// .xlsx paths stay for existing links; /ledger/export?format=pdf|xlsx|csv is the common entry.
+async function ledgerDocument(c: AppContext, format: DocumentFormat) {
   const loaded = await loadLedger(c);
   if (loaded.response) return loaded.response;
-  const { ledger, period } = loaded;
-  const lines = [
-    ledgerHeaders,
-    ['', 'Saldo inicial', '', '', '', '', '', ledger.opening_balance, '', ''],
-    ...ledger.rows.map(ledgerRecord),
-    ['', 'Saldo final', '', '', '', '', '', ledger.closing_balance, '', ''],
-  ].map((record) => record.map((cell) => csvCell(String(cell))).join(','));
-  return new Response(`${UTF8_BOM}${lines.join('\r\n')}\r\n`, {
-    headers: {
-      'Content-Type': 'text/csv; charset=utf-8',
-      'Content-Disposition': `attachment; filename="${fileName(`${ledger.account.name}-${period.from}-${period.to}`)}.csv"`,
-      'Cache-Control': 'no-store',
-      'X-Content-Type-Options': 'nosniff',
-    },
-  });
+  const spec = treasuryLedgerSpec(
+    loaded.ledger,
+    { condominiumName: await condominiumName(c), ...loaded.period },
+    new Date(),
+  );
+  return documentResponse(spec, format);
+}
+
+receivablesC2Routes.get('/:id/treasury/accounts/:accountId/ledger/export', async (c) => {
+  const format = parseDocumentFormat(c.req.query('format'));
+  if (!format) return c.json({ error: 'invalid_format' }, 400);
+  return ledgerDocument(c, format);
 });
-
-const cells = (record: Array<string | number>, headers: string[]) =>
-  record.map((value, index) => {
-    const header = headers[index] ?? '';
-    if (header === 'Fecha' && /^\d{4}-\d{2}-\d{2}$/.test(String(value)))
-      return { type: 'date' as const, value: String(value) };
-    if (
-      ['Débito', 'Crédito', 'Saldo', 'Importe', 'Importe aplicado', 'Saldo usado'].includes(
-        header,
-      ) &&
-      value !== ''
-    )
-      return { type: 'number' as const, value: Number(value) };
-    return { type: 'text' as const, value: String(value) };
-  });
-
-const sheet = (
-  name: string,
-  headers: string[],
-  records: Array<Array<string | number>>,
-  table: string,
-): XlsxSheet => ({
-  name: name.slice(0, 31),
-  rows: [
-    headers.map((value) => ({ type: 'text' as const, value })),
-    ...records.map((record) => cells(record, headers)),
-  ],
-  tableName: table,
-});
-
-const xlsxResponse = (workbook: ReturnType<typeof buildXlsx>, name: string) =>
-  new Response(workbook, {
-    headers: {
-      'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-      'Content-Disposition': `attachment; filename="${fileName(name)}.xlsx"`,
-      'Cache-Control': 'no-store',
-      'X-Content-Type-Options': 'nosniff',
-    },
-  });
-
-receivablesC2Routes.get('/:id/treasury/accounts/:accountId/ledger.xlsx', async (c) => {
-  const loaded = await loadLedger(c);
-  if (loaded.response) return loaded.response;
-  const { ledger, period } = loaded;
-  const workbook = buildXlsx([
-    sheet(
-      `Libro ${ledger.account.currency_code}`,
-      ledgerHeaders,
-      [
-        ['', 'Saldo inicial', '', '', '', '', '', ledger.opening_balance, '', ''],
-        ...ledger.rows.map(ledgerRecord),
-        ['', 'Saldo final', '', '', '', '', '', ledger.closing_balance, '', ''],
-      ],
-      'LibroAuxiliar',
-    ),
-  ]);
-  return xlsxResponse(workbook, `${ledger.account.name}-${period.from}-${period.to}`);
-});
+receivablesC2Routes.get('/:id/treasury/accounts/:accountId/ledger.csv', (c) =>
+  ledgerDocument(c, 'csv'),
+);
+receivablesC2Routes.get('/:id/treasury/accounts/:accountId/ledger.xlsx', (c) =>
+  ledgerDocument(c, 'xlsx'),
+);
 
 /*
  * T3: accounting export. Three separate sources -- receivables subledger, bank books and credit
  * applications -- each with the id of the document that originated it, so an accountant (or a
  * future journal) can post them without re-deriving anything. No balances are mixed across
- * currencies and nothing here is a general ledger.
+ * currencies and nothing here is a general ledger. Amounts travel as exact decimal text.
  */
 const MAX_EXPORT_ROWS = 20_000;
 async function readRows(c: AppContext, path: string) {
@@ -633,8 +520,10 @@ async function readRows(c: AppContext, path: string) {
   return rows;
 }
 const text = (value: unknown) => (value == null ? '' : String(value));
+const amount = (value: unknown) =>
+  typeof value === 'string' || typeof value === 'number' ? value : null;
 
-receivablesC2Routes.get('/:id/reports/accounting-export.xlsx', async (c) => {
+async function accountingDocument(c: AppContext, format: DocumentFormat) {
   const period = periodSchema.safeParse({ from: c.req.query('from'), to: c.req.query('to') });
   if (!period.success) return c.json({ error: 'invalid_period' }, 400);
   const target = condominium(c);
@@ -646,7 +535,7 @@ receivablesC2Routes.get('/:id/reports/accounting-export.xlsx', async (c) => {
     );
   const { from, to } = period.data;
   try {
-    const [units, entries, movements, accounts, applications] = await Promise.all([
+    const [units, entries, movements, accounts, applications, name] = await Promise.all([
       readRows(c, `units?condominium_id=eq.${target}&select=id,code&order=id`),
       readRows(
         c,
@@ -661,109 +550,135 @@ receivablesC2Routes.get('/:id/reports/accounting-export.xlsx', async (c) => {
         c,
         `credit_applications?condominium_id=eq.${target}&status=in.(applied,reversed)&decided_at=gte.${from}&decided_at=lt.${to}T23:59:59.999Z&select=id,proposal_id,unit_id,receivable_item_id,credit_currency_code,credit_amount,receivable_currency_code,receivable_amount,receivable_per_credit_rate,status,decided_at,reversed_at&order=decided_at.asc,id.asc`,
       ),
+      condominiumName(c),
     ]);
-    const unitCode = new Map(units.map((row) => [text(row.id), text(row.code)]));
-    const accountName = new Map(accounts.map((row) => [text(row.id), text(row.name)]));
-    const subledgerHeaders = [
-      'Fecha',
-      'Unidad',
-      'Tipo',
-      'Dirección',
-      'Importe',
-      'Moneda',
-      'Descripción',
-      'Cargo',
-      'Pago',
-      'Aplicación de saldo',
-      'Reverso de',
-      'ID asiento',
-    ];
-    const bankHeaders = [
-      'Fecha',
-      'Cuenta',
-      'Dirección',
-      'Tipo',
-      'Importe',
-      'Moneda',
-      'Descripción',
-      'Referencia',
-      'Origen',
-      'Documento origen',
-      'Reverso de',
-      'ID movimiento',
-    ];
-    const applicationHeaders = [
-      'Fecha',
-      'Unidad',
-      'Estado',
-      'Saldo usado',
-      'Moneda del saldo',
-      'Importe aplicado',
-      'Moneda del cargo',
-      'Tasa',
-      'Cargo',
-      'Propuesta',
-      'ID aplicación',
-    ];
-    const workbook = buildXlsx([
-      sheet(
-        'CxC auxiliar',
-        subledgerHeaders,
-        entries.map((row) => [
-          text(row.effective_date),
-          unitCode.get(text(row.unit_id)) ?? '',
-          text(row.entry_type),
-          text(row.direction) === 'debit' ? 'Débito' : 'Crédito',
-          Number(row.amount),
-          text(row.currency_code),
-          text(row.description),
-          text(row.receivable_item_id),
-          text(row.payment_id),
-          text(row.credit_application_id),
-          text(row.reversal_of_entry_id),
-          text(row.id),
-        ]),
-        'CxCAuxiliar',
-      ),
-      sheet(
-        'Bancos',
-        bankHeaders,
-        movements.map((row) => [
-          text(row.occurred_on),
-          accountName.get(text(row.account_id)) ?? '',
-          text(row.direction) === 'debit' ? 'Débito' : 'Crédito',
-          movementKindLabels[text(row.movement_kind)] ?? text(row.movement_kind),
-          Number(row.amount),
-          text(row.currency_code),
-          text(row.description),
-          text(row.reference),
-          text(row.source_type),
-          text(row.source_id),
-          text(row.reversal_of),
-          text(row.id),
-        ]),
-        'Bancos',
-      ),
-      sheet(
-        'Saldos aplicados',
-        applicationHeaders,
-        applications.map((row) => [
-          text(row.decided_at).slice(0, 10),
-          unitCode.get(text(row.unit_id)) ?? '',
-          text(row.status) === 'reversed' ? 'Reversada' : 'Aplicada',
-          Number(row.credit_amount),
-          text(row.credit_currency_code),
-          Number(row.receivable_amount),
-          text(row.receivable_currency_code),
-          text(row.receivable_per_credit_rate),
-          text(row.receivable_item_id),
-          text(row.proposal_id),
-          text(row.id),
-        ]),
-        'SaldosAplicados',
-      ),
-    ]);
-    return xlsxResponse(workbook, `exportacion-contable-${from}-${to}`);
+    const unitCode = new Map(units.map((item) => [text(item.id), text(item.code)]));
+    const accountName = new Map(accounts.map((item) => [text(item.id), text(item.name)]));
+    const spec: DocumentSpec = {
+      title: 'Exportación contable',
+      issuer: name,
+      subtitle: `Del ${formatDateEs(from)} al ${formatDateEs(to)}`,
+      generatedAt: new Date(),
+      orientation: 'landscape',
+      fileBase: `exportacion-contable-${from}-${to}`,
+      sections: [
+        {
+          kind: 'table',
+          title: 'Auxiliar de cuentas por cobrar',
+          sheet: 'CxC auxiliar',
+          columns: [
+            { key: 'date', label: 'Fecha', kind: 'date' },
+            { key: 'unit', label: 'Unidad' },
+            { key: 'type', label: 'Tipo' },
+            { key: 'direction', label: 'Dirección' },
+            { key: 'amount', label: 'Importe', kind: 'money', currencyKey: 'currency' },
+            { key: 'currency', label: 'Moneda' },
+            { key: 'description', label: 'Descripción', weight: 1.5 },
+            { key: 'item', label: 'Cargo', pdf: false },
+            { key: 'payment', label: 'Pago', pdf: false },
+            { key: 'application', label: 'Aplicación de saldo', pdf: false },
+            { key: 'reversal', label: 'Reverso de', pdf: false },
+            { key: 'id', label: 'ID asiento', pdf: false },
+          ],
+          rows: entries.map((item) =>
+            row({
+              date: text(item.effective_date),
+              unit: unitCode.get(text(item.unit_id)) ?? '',
+              type: statementEntryLabel({
+                entry_type: text(item.entry_type),
+                receivable_item_id: (item.receivable_item_id as string | null) ?? null,
+                debit: text(item.direction) === 'debit' ? item.amount : null,
+              }),
+              direction: text(item.direction) === 'debit' ? 'Débito' : 'Crédito',
+              amount: amount(item.amount),
+              currency: text(item.currency_code),
+              description: text(item.description),
+              item: text(item.receivable_item_id),
+              payment: text(item.payment_id),
+              application: text(item.credit_application_id),
+              reversal: text(item.reversal_of_entry_id),
+              id: text(item.id),
+            }),
+          ),
+          emptyText: 'Sin asientos de cuentas por cobrar en el periodo.',
+        },
+        {
+          kind: 'table',
+          title: 'Bancos',
+          columns: [
+            { key: 'date', label: 'Fecha', kind: 'date' },
+            { key: 'account', label: 'Cuenta' },
+            { key: 'direction', label: 'Dirección' },
+            { key: 'kind', label: 'Tipo' },
+            { key: 'amount', label: 'Importe', kind: 'money', currencyKey: 'currency' },
+            { key: 'currency', label: 'Moneda' },
+            { key: 'description', label: 'Descripción', weight: 1.5 },
+            { key: 'reference', label: 'Referencia' },
+            { key: 'source', label: 'Origen', pdf: false },
+            { key: 'sourceId', label: 'Documento origen', pdf: false },
+            { key: 'reversal', label: 'Reverso de', pdf: false },
+            { key: 'id', label: 'ID movimiento', pdf: false },
+          ],
+          rows: movements.map((item) =>
+            row({
+              date: text(item.occurred_on),
+              account: accountName.get(text(item.account_id)) ?? '',
+              direction: text(item.direction) === 'debit' ? 'Débito' : 'Crédito',
+              kind: label(treasuryMovementKindLabels, item.movement_kind),
+              amount: amount(item.amount),
+              currency: text(item.currency_code),
+              description: text(item.description),
+              reference: text(item.reference),
+              source: text(item.source_type),
+              sourceId: text(item.source_id),
+              reversal: text(item.reversal_of),
+              id: text(item.id),
+            }),
+          ),
+          emptyText: 'Sin movimientos bancarios en el periodo.',
+        },
+        {
+          kind: 'table',
+          title: 'Saldos a favor aplicados',
+          sheet: 'Saldos aplicados',
+          columns: [
+            { key: 'date', label: 'Fecha', kind: 'date' },
+            { key: 'unit', label: 'Unidad' },
+            { key: 'status', label: 'Estado' },
+            { key: 'credit', label: 'Saldo usado', kind: 'money', currencyKey: 'creditCurrency' },
+            { key: 'creditCurrency', label: 'Moneda del saldo' },
+            {
+              key: 'applied',
+              label: 'Importe aplicado',
+              kind: 'money',
+              currencyKey: 'receivableCurrency',
+            },
+            { key: 'receivableCurrency', label: 'Moneda del cargo' },
+            { key: 'rate', label: 'Tasa', kind: 'number' },
+            { key: 'item', label: 'Cargo', pdf: false },
+            { key: 'proposal', label: 'Propuesta', pdf: false },
+            { key: 'id', label: 'ID aplicación', pdf: false },
+          ],
+          rows: applications.map((item) =>
+            row({
+              date: text(item.decided_at).slice(0, 10),
+              unit: unitCode.get(text(item.unit_id)) ?? '',
+              status: text(item.status) === 'reversed' ? 'Reversada' : 'Aplicada',
+              credit: amount(item.credit_amount),
+              creditCurrency: text(item.credit_currency_code),
+              applied: amount(item.receivable_amount),
+              receivableCurrency: text(item.receivable_currency_code),
+              rate: amount(item.receivable_per_credit_rate),
+              item: text(item.receivable_item_id),
+              proposal: text(item.proposal_id),
+              id: text(item.id),
+            }),
+          ),
+          emptyText: 'Sin saldos a favor aplicados en el periodo.',
+        },
+      ],
+    };
+    return await documentResponse(spec, format);
   } catch (error) {
     const message = error instanceof Error ? error.message : '';
     if (message === 'Forbidden') return c.json({ error: 'forbidden' }, 403);
@@ -774,4 +689,13 @@ receivablesC2Routes.get('/:id/reports/accounting-export.xlsx', async (c) => {
       );
     return c.json({ error: 'export_unavailable' }, 502);
   }
+}
+
+receivablesC2Routes.get('/:id/reports/accounting-export/export', async (c) => {
+  const format = parseDocumentFormat(c.req.query('format'));
+  if (!format) return c.json({ error: 'invalid_format' }, 400);
+  return accountingDocument(c, format);
 });
+receivablesC2Routes.get('/:id/reports/accounting-export.xlsx', (c) =>
+  accountingDocument(c, 'xlsx'),
+);

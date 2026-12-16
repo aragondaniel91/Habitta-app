@@ -3,10 +3,10 @@ import type { Session } from '@supabase/supabase-js';
 import '../../account-statement.css';
 import '../../hab186-financial-integrity.css';
 import { Drawer } from '../../components/Drawer';
+import { DocumentExport } from '../../components/DocumentExport';
 import { CheckCircleIcon, ReportsIcon } from '../../components/icons';
 import { Badge, Button, EmptyState, Field, Select, Skeleton } from '../../components/ui';
 import { apiRequest } from '../../lib/api';
-import { csvFileName, downloadCsv, toCsv } from '../../lib/csv-export';
 import { formatDashboardAmount, formatDashboardDate } from '../../lib/dashboard';
 import type { ReceivableUnit } from '../../lib/receivables';
 import { canManage, useCondominiumRoles } from '../../lib/roles';
@@ -101,21 +101,6 @@ type Props = {
 };
 
 const todayIso = () => new Date().toISOString().slice(0, 10);
-
-function statementCsv(statement: AccountStatement) {
-  return toCsv(
-    ['Fecha', 'Descripción', 'Tipo', 'Débito', 'Crédito', 'Saldo', 'Moneda'],
-    statement.movements.map((movement) => [
-      movement.effective_date,
-      movement.description,
-      movement.entry_type,
-      movement.debit ?? '',
-      movement.credit ?? '',
-      movement.running_balance,
-      movement.currency_code,
-    ]),
-  );
-}
 
 function BalanceCards({
   title,
@@ -442,21 +427,20 @@ export function AccountStatementDrawer({
                 <small>{statement.account.condominium_name}</small>
               </div>
               <div className="account-statement-actions">
-                <Button
-                  onClick={() =>
-                    downloadCsv(
-                      csvFileName('estado-de-cuenta', statement.account.unit_code),
-                      statementCsv(statement),
-                    )
-                  }
-                  size="sm"
-                  variant="secondary"
-                >
-                  Descargar CSV
-                </Button>
-                <Button onClick={() => window.print()} size="sm" variant="secondary">
-                  Imprimir / guardar PDF
-                </Button>
+                {/* The export uses the period of the statement on screen, so the document always
+                    matches what the administrator is looking at. */}
+                <DocumentExport
+                  fallbackName={`estado-de-cuenta-${statement.account.unit_code}`}
+                  formats={['pdf', 'xlsx', 'csv']}
+                  label="Descargar estado de cuenta"
+                  path={(format) => {
+                    const query = new URLSearchParams({ format });
+                    if (statement.period.from) query.set('from', statement.period.from);
+                    query.set('to', statement.period.to);
+                    return `/v1/condominiums/${condominiumId}/units/${unitId}/account-statement/export?${query}`;
+                  }}
+                  session={session}
+                />
               </div>
             </section>
 

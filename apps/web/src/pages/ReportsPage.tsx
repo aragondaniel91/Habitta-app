@@ -9,9 +9,10 @@ import {
   ReportsIcon,
   UnitsIcon,
 } from '../components/icons';
-import { Badge, Button, EmptyState, InfoHint, Select, Skeleton, Surface } from '../components/ui';
+import { DocumentExport } from '../components/DocumentExport';
+import { Badge, EmptyState, InfoHint, Select, Skeleton, Surface } from '../components/ui';
 import { PageHeader } from '../components/PageHeader';
-import { apiBaseUrl, apiRequest } from '../lib/api';
+import { apiRequest } from '../lib/api';
 import {
   buildMonthlyFinancialSeries,
   formatDashboardAmount,
@@ -26,19 +27,15 @@ import type {
   ReceivableSummary,
 } from '../lib/dashboard';
 import { paymentStatusLabels } from '../lib/payments';
-import { csvFileName, downloadCsv } from '../lib/csv-export';
 import {
   buildPaymentStatusRows,
   buildUnitFinancialRows,
-  createAgingReportCsv,
-  createMonthlyReportCsv,
-  createPaymentStatusCsv,
-  createUnitReportCsv,
   getPeriodFinancialTotals,
   getPortfolioTotals,
   getReportCurrencies,
 } from '../lib/reports';
 import type { PaymentStatusRow, ReportPeriod, UnitFinancialRow } from '../lib/reports';
+import { canManage, useCondominiumRoles } from '../lib/roles';
 import '../reports.css';
 
 type ReportsData = {
@@ -331,7 +328,7 @@ export function ReportsPage({ condominiumId, condominiumName, session }: Props) 
   const [error, setError] = useState('');
   const [selectedCurrency, setSelectedCurrency] = useState('');
   const [period, setPeriod] = useState<ReportPeriod>(6);
-  const [exportingXlsx, setExportingXlsx] = useState(false);
+  const manage = canManage(useCondominiumRoles());
 
   // A response belongs to the condominium that started it, not to the access token in effect at
   // that time. A Supabase session token refresh keeps the same tenant and must not be treated as
@@ -449,44 +446,20 @@ export function ReportsPage({ condominiumId, condominiumName, session }: Props) 
     };
   }, [data, period, selectedCurrency]);
 
-  const download = (section: string, csv: string) => {
-    if (!selectedCurrency) return;
-    downloadCsv(csvFileName(condominiumName, section, selectedCurrency, `${period}m`), csv);
-  };
-
-  const exportCsv = () => {
-    if (!report || !selectedCurrency) return;
-    download('unidades', createUnitReportCsv(report.units, selectedCurrency));
-  };
-
-  const exportXlsx = async () => {
-    if (exportingXlsx) return;
-    setExportingXlsx(true);
-    try {
-      const response = await fetch(
-        `${apiBaseUrl}/v1/condominiums/${condominiumId}/reports/financial.xlsx?months=${period}`,
-        { headers: { Authorization: `Bearer ${session.access_token}` } },
-      );
-      if (!response.ok) throw new Error('No se pudo preparar el archivo de Excel.');
-      const blob = await response.blob();
-      const downloaded = document.createElement('a');
-      const objectUrl = URL.createObjectURL(blob);
-      downloaded.href = objectUrl;
-      downloaded.download = `${condominiumName.replace(/[^\w.-]+/g, '_') || 'reporte-financiero'}-${period}m.xlsx`;
-      document.body.append(downloaded);
-      downloaded.click();
-      downloaded.remove();
-      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 0);
-    } catch (requestError) {
-      setError(
-        requestError instanceof Error
-          ? requestError.message
-          : 'No se pudo descargar el archivo de Excel.',
-      );
-    } finally {
-      setExportingXlsx(false);
-    }
-  };
+  // Each panel downloads through the document engine for the currency and period on screen; the
+  // API reads the same sources with the same session, so the document matches the panel.
+  const panelExport = (panel: 'units' | 'monthly' | 'aging' | 'statuses', disabled = false) => (
+    <DocumentExport
+      disabled={disabled || !selectedCurrency}
+      fallbackName={`reporte-${panel}-${selectedCurrency}-${period}m`}
+      formats={['pdf', 'xlsx', 'csv']}
+      label="Descargar"
+      path={(format) =>
+        `/v1/condominiums/${condominiumId}/reports/panels/export?panel=${panel}&format=${format}&currency=${selectedCurrency}&months=${period}`
+      }
+      session={session}
+    />
+  );
 
   if (loading && !data) return <ReportsLoading />;
 
@@ -533,17 +506,15 @@ export function ReportsPage({ condominiumId, condominiumName, session }: Props) 
               <option value={6}>Últimos 6 meses</option>
               <option value={12}>Últimos 12 meses</option>
             </Select>
-            <Button onClick={exportCsv} size="sm">
-              Exportar CSV
-            </Button>
-            <Button
-              disabled={exportingXlsx}
-              onClick={() => void exportXlsx()}
-              size="sm"
-              variant="secondary"
-            >
-              {exportingXlsx ? 'Preparando Excel…' : 'Descargar Excel'}
-            </Button>
+            <DocumentExport
+              fallbackName={`reporte-financiero-${period}m`}
+              formats={['pdf', 'xlsx', 'csv']}
+              label="Reporte financiero"
+              path={(format) =>
+                `/v1/condominiums/${condominiumId}/reports/financial/export?format=${format}&months=${period}`
+              }
+              session={session}
+            />
           </>
         }
         description={`${condominiumName} · lectura ejecutiva de cobranza, cartera y comportamiento por unidad.`}
@@ -614,16 +585,7 @@ export function ReportsPage({ condominiumId, condominiumName, session }: Props) 
             </div>
             <div className="reports-panel-actions">
               <Badge tone="info">{selectedCurrency}</Badge>
-              <Button
-                disabled={!report.monthly.length}
-                onClick={() =>
-                  download('mensual', createMonthlyReportCsv(report.monthly, selectedCurrency))
-                }
-                size="sm"
-                variant="ghost"
-              >
-                CSV
-              </Button>
+              {panelExport('monthly', !report.monthly.length)}
             </div>
           </div>
           <div className="reports-chart-legend">
@@ -651,16 +613,7 @@ export function ReportsPage({ condominiumId, condominiumName, session }: Props) 
                 </InfoHint>
               </h2>
             </div>
-            <Button
-              disabled={!agingBuckets.length}
-              onClick={() =>
-                download('antiguedad', createAgingReportCsv(agingBuckets, selectedCurrency))
-              }
-              size="sm"
-              variant="ghost"
-            >
-              CSV
-            </Button>
+            {panelExport('aging', !agingBuckets.length)}
           </div>
           {agingBuckets.length && agingTotal > 0 ? (
             <div className="reports-aging-list">
@@ -702,16 +655,7 @@ export function ReportsPage({ condominiumId, condominiumName, session }: Props) 
                 </InfoHint>
               </h2>
             </div>
-            <Button
-              disabled={!report.statuses.length}
-              onClick={() =>
-                download('estados', createPaymentStatusCsv(report.statuses, selectedCurrency))
-              }
-              size="sm"
-              variant="ghost"
-            >
-              CSV
-            </Button>
+            {panelExport('statuses', !report.statuses.length)}
           </div>
           <PaymentStatusChart currencyCode={selectedCurrency} rows={report.statuses} />
         </Surface>
@@ -779,12 +723,80 @@ export function ReportsPage({ condominiumId, condominiumName, session }: Props) 
               </InfoHint>
             </h2>
           </div>
-          <Button onClick={exportCsv} size="sm" variant="secondary">
-            Descargar detalle
-          </Button>
+          {panelExport('units', !report.units.length)}
         </div>
         <UnitTable currencyCode={selectedCurrency} rows={report.units} />
       </Surface>
+
+      {manage ? <AccountingExport condominiumId={condominiumId} session={session} /> : null}
     </div>
+  );
+}
+
+const isoDay = (date: Date) => date.toISOString().slice(0, 10);
+
+/**
+ * Accounting export (receivables subledger, bank books and applied credits) for administration and
+ * accounting. The API checks can_manage_receivables again and reads with the caller's token.
+ */
+function AccountingExport({ condominiumId, session }: { condominiumId: string; session: Session }) {
+  const today = new Date();
+  const [from, setFrom] = useState(
+    isoDay(new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), 1))),
+  );
+  const [to, setTo] = useState(isoDay(today));
+  const valid = Boolean(from && to && from <= to);
+  return (
+    <Surface className="reports-accounting-export">
+      <div className="reports-section-heading">
+        <div>
+          <span className="reports-kicker">Contabilidad</span>
+          <h2>
+            Exportación contable
+            <InfoHint label="Más información sobre la exportación contable">
+              Auxiliar de cuentas por cobrar, bancos y saldos a favor aplicados del período, cada
+              movimiento con el documento que lo originó. Cada moneda se mantiene separada.
+            </InfoHint>
+          </h2>
+        </div>
+      </div>
+      <div className="reports-accounting-export__filters">
+        <label>
+          <span>Desde</span>
+          <input
+            className="input"
+            max={to}
+            onChange={(event) => setFrom(event.target.value)}
+            type="date"
+            value={from}
+          />
+        </label>
+        <label>
+          <span>Hasta</span>
+          <input
+            className="input"
+            min={from}
+            onChange={(event) => setTo(event.target.value)}
+            type="date"
+            value={to}
+          />
+        </label>
+        <DocumentExport
+          disabled={!valid}
+          fallbackName={`exportacion-contable-${from}-${to}`}
+          formats={['pdf', 'xlsx', 'csv']}
+          label="Descargar exportación contable"
+          path={(format) =>
+            `/v1/condominiums/${condominiumId}/reports/accounting-export/export?format=${format}&from=${from}&to=${to}`
+          }
+          session={session}
+        />
+      </div>
+      {!valid ? (
+        <p className="reports-accounting-export__hint">
+          La fecha inicial debe ser anterior a la final.
+        </p>
+      ) : null}
+    </Surface>
   );
 }
