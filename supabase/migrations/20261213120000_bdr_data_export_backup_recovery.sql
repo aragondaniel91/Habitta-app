@@ -652,6 +652,8 @@ as $$
 declare
   chosen text[];
   j public.data_export_jobs;
+  recent bigint;
+  retry_after integer;
 begin
   if not public.can_export_condominium_data(p_condominium) then
     raise exception 'condominium administration required' using errcode = '42501';
@@ -673,16 +675,32 @@ begin
   end if;
   -- Serialize requests per condominium; the partial unique index is the final guarantee.
   perform 1 from public.condominiums c where c.id = p_condominium for update;
+  -- Both refusals are expected outcomes, not server faults. SQLSTATE PGRST lets PostgREST answer
+  -- 409 and 429 (a plain 55P03 or 54000 became HTTP 500); the body keeps the same code and hint.
   if exists (select 1 from public.data_export_jobs x
              where x.condominium_id = p_condominium and x.status in ('queued', 'running')) then
-    raise exception 'an export of this condominium is already in progress'
-      using errcode = '55P03', hint = 'export_in_progress';
+    raise sqlstate 'PGRST' using
+      message = json_build_object('code', '55P03', 'details', null, 'hint', 'export_in_progress',
+        'message', 'an export of this condominium is already in progress')::text,
+      detail = json_build_object('status', 409, 'headers', json_build_object())::text;
   end if;
-  if (select count(*) from public.data_export_jobs x
-      where x.condominium_id = p_condominium and x.origin = 'manual'
-        and x.created_at > now() - interval '24 hours') >= 5 then
-    raise exception 'daily export limit reached for this condominium'
-      using errcode = '54000', hint = 'export_daily_limit';
+  select count(*) into recent from public.data_export_jobs x
+  where x.condominium_id = p_condominium and x.origin = 'manual'
+    and x.created_at > now() - interval '24 hours';
+  if recent >= 5 then
+    -- Seconds until enough of the last day's requests leave the 24-hour window.
+    select greatest(1, ceil(extract(epoch from x.created_at + interval '24 hours' - now())))::integer
+    into retry_after
+    from public.data_export_jobs x
+    where x.condominium_id = p_condominium and x.origin = 'manual'
+      and x.created_at > now() - interval '24 hours'
+    order by x.created_at
+    offset recent - 5 limit 1;
+    raise sqlstate 'PGRST' using
+      message = json_build_object('code', '54000', 'details', null, 'hint', 'export_daily_limit',
+        'message', 'daily export limit reached for this condominium')::text,
+      detail = json_build_object('status', 429,
+        'headers', json_build_object('Retry-After', retry_after::text))::text;
   end if;
   insert into public.data_export_jobs
     (condominium_id, requested_by, origin, scope, modules, formats, include_files, period_from, period_to)
@@ -714,7 +732,11 @@ begin
     raise exception 'export not found' using errcode = '42501';
   end if;
   if j.status <> 'queued' then
-    raise exception 'only a queued export can be cancelled' using errcode = '55000';
+    -- 409, not a server fault (a plain 55000 became HTTP 500).
+    raise sqlstate 'PGRST' using
+      message = json_build_object('code', '55000', 'details', null, 'hint', 'export_not_queued',
+        'message', 'only a queued export can be cancelled')::text,
+      detail = json_build_object('status', 409, 'headers', json_build_object())::text;
   end if;
   update public.data_export_jobs set status = 'cancelled', finished_at = now()
   where id = p_job returning * into j;

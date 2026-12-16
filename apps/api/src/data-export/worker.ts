@@ -3,7 +3,7 @@
 // this file only streams the package to private R2 and reports back.
 import { Deflater } from '../documents/deflate';
 import { XlsxWorkbook, type XlsxColumn, type XlsxSheetWriter } from '../documents/xlsx';
-import { serviceRpc } from '../notifications/worker';
+import { ServiceRpcError, serviceRpc } from '../notifications/worker';
 import type { NotificationBindings } from '../notifications/types';
 import {
   FORMAT_VERSION,
@@ -524,6 +524,14 @@ export async function buildExportPackage(
   };
 }
 
+export const describeError = (error: unknown) => {
+  if (error instanceof ServiceRpcError)
+    return { type: error.name, rpc: error.rpc, status: error.status, code: error.code };
+  if (error instanceof Error)
+    return { type: error.name, message: error.message.replace(/\s+/g, ' ').slice(0, 160) };
+  return { type: typeof error };
+};
+
 async function processJob(env: NotificationBindings, job: ClaimedJob) {
   const generatedAt = new Date();
   const objectKey = `exports/${job.condominium_id}/${job.id}/${safeDownloadName(job.condominium_name ?? 'condominio')}-${job.attempt}.zip`;
@@ -558,7 +566,14 @@ async function processJob(env: NotificationBindings, job: ClaimedJob) {
         : error instanceof Error && /^zip_/.test(error.message)
           ? new ExportFailure(error.message, false)
           : new ExportFailure('export_generation_failed', true);
-    console.error('data_export_failed', { job: job.id, code: failure.code });
+    // The original exception is logged (its class, our own message or the RPC status and code),
+    // never row data: a bare "export_generation_failed" hid the cause of every failed attempt.
+    console.error('data_export_failed', {
+      job: job.id,
+      attempt: job.attempt,
+      code: failure.code,
+      cause: describeError(error),
+    });
     if (upload) await upload.abort().catch(() => undefined);
     try {
       await serviceRpc(env, 'service_fail_data_export_job_v1', {
@@ -585,10 +600,7 @@ async function expireDataExports(env: NotificationBindings) {
       await env.PAYMENT_PROOFS.delete(item.object_key);
       await serviceRpc(env, 'service_mark_data_export_expired_v1', { p_job: item.job_id });
     } catch (error) {
-      console.error('data_export_expiry_failed', {
-        job: item.job_id,
-        error: error instanceof Error ? error.name : 'unknown_error',
-      });
+      console.error('data_export_expiry_failed', { job: item.job_id, cause: describeError(error) });
     }
   }
 }
@@ -600,7 +612,7 @@ export async function runDataExports(env: NotificationBindings, now = new Date()
     } catch (error) {
       console.error('data_export_step_failed', {
         step: name,
-        error: error instanceof Error ? error.message.slice(0, 80) : 'unknown_error',
+        cause: describeError(error),
       });
     }
   };

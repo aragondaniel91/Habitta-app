@@ -1,6 +1,6 @@
 -- Backup, Data Export & Disaster Recovery (20261213120000).
 begin;
-select plan(93);
+select plan(96);
 
 -- Users: 1 platform admin, 2 admin of A, 3 accountant of A, 4 owner of org B, 5 admin of B,
 -- 6 a second admin of A whose role is revoked during the test.
@@ -124,8 +124,14 @@ select is((public.get_condominium_data_export_overview_v1('b2000000-0000-4000-80
 select ok(not ((public.get_condominium_data_export_overview_v1('b2000000-0000-4000-8000-00000000000a') -> 'jobs' -> 0) ? 'object_key'),
   'the history never shows the storage key');
 select throws_ok($$ select public.request_condominium_data_export_v1('b2000000-0000-4000-8000-00000000000a',
-  'custom', array['pagos'], array['csv'], false) $$, '55P03', null,
+  'custom', array['pagos'], array['csv'], false) $$, 'PGRST', null,
   'a second export of the same condominium waits for the first');
+select throws_like($$ select public.request_condominium_data_export_v1('b2000000-0000-4000-8000-00000000000a',
+  'custom', array['pagos'], array['csv'], false) $$, '%"code" : "55P03"%"hint" : "export_in_progress"%',
+  'the refusal keeps code 55P03 and hint export_in_progress for the web');
+select ok(exists (select 1 from pg_proc p where p.proname = 'request_condominium_data_export_v1'
+    and p.prosrc like '%''status'', 409%' and p.prosrc like '%''status'', 429%'),
+  'PostgREST answers 409 for an export in progress and 429 for the daily limit, not 500');
 
 -- ===================================================================== generation (service role)
 reset role;
@@ -233,7 +239,10 @@ select 'b2000000-0000-4000-8000-00000000000a', 'b0000000-0000-4000-8000-00000000
 set local role authenticated;
 select set_config('request.jwt.claim.sub','b0000000-0000-4000-8000-000000000002',true);
 select throws_ok($$ select public.request_condominium_data_export_v1('b2000000-0000-4000-8000-00000000000a',
-  'custom', array['pagos'], array['csv'], false) $$, '54000', null, 'five manual exports a day per condominium');
+  'custom', array['pagos'], array['csv'], false) $$, 'PGRST', null, 'five manual exports a day per condominium');
+select throws_like($$ select public.request_condominium_data_export_v1('b2000000-0000-4000-8000-00000000000a',
+  'custom', array['pagos'], array['csv'], false) $$, '%"code" : "54000"%"hint" : "export_daily_limit"%',
+  'the daily limit keeps code 54000 and hint export_daily_limit for the web');
 reset role;
 
 insert into public.data_export_jobs (id, condominium_id, requested_by, origin, scope, modules, formats, include_files, status, attempts, lease_until)

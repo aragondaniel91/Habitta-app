@@ -159,7 +159,10 @@ async function build(overrides: Partial<ClaimedJob> = {}) {
   return { result, entries: readZip(bytes) };
 }
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 describe('condominium data export package', () => {
   it('produces a valid ZIP with data, originals, manifest, guide and checksums', async () => {
@@ -325,6 +328,99 @@ describe('export processing in the scheduled handler', () => {
     expect(aborted).toHaveLength(1);
     expect(calls).toContain('service_fail_data_export_job_v1');
     expect(calls).not.toContain('service_complete_data_export_job_v1');
+  });
+
+  // PostgREST 12+ answers a function that returns void with 204 and no body. The Worker used to
+  // parse that as JSON, so every export failed right after recording its upload (VM1 preview).
+  it('completes an export when the void RPCs answer 204 without a body, as PostgREST does', async () => {
+    const calls: Array<{ name: string; body: Record<string, unknown> }> = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init: RequestInit) => {
+        const name = String(url).split('/rpc/')[1]!;
+        const body = JSON.parse(String(init.body ?? '{}')) as Record<string, unknown>;
+        calls.push({ name, body });
+        if (name === 'service_claim_data_export_job_v1')
+          return Response.json({ job: job(), cleanup: [] });
+        if (
+          name === 'service_record_data_export_upload_v1' ||
+          name === 'service_mark_data_export_expired_v1'
+        )
+          return new Response(null, { status: 204 });
+        if (name === 'service_data_export_dataset_v1')
+          return Response.json(columns[String(body.p_dataset)]);
+        if (name === 'service_data_export_page_v1')
+          return Response.json(body.p_after ? [] : pages[String(body.p_dataset)]);
+        if (name === 'service_list_expired_data_exports_v1') return Response.json([]);
+        return Response.json(null);
+      }),
+    );
+    const parts: Uint8Array[] = [];
+    const bucket = {
+      createMultipartUpload: async () => ({
+        uploadId: 'upload-1',
+        uploadPart: async (number: number, part: Uint8Array) => {
+          parts.push(part);
+          return { partNumber: number, etag: 'x' };
+        },
+        complete: async () => undefined,
+        abort: async () => undefined,
+      }),
+      get: async () => null,
+    };
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    await runDataExports({ ...env({}), PAYMENT_PROOFS: bucket } as unknown as NotificationBindings);
+    expect(errors).not.toHaveBeenCalled();
+    const complete = calls.find((call) => call.name === 'service_complete_data_export_job_v1');
+    expect(complete).toBeDefined();
+    expect(calls.map((call) => call.name)).not.toContain('service_fail_data_export_job_v1');
+    const zip = new Uint8Array(parts.reduce((total, part) => total + part.length, 0));
+    let offset = 0;
+    for (const part of parts) {
+      zip.set(part, offset);
+      offset += part.length;
+    }
+    expect(complete!.body.p_byte_size).toBe(zip.length);
+    expect(complete!.body.p_sha256).toBe(sha(zip));
+    const entries = readZip(zip);
+    expect([...entries.keys()]).toEqual(
+      expect.arrayContaining(['manifest.json', 'SHA256SUMS.txt']),
+    );
+  });
+
+  it('logs the original cause of a failure, without row data', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        const name = String(url).split('/rpc/')[1]!;
+        if (name === 'service_claim_data_export_job_v1')
+          return Response.json({ job: job(), cleanup: [] });
+        if (name === 'service_data_export_dataset_v1')
+          return Response.json({ code: '42883', message: 'secret detail' }, { status: 404 });
+        return new Response(null, { status: 204 });
+      }),
+    );
+    const bucket = {
+      createMultipartUpload: async () => ({
+        uploadId: 'upload-1',
+        uploadPart: async () => ({ partNumber: 1, etag: 'x' }),
+        complete: async () => undefined,
+        abort: async () => undefined,
+      }),
+    };
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    await runDataExports({ ...env({}), PAYMENT_PROOFS: bucket } as unknown as NotificationBindings);
+    const logged = errors.mock.calls.find(([event]) => event === 'data_export_failed');
+    expect(logged?.[1]).toMatchObject({
+      code: 'export_generation_failed',
+      cause: {
+        type: 'ServiceRpcError',
+        rpc: 'service_data_export_dataset_v1',
+        status: 404,
+        code: '42883',
+      },
+    });
+    expect(JSON.stringify(errors.mock.calls)).not.toContain('secret detail');
   });
 });
 

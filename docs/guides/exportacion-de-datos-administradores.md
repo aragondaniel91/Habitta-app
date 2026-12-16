@@ -66,7 +66,7 @@ La copia queda en el historial para descargarla. Si quien la programó deja de a
 
 - **Datos personales.** La copia contiene datos personales de propietarios y residentes. Guárdala en un lugar seguro y compártela solo con quien deba verla.
 - **Vencimiento.** La descarga vence a los **7 días**; después prepara una nueva. Solo funciona con la sesión de la administración: no hay enlaces públicos.
-- **Límite.** Puedes preparar hasta 5 copias al día por condominio, y solo una a la vez.
+- **Límite.** Puedes preparar hasta 5 copias al día por condominio, y solo una a la vez. Mientras una se prepara, el botón «Preparar exportación» queda desactivado y la verás en el historial.
 
 ## Si algo falla
 

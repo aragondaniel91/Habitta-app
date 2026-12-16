@@ -123,6 +123,7 @@ Cambiar la retención en Super Admin no cambia la regla de R2. La comprobación 
 - **Generación asíncrona:**
   - La tarea cron del Worker reserva una exportación por ejecución y la escribe en R2 por partes, con el SHA-256 calculado al vuelo.
   - Solo puede haber una exportación en curso por condominio, y como máximo 5 manuales cada 24 horas.
+  - Ambos rechazos son respuestas esperadas, no errores del servidor: la API responde **409** si ya hay una en curso y **429** (con `Retry-After`) al llegar al límite diario. El cuerpo conserva el código (`55P03`, `54000`) y la pista (`export_in_progress`, `export_daily_limit`) que la web traduce. Cancelar una exportación que ya empezó responde 409 (`export_not_queued`).
   - Cada conjunto admite hasta 100.000 registros. El Excel se omite si el total supera 60.000 filas; en ese caso se usan los CSV.
 - **Fallos parciales:**
   - Si la generación falla, se aborta la subida parcial y se reintenta hasta 3 veces.

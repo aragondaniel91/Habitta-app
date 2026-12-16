@@ -175,6 +175,33 @@ describe('data export panel', () => {
     expect(container.textContent).toContain('Ya hay una exportación en preparación');
   });
 
+  it('does not offer a second export while one is being prepared', async () => {
+    rpc.mockResolvedValue({ data: overview([job({ status: 'queued' })]), error: null });
+    await render();
+    const submit = container.querySelector<HTMLButtonElement>('form button[type=submit]')!;
+    expect(submit.disabled).toBe(true);
+    expect(container.textContent).toContain('Hay una exportación en preparación');
+  });
+
+  it('reloads the history after a refusal so the export in progress shows', async () => {
+    rpc.mockImplementation(async (name: string) =>
+      name === 'request_condominium_data_export_v1'
+        ? { data: null, error: { code: '23505', message: 'duplicate key' } }
+        : { data: overview([]), error: null },
+    );
+    await render();
+    const loads = () =>
+      rpc.mock.calls.filter(([name]) => name === 'get_condominium_data_export_overview_v1').length;
+    const before = loads();
+    await act(async () => {
+      container
+        .querySelector('form')!
+        .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    expect(container.textContent).toContain('Ya hay una exportación en preparación');
+    expect(loads()).toBe(before + 1);
+  });
+
   it('downloads through the private route with the session and never a public link', async () => {
     rpc.mockResolvedValue({ data: overview([job()]), error: null });
     const fetchMock = vi.fn(async () => new Response(new Blob(['PK']), { status: 200 }));

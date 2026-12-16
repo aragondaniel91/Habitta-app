@@ -114,10 +114,13 @@ const formatSize = (bytes: number | null) => {
 };
 
 export function friendlyExportError(error: { message?: string; hint?: string; code?: string }) {
-  if (error.hint === 'export_in_progress')
-    return 'Ya hay una exportación en preparación para este condominio. Espera a que termine.';
+  // 23505: two requests at the same instant; the database keeps only one in progress.
+  if (error.hint === 'export_in_progress' || error.code === '23505')
+    return 'Ya hay una exportación en preparación para este condominio. Podrás pedir otra cuando termine; la verás en el historial.';
   if (error.hint === 'export_daily_limit')
-    return 'Alcanzaste el límite de 5 exportaciones en 24 horas para este condominio.';
+    return 'Alcanzaste el límite de 5 exportaciones en 24 horas para este condominio. Vuelve a intentarlo más tarde o descarga una de las exportaciones disponibles en el historial.';
+  if (error.hint === 'export_not_queued')
+    return 'Esa exportación ya empezó a prepararse y no se puede cancelar.';
   if (error.code === '42501')
     return 'Solo la administración del condominio puede exportar sus datos.';
   if (error.code === '22023')
@@ -253,7 +256,11 @@ export function DataExportPanel({
       p_period_to: scope === 'custom' && periodTo ? periodTo : null,
     });
     setBusy(false);
-    if (rpcError) return setError(friendlyExportError(rpcError));
+    if (rpcError) {
+      setError(friendlyExportError(rpcError));
+      // The history shows the export in progress (or the ones that count for the limit).
+      return void load();
+    }
     setMessage(
       'Exportación en cola. Se prepara en segundo plano y aparecerá abajo cuando esté lista para descargar.',
     );
@@ -264,7 +271,12 @@ export function DataExportPanel({
     const { error: rpcError } = await supabase!.rpc('cancel_condominium_data_export_v1', {
       p_job: job.id,
     });
-    if (rpcError) setError('Solo se puede cancelar una exportación que todavía está en cola.');
+    if (rpcError)
+      setError(
+        rpcError.hint === 'export_not_queued'
+          ? friendlyExportError(rpcError)
+          : 'Solo se puede cancelar una exportación que todavía está en cola.',
+      );
     await load();
   };
 
@@ -314,7 +326,10 @@ export function DataExportPanel({
       p_period_to: job.period_to,
     });
     setBusy(false);
-    if (rpcError) return setError(friendlyExportError(rpcError));
+    if (rpcError) {
+      setError(friendlyExportError(rpcError));
+      return void load();
+    }
     setMessage('Exportación en cola de nuevo, con las mismas opciones.');
     await load();
   };
@@ -483,7 +498,12 @@ export function DataExportPanel({
               cantidad de registros y huellas de verificación. El enlace de descarga vence a los{' '}
               {overview.link_days} días y solo funciona con una sesión de la administración.
             </p>
-            <Button disabled={busy} type="submit">
+            {pending ? (
+              <p className="data-export-note" role="status">
+                Hay una exportación en preparación. Podrás pedir otra cuando termine.
+              </p>
+            ) : null}
+            <Button disabled={busy || Boolean(pending)} type="submit">
               {busy ? 'Procesando…' : 'Preparar exportación'}
             </Button>
           </form>

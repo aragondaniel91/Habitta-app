@@ -128,3 +128,14 @@ Hubo dos causas, ambas corregidas:
 2. **Vista previa.** `scripts/preview/preview.sh` llamaba a `/__scheduled`:
    - con wrangler 4 esa ruta responde 404, y el bucle ocultaba el error;
    - ahora usa `/cdn-cgi/handler/scheduled`, se detiene si la primera llamada falla y registra cada llamada en `logs/scheduler.log`.
+
+## Exportación que fallaba tras tres intentos
+
+En la vista previa de VM1 (PostgREST 14.7) cada intento terminaba en `export_generation_failed` sin ningún error en PostgreSQL:
+
+- `service_record_data_export_upload_v1` y `service_mark_data_export_expired_v1` devuelven `void`, y PostgREST 12 o superior las responde con **204 sin cuerpo**;
+- `serviceRpc` leía siempre la respuesta como JSON (`SyntaxError: Unexpected end of JSON input`), justo después de registrar la subida, y el trabajo se reintentaba hasta fallar;
+- las pruebas no lo detectaban porque su PostgREST simulado respondía `null` con 200.
+
+Ahora `serviceRpc` acepta respuestas vacías, la prueba de regresión simula el 204 real y el log `data_export_failed` incluye la causa original (tipo de error, o la RPC con su estado HTTP y su código), nunca datos de las filas.
+
