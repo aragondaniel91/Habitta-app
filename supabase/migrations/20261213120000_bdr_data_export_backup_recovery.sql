@@ -76,7 +76,10 @@ create table habitta_internal.data_export_datasets (
   file_key_sql text,
   label_es text not null,
   label_en text not null,
-  description_es text not null
+  description_es text not null,
+  -- A globally withheld column that is, in this dataset only, an administrative relation of the
+  -- same condominium (a request comment's request). Nothing else can be kept this way.
+  kept_columns text[] not null default '{}' check (kept_columns <@ array['request_id']::text[])
 );
 revoke all on habitta_internal.data_export_datasets from public, anon, authenticated, service_role;
 
@@ -223,6 +226,13 @@ update habitta_internal.data_export_datasets set file_key_sql =
                      where l.proof_id = t.id and l.deleted_at is not null) then null else t.object_key end'
 where dataset = 'comprobantes_pago';
 
+-- The comments and attachments of a service request name their request in request_id, a
+-- foreign key (request_id, condominium_id) to service_requests: the relation is exported there.
+-- Everywhere else request_id stays withheld (idempotency keys of budget versions and credit
+-- applications, for instance).
+update habitta_internal.data_export_datasets set kept_columns = array['request_id']
+where dataset in ('solicitudes_comentarios', 'solicitudes_adjuntos');
+
 -- Columns that never leave Habitta in an export: storage locations, idempotency material,
 -- anything that looks like a credential. Relation identifiers (UUIDs) stay, because they are what
 -- ties the sheets together; the manifest explains them.
@@ -239,7 +249,7 @@ $$;
 
 -- Numbers travel as their exact decimal text: a JSON number would become a binary float in the
 -- Worker, and an export must not change a cent.
-create function habitta_internal.data_export_clean(p_row jsonb)
+create function habitta_internal.data_export_clean(p_row jsonb, p_keep text[] default '{}')
 returns jsonb
 language sql
 immutable
@@ -250,7 +260,7 @@ as $$
     case when jsonb_typeof(e.value) = 'number' then to_jsonb(e.value #>> '{}') else e.value end),
     '{}'::jsonb)
   from jsonb_each(p_row) e
-  where not habitta_internal.data_export_column_denied(e.key);
+  where not habitta_internal.data_export_column_denied(e.key) or e.key = any(p_keep);
 $$;
 
 create function habitta_internal.data_export_columns(p_dataset text)
@@ -268,7 +278,8 @@ as $$
     on a.attrelid = to_regclass('public.' || quote_ident(d.source_table))
   where d.dataset = p_dataset
     and a.attnum > 0 and not a.attisdropped
-    and not habitta_internal.data_export_column_denied(a.attname::text);
+    and (not habitta_internal.data_export_column_denied(a.attname::text)
+         or a.attname::text = any(d.kept_columns));
 $$;
 
 create function habitta_internal.data_export_period_predicate(d habitta_internal.data_export_datasets)
@@ -298,7 +309,7 @@ begin
     raise exception 'unknown export dataset' using errcode = '22023';
   end if;
   return query execute format(
-    'select (%1$s)::text collate "C", habitta_internal.data_export_clean(to_jsonb(t)), %2$s, %3$s, %4$s
+    'select (%1$s)::text collate "C", habitta_internal.data_export_clean(to_jsonb(t), $6), %2$s, %3$s, %4$s
        from public.%5$I t
       where (%6$s)%7$s and ($4::text is null or (%1$s)::text collate "C" > $4::text collate "C")
       order by 1
@@ -311,7 +322,7 @@ begin
     d.source_table,
     d.scope_sql,
     habitta_internal.data_export_period_predicate(d))
-  using p_condominium, p_from, p_to, p_after, p_limit;
+  using p_condominium, p_from, p_to, p_after, p_limit, d.kept_columns;
 end;
 $$;
 
@@ -339,7 +350,7 @@ end;
 $$;
 
 revoke all on function habitta_internal.data_export_column_denied(text) from public, anon, authenticated, service_role;
-revoke all on function habitta_internal.data_export_clean(jsonb) from public, anon, authenticated, service_role;
+revoke all on function habitta_internal.data_export_clean(jsonb, text[]) from public, anon, authenticated, service_role;
 revoke all on function habitta_internal.data_export_columns(text) from public, anon, authenticated, service_role;
 revoke all on function habitta_internal.data_export_period_predicate(habitta_internal.data_export_datasets) from public, anon, authenticated, service_role;
 revoke all on function habitta_internal.data_export_rows(uuid, text, date, date, text, integer) from public, anon, authenticated, service_role;

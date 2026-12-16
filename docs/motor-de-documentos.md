@@ -173,5 +173,8 @@ La exportación integral (Configuración › Respaldo y exportación de datos) s
 
 Las pruebas `presentation.test.ts` recorren los 57 conjuntos tal como los listó una exportación real (`presentation.fixture.ts`): toda columna tiene encabezado en los dos idiomas y ninguna referencia llega al Excel como identificador.
 
-**Pendiente observado.** `request_id` está en la lista global de columnas excluidas (por las claves de petición de otras tablas). Por eso los comentarios y adjuntos de solicitudes no indican a qué solicitud pertenecen ni en el CSV ni en el Excel. Corregirlo cambia qué datos salen de Habitta y queda para una decisión aparte.
+**Relación de las solicitudes.** `request_id` sigue en la lista global de columnas excluidas, porque en otras tablas es una clave de idempotencia (versiones de presupuesto, aplicaciones de saldo a favor). El catálogo admite una excepción por conjunto (`kept_columns`, limitada por restricción a `request_id`), usada solo en `solicitudes_comentarios` y `solicitudes_adjuntos`, donde `request_id` es la clave foránea `(request_id, condominium_id)` hacia la solicitud:
 
+- en el CSV se conserva el identificador de la solicitud;
+- en el Excel aparece la columna «Solicitud» con su número y asunto (`SR-2026-000123 · Filtración en el lobby`), resuelta dentro del condominio;
+- pgTAP comprueba que se conserva donde es una relación, que sigue excluida donde es una clave de idempotencia y que una solicitud de otro condominio no se resuelve.

@@ -1,6 +1,6 @@
-// The 57 datasets and their columns exactly as a real export of the VM1 preview listed them
-// (manifest.json of candidate 99880227). Guards the workbook standard against a column that
-// would reach Excel without a heading, a translation or a reference.
+// The 57 datasets and their columns as a real export of the VM1 preview listed them (manifest of
+// candidate 99880227), plus request_id where the export now keeps it. Guards the workbook
+// standard against a column that would reach Excel without a heading, a translation or a reference.
 export const EXPORT_CATALOGUE: Record<string, Array<[name: string, type: string]>> = {
   condominio: [
     ['id', 'uuid'],
@@ -637,6 +637,7 @@ export const EXPORT_CATALOGUE: Record<string, Array<[name: string, type: string]
   solicitudes_comentarios: [
     ['id', 'uuid'],
     ['condominium_id', 'uuid'],
+    ['request_id', 'uuid'],
     ['author_user_id', 'uuid'],
     ['body', 'text'],
     ['visibility', 'public.service_request_visibility'],
@@ -645,6 +646,7 @@ export const EXPORT_CATALOGUE: Record<string, Array<[name: string, type: string]
   solicitudes_adjuntos: [
     ['id', 'uuid'],
     ['condominium_id', 'uuid'],
+    ['request_id', 'uuid'],
     ['comment_id', 'uuid'],
     ['original_filename', 'text'],
     ['content_type', 'text'],

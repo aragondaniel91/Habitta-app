@@ -116,6 +116,7 @@ Cambiar la retención en Super Admin no cambia la regla de R2. La comprobación 
 - **Borradores privados.** Un pago que un residente todavía prepara es privado (`payments_read`), y ni su comprobante ni sus eventos entran en la exportación hasta que lo envíe.
 - **Nada interno.**
   - Las columnas de ubicación en almacenamiento, de idempotencia y las que parecen credenciales se excluyen en SQL, y la prueba pgTAP lo verifica en todos los conjuntos.
+  - Única excepción: `request_id` se conserva en comentarios y adjuntos de solicitudes, donde es la relación con su solicitud (`kept_columns` del catálogo). En el resto de tablas sigue excluido.
   - Los identificadores (UUID) se conservan en los CSV y el manifiesto, porque son las relaciones entre conjuntos. El Excel muestra en su lugar el nombre del registro relacionado, resuelto en SQL solo dentro del condominio de la exportación.
 - **Fórmulas.** Un texto que empieza por `=`, `+`, `-`, `@`, tabulador o retorno lleva un apóstrofo delante en el CSV; en el XLSX es una celda de texto con `quotePrefix`, que Excel mantiene como texto incluso al editarla. Los importes negativos siguen siendo números.
 - **Rutas del ZIP.** Los nombres de archivo del cliente se reducen a un componente seguro: sin `..`, `/`, `\`, unidades ni caracteres de control.

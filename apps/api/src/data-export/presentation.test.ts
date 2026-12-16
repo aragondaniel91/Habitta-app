@@ -79,6 +79,12 @@ describe('workbook standard for every dataset of the export', () => {
     });
     expect(view('gastos')).toMatchObject({ category_id: 'expense_category', vendor_id: 'vendor' });
     expect(view('solicitudes')).toMatchObject({ category_id: 'request_category' });
+    // A request's comments and attachments name the request (number and subject) in the workbook.
+    expect(view('solicitudes_comentarios')).toMatchObject({ request_id: 'request' });
+    expect(view('solicitudes_adjuntos')).toMatchObject({
+      request_id: 'request',
+      comment_id: 'request_comment',
+    });
     expect(view('documentos')).toMatchObject({
       category_id: 'document_category',
       folder_id: 'folder',

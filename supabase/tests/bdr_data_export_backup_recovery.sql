@@ -1,6 +1,6 @@
 -- Backup, Data Export & Disaster Recovery (20261213120000).
 begin;
-select plan(103);
+select plan(108);
 
 -- Users: 1 platform admin, 2 admin of A, 3 accountant of A, 4 owner of org B, 5 admin of B,
 -- 6 a second admin of A whose role is revoked during the test.
@@ -32,6 +32,16 @@ insert into public.units(id,condominium_id,building_id,code,type,ownership_perce
 insert into public.vendors(id,condominium_id,name,tax_identifier,created_by) values
 ('b5000000-0000-4000-8000-00000000000a','b2000000-0000-4000-8000-00000000000a','=Proveedor Alfa','J-1','b0000000-0000-4000-8000-000000000002'),
 ('b5000000-0000-4000-8000-00000000000b','b2000000-0000-4000-8000-00000000000b','Proveedor Beta','J-2','b0000000-0000-4000-8000-000000000004');
+-- A service request with a comment in each condominium: the comment names its request.
+insert into public.service_request_categories(id,condominium_id,code,name,created_by) values
+('b8000000-0000-4000-8000-00000000000a','b2000000-0000-4000-8000-00000000000a','bdr-prueba','Prueba BDR','b0000000-0000-4000-8000-000000000002'),
+('b8000000-0000-4000-8000-00000000000b','b2000000-0000-4000-8000-00000000000b','bdr-prueba','Prueba BDR','b0000000-0000-4000-8000-000000000004');
+insert into public.service_requests(id,condominium_id,category_id,submitted_by_user_id,title,description) values
+('b9000000-0000-4000-8000-00000000000a','b2000000-0000-4000-8000-00000000000a','b8000000-0000-4000-8000-00000000000a','b0000000-0000-4000-8000-000000000002','Filtración en el lobby','Agua en el piso del lobby.'),
+('b9000000-0000-4000-8000-00000000000b','b2000000-0000-4000-8000-00000000000b','b8000000-0000-4000-8000-00000000000b','b0000000-0000-4000-8000-000000000004','Solicitud Beta','Pendiente en Torre Beta.');
+insert into public.service_request_comments(id,condominium_id,request_id,author_user_id,body) values
+('ba000000-0000-4000-8000-00000000000a','b2000000-0000-4000-8000-00000000000a','b9000000-0000-4000-8000-00000000000a','b0000000-0000-4000-8000-000000000002','Plomero asignado.'),
+('ba000000-0000-4000-8000-00000000000b','b2000000-0000-4000-8000-00000000000b','b9000000-0000-4000-8000-00000000000b','b0000000-0000-4000-8000-000000000004','Comentario Beta.');
 
 create temporary table bdr (key text primary key, value text) on commit drop;
 grant all on bdr to authenticated, anon, service_role;
@@ -54,6 +64,19 @@ select is((select count(*) from bdr_rows where dataset = 'unidades'), 1::bigint,
 select is((select row_data ->> 'ownership_percentage' from bdr_rows where dataset = 'unidades'), '12.3456',
   'amounts and percentages travel as exact decimal text');
 select is((select count(*) from bdr_rows where dataset = 'edificios'), 2::bigint, 'both buildings of A are exported');
+-- request_id: kept where it relates a comment or attachment to its request, withheld elsewhere.
+select is((select row_data ->> 'request_id' from bdr_rows where dataset = 'solicitudes_comentarios'),
+  'b9000000-0000-4000-8000-00000000000a', 'a request comment keeps the identifier of its request');
+select ok(habitta_internal.data_export_columns('solicitudes_adjuntos') @> '[{"name": "request_id"}]'::jsonb,
+  'request attachments list the request they belong to');
+select ok(not habitta_internal.data_export_columns('presupuestos_versiones') @> '[{"name": "request_id"}]'::jsonb
+  and not habitta_internal.data_export_columns('aplicaciones_credito') @> '[{"name": "request_id"}]'::jsonb,
+  'request_id stays withheld where it is an idempotency key');
+select is(habitta_internal.data_export_label('b2000000-0000-4000-8000-00000000000a', 'request',
+  'b9000000-0000-4000-8000-00000000000a') like '% · Filtración en el lobby', true,
+  'the workbook names the request by its number and subject');
+select is(habitta_internal.data_export_label('b2000000-0000-4000-8000-00000000000a', 'request',
+  'b9000000-0000-4000-8000-00000000000b'), null, 'a request of condominium B never resolves in A');
 
 select is((select count(*) from bdr_rows r, jsonb_object_keys(r.row_data) k
            where k in ('storage_key', 'object_key', 'idempotency_key', 'url', 'support_url')
