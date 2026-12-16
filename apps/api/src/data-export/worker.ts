@@ -185,24 +185,63 @@ const uniqueHeadings = (columns: ViewColumn[]) => {
   });
 };
 
-// An orphan is forgotten only after R2 confirms the deletion; a failure leaves it queued (with
-// the error) for a later attempt. Deleting a key that is already gone succeeds, so a retry after
-// an unanswered confirmation is harmless.
+// R2 appends its numeric error code to the binding's message ("... (10024)"). NoSuchUpload
+// (10024) means the multipart upload no longer exists: it was completed, aborted or expired, so
+// nothing can complete it any more. Any other failure leaves its state unknown.
+const NO_SUCH_UPLOAD = /\(10024\)\s*$/;
+const uploadIsGone = (error: unknown) =>
+  error instanceof Error && NO_SUCH_UPLOAD.test(error.message);
+
+/**
+ * Deletes an orphan object and settles its reference. The reference (and its upload id) is
+ * forgotten only when R2 confirms both that the multipart upload can no longer be completed and
+ * that the key is gone:
+ *  - abort() resolved (the upload is aborted) or failed with NoSuchUpload (already completed,
+ *    aborted or expired): an expired run of the export can no longer complete it, so a delete
+ *    followed by a head() that finds nothing is final;
+ *  - abort() failed in any other way (transient or unknown): the upload may still be live and a
+ *    run whose lease expired could complete it after our delete. The key is deleted anyway (an
+ *    object that was already completed goes), but the reference stays queued, with its upload
+ *    id, as abort_unconfirmed, and the whole sequence is retried later.
+ * Keys of valid exports are never leased (data_export_take_orphans) and the settle RPC refuses
+ * to forget them. Every step is idempotent, so a retry or a concurrent cleanup is harmless.
+ */
 export async function cleanupObject(env: NotificationBindings, item: Cleanup) {
-  try {
-    if (item.upload_id)
-      await env.PAYMENT_PROOFS.resumeMultipartUpload(item.object_key, item.upload_id)
-        .abort()
-        .catch(() => undefined); // already completed or aborted: the delete below decides
-    await env.PAYMENT_PROOFS.delete(item.object_key);
-  } catch (error) {
-    console.error('data_export_cleanup_failed', { cause: describeError(error) });
+  const unsettled = async (
+    code: 'abort_unconfirmed' | 'delete_failed' | 'object_still_present',
+  ) => {
     await serviceRpc(env, 'service_settle_data_export_orphan_v1', {
       p_object_key: item.object_key,
       p_deleted: false,
-      p_error: 'delete_failed',
+      p_error: code,
     }).catch(() => undefined);
     return false;
+  };
+
+  let uploadClosed = true;
+  if (item.upload_id) {
+    try {
+      await env.PAYMENT_PROOFS.resumeMultipartUpload(item.object_key, item.upload_id).abort();
+    } catch (error) {
+      if (!uploadIsGone(error)) {
+        uploadClosed = false;
+        console.error('data_export_cleanup_abort_unconfirmed', { cause: describeError(error) });
+      }
+    }
+  }
+  try {
+    await env.PAYMENT_PROOFS.delete(item.object_key);
+  } catch (error) {
+    console.error('data_export_cleanup_failed', { cause: describeError(error) });
+    return unsettled(uploadClosed ? 'delete_failed' : 'abort_unconfirmed');
+  }
+  if (!uploadClosed) return unsettled('abort_unconfirmed');
+  try {
+    if ((await env.PAYMENT_PROOFS.head(item.object_key)) !== null)
+      return unsettled('object_still_present');
+  } catch (error) {
+    console.error('data_export_cleanup_failed', { cause: describeError(error) });
+    return unsettled('delete_failed');
   }
   await serviceRpc(env, 'service_settle_data_export_orphan_v1', {
     p_object_key: item.object_key,

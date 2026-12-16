@@ -1,4 +1,5 @@
-// Regression tests for the export lifecycle defects of PR #655 (Codex mem_Vuwrc2UbmHVf):
+// Regression tests for the export lifecycle defects of PR #655 (Codex mem_Vuwrc2UbmHVf and
+// mem_1JVVJTBTJFNn):
 //   1. an export never finishes without the tabular data it was asked for (Excel limit);
 //   2. every R2 object stays traceable until its deletion is confirmed.
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -198,6 +199,7 @@ function lifecycleBucket(events: Event[], options: { deleteFails?: boolean } = {
       if (options.deleteFails) throw new Error('r2 unavailable');
       events.push(`delete ${key}`);
     },
+    head: async () => null,
   };
 }
 function lifecycleDatabase(events: Event[], completion: 'ok' | 'error' | 'network' = 'ok') {
@@ -314,5 +316,277 @@ describe('R2 object lifecycle', () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     await runDataExports({ ...env, PAYMENT_PROOFS: lifecycleBucket(events) } as never);
     expect(events).toEqual(['delete k1', 'delete k2']);
+  });
+});
+
+// ---- Orphan cleanup against a model of R2 multipart semantics (Codex mem_1JVVJTBTJFNn) -------
+// The model follows the documented guarantees: abort() resolves only once the upload is aborted;
+// any operation on an upload that no longer exists (completed, aborted, expired) fails with a
+// message ending in "(10024)" (NoSuchUpload); complete() writes the object; delete() is strongly
+// consistent and deleting a missing key succeeds. Local workerd (Miniflare R2) instead resolves
+// abort() on an upload that was already completed or aborted; `closedAbort: 'resolves'` models
+// that, and both behaviours must lead to the same outcome.
+type UploadState = 'active' | 'completed' | 'aborted';
+const NO_SUCH_UPLOAD = 'Multipart upload does not exist or was aborted. (10024)';
+function r2Model(closedAbort: 'no_such_upload' | 'resolves' = 'no_such_upload') {
+  const uploads = new Map<string, { key: string; state: UploadState }>();
+  const objects = new Set<string>();
+  const faults = { abort: [] as unknown[], delete: [] as unknown[], head: [] as unknown[] };
+  const calls: string[] = [];
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+  const handle = (key: string, uploadId: string) => ({
+    abort: async () => {
+      calls.push(`abort ${uploadId}`);
+      await tick();
+      if (faults.abort.length) throw faults.abort.shift();
+      const upload = uploads.get(uploadId);
+      if (upload && upload.key === key && upload.state === 'active') upload.state = 'aborted';
+      else if (!upload || closedAbort === 'no_such_upload')
+        throw new Error(`abortMultipartUpload: ${NO_SUCH_UPLOAD}`);
+    },
+    complete: async () => {
+      calls.push(`complete ${uploadId}`);
+      await tick();
+      const upload = uploads.get(uploadId);
+      if (!upload || upload.state !== 'active')
+        throw new Error(`completeMultipartUpload: ${NO_SUCH_UPLOAD}`);
+      upload.state = 'completed';
+      objects.add(key);
+    },
+  });
+  const bucket = {
+    resumeMultipartUpload: (key: string, uploadId: string) => handle(key, uploadId),
+    delete: async (key: string) => {
+      calls.push(`delete ${key}`);
+      await tick();
+      if (faults.delete.length) throw faults.delete.shift();
+      objects.delete(key);
+    },
+    head: async (key: string) => {
+      calls.push(`head ${key}`);
+      await tick();
+      if (faults.head.length) throw faults.head.shift();
+      return objects.has(key) ? { key } : null;
+    },
+  };
+  return {
+    bucket,
+    uploads,
+    objects,
+    faults,
+    calls,
+    /** An upload begun by an export attempt (state as given). */
+    begin(key: string, uploadId: string, state: UploadState = 'active') {
+      uploads.set(uploadId, { key, state });
+      if (state === 'completed') objects.add(key);
+      return handle(key, uploadId);
+    },
+  };
+}
+/** The orphan queue as the settle RPC keeps it: a reference goes only with p_deleted = true. */
+function orphanQueue(items: Array<{ object_key: string; upload_id: string | null }>) {
+  const queue = new Map(
+    items.map((item) => [item.object_key, { ...item, last_error: null as string | null }]),
+  );
+  const settles: Array<Record<string, unknown>> = [];
+  const validExports = new Set<string>();
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string, init: RequestInit) => {
+      const name = String(url).split('/rpc/')[1]!;
+      const body = JSON.parse(String(init.body ?? '{}')) as Record<string, unknown>;
+      if (name !== 'service_settle_data_export_orphan_v1')
+        return new Response(null, { status: 204 });
+      settles.push(body);
+      const key = String(body.p_object_key);
+      if (validExports.has(key))
+        return Response.json(
+          { code: '55000', message: 'object belongs to a valid export' },
+          { status: 400 },
+        );
+      if (body.p_deleted === true) return Response.json(queue.delete(key));
+      const row = queue.get(key);
+      if (row) row.last_error = String(body.p_error);
+      return Response.json(false);
+    }),
+  );
+  return { queue, settles, validExports };
+}
+
+describe('orphan cleanup confirms the multipart upload is closed (mem_1JVVJTBTJFNn)', () => {
+  const key = 'exports/c/j/a-1.zip';
+  const item = { object_key: key, upload_id: 'u1' };
+  const bindings = (bucket: unknown) => ({ ...env, PAYMENT_PROOFS: bucket }) as never;
+  const transient = new Error('abortMultipartUpload: We encountered an internal error. (10001)');
+
+  it.each([
+    ['an R2 internal error', transient],
+    ['a network failure', new TypeError('Network connection lost.')],
+    ['an error without an R2 code', new Error('abortMultipartUpload: something went wrong')],
+    ['a non-Error rejection', 'boom'],
+  ])('abort() failing with %s keeps the reference even if delete() succeeds', async (_, fault) => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const r2 = r2Model();
+    r2.begin(key, 'u1', 'active');
+    r2.faults.abort.push(fault);
+    const db = orphanQueue([item]);
+    expect(await cleanupObject(bindings(r2.bucket), item)).toBe(false);
+    expect(r2.calls).toEqual(['abort u1', `delete ${key}`]);
+    expect(db.settles).toEqual([
+      { p_object_key: key, p_deleted: false, p_error: 'abort_unconfirmed' },
+    ]);
+    // The reference and its upload id stay queued for a later attempt.
+    expect(db.queue.get(key)).toMatchObject({ upload_id: 'u1', last_error: 'abort_unconfirmed' });
+  });
+
+  it('abort() and delete() both failing keeps the reference as abort_unconfirmed', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const r2 = r2Model();
+    r2.begin(key, 'u1', 'active');
+    r2.faults.abort.push(transient);
+    r2.faults.delete.push(new Error('delete: internal error (10001)'));
+    const db = orphanQueue([item]);
+    expect(await cleanupObject(bindings(r2.bucket), item)).toBe(false);
+    expect(db.queue.get(key)).toMatchObject({ upload_id: 'u1', last_error: 'abort_unconfirmed' });
+  });
+
+  it('an expired run that completes after an unconfirmed cleanup is caught by the retry', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const r2 = r2Model();
+    const staleRun = r2.begin(key, 'u1', 'active');
+    r2.faults.abort.push(transient);
+    const db = orphanQueue([item]);
+    // First pass: abort unknown, delete succeeds, reference kept.
+    expect(await cleanupObject(bindings(r2.bucket), item)).toBe(false);
+    expect(r2.objects.has(key)).toBe(false);
+    // The run whose lease expired was still alive and completes its upload afterwards.
+    await staleRun.complete();
+    expect(r2.objects.has(key)).toBe(true);
+    // Retry (the queue leases the same reference again, with its upload id).
+    const retry = db.queue.get(key)!;
+    expect(retry.upload_id).toBe('u1');
+    expect(await cleanupObject(bindings(r2.bucket), retry)).toBe(true);
+    expect(r2.objects.has(key)).toBe(false);
+    expect(db.queue.has(key)).toBe(false);
+    expect(db.settles.at(-1)).toEqual({ p_object_key: key, p_deleted: true });
+  });
+
+  it('a confirmed abort stops an expired run from completing the object later', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const r2 = r2Model();
+    const staleRun = r2.begin(key, 'u1', 'active');
+    const db = orphanQueue([item]);
+    expect(await cleanupObject(bindings(r2.bucket), item)).toBe(true);
+    expect(r2.calls).toEqual(['abort u1', `delete ${key}`, `head ${key}`]);
+    expect(r2.uploads.get('u1')?.state).toBe('aborted');
+    await expect(staleRun.complete()).rejects.toThrow('(10024)');
+    expect(r2.objects.has(key)).toBe(false);
+    expect(db.queue.has(key)).toBe(false);
+  });
+
+  it.each([
+    ['completed', 'no_such_upload'],
+    ['aborted', 'no_such_upload'],
+    ['completed', 'resolves'],
+    ['aborted', 'resolves'],
+  ] as const)(
+    'an upload already %s (abort %s) is deleted and settled',
+    async (state, closedAbort) => {
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const r2 = r2Model(closedAbort);
+      r2.begin(key, 'u1', state);
+      const db = orphanQueue([item]);
+      expect(await cleanupObject(bindings(r2.bucket), item)).toBe(true);
+      expect(r2.objects.has(key)).toBe(false);
+      expect(db.settles).toEqual([{ p_object_key: key, p_deleted: true }]);
+      expect(console.error).not.toHaveBeenCalled();
+    },
+  );
+
+  it('an upload id R2 no longer knows (expired) counts as closed', async () => {
+    const r2 = r2Model();
+    const db = orphanQueue([item]);
+    expect(await cleanupObject(bindings(r2.bucket), item)).toBe(true);
+    expect(db.queue.has(key)).toBe(false);
+  });
+
+  it('a key recorded before its upload existed is deleted without an abort', async () => {
+    const r2 = r2Model();
+    const pending = { object_key: key, upload_id: null };
+    const db = orphanQueue([pending]);
+    expect(await cleanupObject(bindings(r2.bucket), pending)).toBe(true);
+    expect(r2.calls).toEqual([`delete ${key}`, `head ${key}`]);
+    expect(db.queue.has(key)).toBe(false);
+  });
+
+  it('a failed delete after a confirmed abort keeps the reference as delete_failed', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const r2 = r2Model();
+    r2.begin(key, 'u1', 'completed');
+    r2.faults.delete.push(new Error('delete: internal error (10001)'));
+    const db = orphanQueue([item]);
+    expect(await cleanupObject(bindings(r2.bucket), item)).toBe(false);
+    expect(r2.objects.has(key)).toBe(true);
+    expect(db.queue.get(key)).toMatchObject({ upload_id: 'u1', last_error: 'delete_failed' });
+  });
+
+  it('an object still present after the delete, or an unanswered check, is not forgotten', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const r2 = r2Model();
+    r2.begin(key, 'u1', 'completed');
+    const db = orphanQueue([item]);
+    const recreating = {
+      ...r2.bucket,
+      delete: async () => undefined, // R2 answers but the object is there again (a racing write)
+    };
+    expect(await cleanupObject(bindings(recreating), item)).toBe(false);
+    expect(db.queue.get(key)).toMatchObject({ last_error: 'object_still_present' });
+    r2.faults.head.push(new TypeError('Network connection lost.'));
+    expect(await cleanupObject(bindings(r2.bucket), item)).toBe(false);
+    expect(db.queue.get(key)).toMatchObject({ last_error: 'delete_failed' });
+    expect(await cleanupObject(bindings(r2.bucket), item)).toBe(true);
+    expect(db.queue.has(key)).toBe(false);
+  });
+
+  it.each(['no_such_upload', 'resolves'] as const)(
+    'concurrent cleanups and a racing expired run leave no object nor completable upload (%s)',
+    async (closedAbort) => {
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      for (let round = 0; round < 25; round++) {
+        const r2 = r2Model(closedAbort);
+        const staleRun = r2.begin(key, 'u1', 'active');
+        const db = orphanQueue([item]);
+        const order = [
+          () => cleanupObject(bindings(r2.bucket), item),
+          () => cleanupObject(bindings(r2.bucket), item),
+          () =>
+            staleRun.complete().then(
+              () => 'completed',
+              () => 'rejected',
+            ),
+        ];
+        // Different interleavings: start the racers in a rotating order.
+        const rotated = [...order.slice(round % 3), ...order.slice(0, round % 3)];
+        const results = await Promise.all(rotated.map((start) => start()));
+        const cleanups = results.filter((result) => typeof result === 'boolean');
+        // Every cleanup that reported success found the upload closed and the key gone.
+        expect(cleanups.every((result) => result === true)).toBe(true);
+        expect(r2.uploads.get('u1')?.state).not.toBe('active');
+        // A completion that won the race before the abort was then deleted; otherwise it failed.
+        expect(r2.objects.has(key)).toBe(false);
+        await expect(staleRun.complete()).rejects.toThrow('(10024)');
+        expect(db.queue.has(key)).toBe(false);
+      }
+    },
+  );
+
+  it('the key of a valid export is never reported as forgotten', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const r2 = r2Model();
+    r2.begin(key, 'u1', 'completed');
+    const db = orphanQueue([item]);
+    db.validExports.add(key);
+    await expect(cleanupObject(bindings(r2.bucket), item)).rejects.toThrow();
+    expect(db.queue.has(key)).toBe(true);
   });
 });
