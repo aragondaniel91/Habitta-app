@@ -2,37 +2,9 @@ import { createHash } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { csvLine, neutralizeFormula, uniqueSheetName } from './format';
 import { buildExportPackage, runDataExports, type ClaimedJob } from './worker';
-import { Sha256, ZipStreamWriter, crc32, safeZipComponent } from './zip-stream';
+import { Sha256, ZipStreamWriter, safeZipComponent } from './zip-stream';
+import { readXlsxSheets, readZip } from '../documents/zip-reader.test-helper';
 import type { NotificationBindings } from '../notifications/types';
-
-// Minimal reader for the archives ZipStreamWriter produces: walks the central directory, checks
-// every local header against it and every CRC against the stored bytes.
-function readZip(bytes: Uint8Array) {
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const end = bytes.length - 22;
-  expect(view.getUint32(end, true)).toBe(0x06054b50);
-  const count = view.getUint16(end + 10, true);
-  const size = view.getUint32(end + 12, true);
-  let cursor = view.getUint32(end + 16, true);
-  expect(cursor + size).toBe(end);
-  const entries = new Map<string, Uint8Array>();
-  const decoder = new TextDecoder();
-  for (let index = 0; index < count; index += 1) {
-    expect(view.getUint32(cursor, true)).toBe(0x02014b50);
-    const crc = view.getUint32(cursor + 16, true);
-    const length = view.getUint32(cursor + 20, true);
-    const nameLength = view.getUint16(cursor + 28, true);
-    const local = view.getUint32(cursor + 42, true);
-    const name = decoder.decode(bytes.subarray(cursor + 46, cursor + 46 + nameLength));
-    expect(view.getUint32(local, true)).toBe(0x04034b50);
-    const localName = view.getUint16(local + 26, true);
-    const data = bytes.subarray(local + 30 + localName, local + 30 + localName + length);
-    expect(crc32(data)).toBe(crc);
-    entries.set(name, data);
-    cursor += 46 + nameLength;
-  }
-  return entries;
-}
 
 const text = (bytes: Uint8Array | undefined) => new TextDecoder().decode(bytes);
 const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
@@ -84,6 +56,7 @@ const pages: Record<string, unknown[]> = {
         payer_name: '=HYPERLINK("http://evil.invalid","pagar")',
         payment_date: '2026-11-30',
         reference: '-12',
+        details: { canal: 'móvil', lote: [1, 2] },
       },
       f: null,
     },
@@ -123,6 +96,7 @@ const columns: Record<string, unknown> = {
       { name: 'payer_name', type: 'text' },
       { name: 'payment_date', type: 'date' },
       { name: 'reference', type: 'text' },
+      { name: 'details', type: 'jsonb' },
     ],
   },
   comprobantes_pago: {
@@ -228,8 +202,16 @@ describe('condominium data export package', () => {
     expect(csv).toContain(`"'@SUM(A1)"`);
     expect(csv).toContain(`"'-12"`); // a reference is text, even when it looks numeric
     expect(csv).toContain('"-0.10"'); // an amount is a number, even when negative
-    const sheet = text(entries.get('Residencias-Avila-datos.xlsx'));
-    expect(sheet).not.toMatch(/<f>/);
+    // In Excel a text cell is never a formula; quotePrefix keeps it text even after an edit.
+    const { sheets, styles } = readXlsxSheets(entries.get('Residencias-Avila-datos.xlsx')!);
+    const xml = [...sheets.values()].join('');
+    expect(xml).not.toMatch(/<f>/);
+    expect(xml).toContain('=HYPERLINK(&quot;http://evil.invalid&quot;,&quot;pagar&quot;)');
+    expect(styles).toContain('quotePrefix="1"');
+    // JSON columns stay JSON text in both formats, never "[object Object]".
+    expect(xml).toContain('{&quot;canal&quot;:&quot;móvil&quot;,&quot;lote&quot;:[1,2]}');
+    expect(xml).not.toContain('[object Object]');
+    expect(csv).toContain('"{""canal"":""móvil"",""lote"":[1,2]}"');
   });
 
   it('never lets a stored file name escape its folder', async () => {

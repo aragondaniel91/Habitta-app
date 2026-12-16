@@ -14,7 +14,8 @@ describe('HAB-297 Reports responsive parity', () => {
     expect(pageSource).toContain("import { PageHeader } from '../components/PageHeader'");
     expect(pageSource).toContain('title="Reportes y análisis"');
     expect(pageSource).toContain('aria-label="Período del reporte"');
-    expect(pageSource).toContain('Exportar CSV');
+    expect(pageSource).toContain('<DocumentExport');
+    expect(pageSource).toContain("formats={['pdf', 'xlsx', 'csv']}");
     expect(cssSource).not.toContain('.reports-overview');
   });
 

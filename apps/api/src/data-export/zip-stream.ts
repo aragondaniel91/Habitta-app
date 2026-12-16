@@ -1,13 +1,13 @@
-// Streaming ZIP writer ("store" entries, no compression) for Workers. Each entry is added whole,
-// so its CRC and size are known before the local header is written: no data descriptors, which
-// keeps the archive readable by Windows Explorer and macOS Archive Utility alike.
+// Streaming ZIP writer for Workers. Each entry is added whole -- stored as is, or already deflated
+// by documents/deflate.ts -- so its CRC and sizes are known before the local header is written: no
+// data descriptors, which keeps the archive readable by Windows Explorer and macOS Archive Utility.
 //
 // The writer never holds the archive in memory: it hands every chunk to a sink (R2 multipart
 // upload in production, an array in tests) and keeps only the central directory.
 
 const encoder = new TextEncoder();
 
-const CRC_TABLE = (() => {
+export const CRC_TABLE = (() => {
   const table = new Uint32Array(256);
   for (let n = 0; n < 256; n += 1) {
     let c = n;
@@ -72,7 +72,23 @@ const dosDateTime = (date: Date) => {
   };
 };
 
-type CentralEntry = { name: Uint8Array; crc: number; size: number; offset: number };
+type CentralEntry = {
+  name: Uint8Array;
+  crc: number;
+  size: number;
+  compressedSize: number;
+  method: 0 | 8;
+  offset: number;
+};
+
+/** Entry data whose CRC and sizes are final (see documents/deflate.ts). */
+export type PreparedZipEntry = {
+  method: 0 | 8;
+  crc: number;
+  size: number;
+  compressedSize: number;
+  chunks: Uint8Array[];
+};
 
 export class ZipStreamWriter {
   private readonly entries: CentralEntry[] = [];
@@ -96,34 +112,54 @@ export class ZipStreamWriter {
   }
 
   async add(path: string, contents: Uint8Array | string) {
+    const data = typeof contents === 'string' ? encoder.encode(contents) : contents;
+    await this.addPrepared(path, {
+      method: 0,
+      crc: crc32(data),
+      size: data.length,
+      compressedSize: data.length,
+      chunks: [data],
+    });
+  }
+
+  /** Adds an entry whose data was prepared (and possibly deflated) beforehand. */
+  async addPrepared(path: string, entry: PreparedZipEntry) {
     if (!path || path.startsWith('/') || path.split('/').some((part) => part === '..' || !part))
       throw new Error('unsafe_zip_path');
     if (this.names.has(path)) throw new Error('duplicate_zip_path');
     if (this.entries.length >= MAX_ZIP_ENTRIES) throw new Error('zip_too_many_entries');
-    const data = typeof contents === 'string' ? encoder.encode(contents) : contents;
     const name = encoder.encode(path);
-    if (this.offset + data.length + 2 * name.length + 200 > MAX_ZIP_BYTES)
+    if (
+      entry.size > MAX_ZIP_BYTES ||
+      this.offset + entry.compressedSize + 2 * name.length + 200 > MAX_ZIP_BYTES
+    )
       throw new Error('zip_too_large');
-    const crc = crc32(data);
     const header = concat([
       u32(0x04034b50),
       u16(20),
       u16(0x0800), // UTF-8 names
-      u16(0), // stored
+      u16(entry.method),
       u16(this.stamp.time),
       u16(this.stamp.date),
-      u32(crc),
-      u32(data.length),
-      u32(data.length),
+      u32(entry.crc),
+      u32(entry.compressedSize),
+      u32(entry.size),
       u16(name.length),
       u16(0),
       name,
     ]);
-    this.entries.push({ name, crc, size: data.length, offset: this.offset });
+    this.entries.push({
+      name,
+      crc: entry.crc,
+      size: entry.size,
+      compressedSize: entry.compressedSize,
+      method: entry.method,
+      offset: this.offset,
+    });
     this.names.add(path);
     await this.sink(header);
-    if (data.length) await this.sink(data);
-    this.offset += header.length + data.length;
+    for (const chunk of entry.chunks) if (chunk.length) await this.sink(chunk);
+    this.offset += header.length + entry.compressedSize;
   }
 
   async finish() {
@@ -134,11 +170,11 @@ export class ZipStreamWriter {
           u16(20),
           u16(20),
           u16(0x0800),
-          u16(0),
+          u16(entry.method),
           u16(this.stamp.time),
           u16(this.stamp.date),
           u32(entry.crc),
-          u32(entry.size),
+          u32(entry.compressedSize),
           u32(entry.size),
           u16(entry.name.length),
           u16(0),

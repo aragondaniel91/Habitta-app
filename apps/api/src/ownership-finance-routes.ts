@@ -2,6 +2,8 @@ import { Hono } from 'hono';
 import type { Context } from 'hono';
 import { z } from 'zod';
 import { uuidSchema } from '@habitta/validation';
+import { accountStatementSpec, type AccountStatementData } from './documents/financial-specs';
+import { documentResponse, parseDocumentFormat } from './documents/render';
 import type { NotificationBindings } from './notifications/types';
 
 type Variables = { token: string; userId: string };
@@ -210,6 +212,45 @@ ownershipFinanceRoutes.post('/:id/units/:unitId/ownership-transfers', async (c) 
     transfer_notes: body.notes ?? null,
   });
   return jsonResponse(c, response, 201);
+});
+
+// The same statement as a document (PDF, Excel or CSV), from the same RPC and the caller's token:
+// whoever cannot read the statement cannot download it either.
+ownershipFinanceRoutes.get('/:id/units/:unitId/account-statement/export', async (c) => {
+  const format = parseDocumentFormat(c.req.query('format'));
+  if (!format) return c.json({ error: 'invalid_format' }, 400);
+  const condominiumId = uuidSchema.parse(c.req.param('id'));
+  const unitId = uuidSchema.parse(c.req.param('unitId'));
+  const parsed = statementQuerySchema.safeParse({
+    from: c.req.query('from'),
+    to: c.req.query('to'),
+  });
+  if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
+  const response = await rpc(c, 'get_unit_account_statement', {
+    target: condominiumId,
+    target_unit: unitId,
+    ...(parsed.data.from ? { period_from: parsed.data.from } : {}),
+    ...(parsed.data.to ? { period_to: parsed.data.to } : {}),
+  });
+  const payload = await response.json().catch(() => null);
+  if (!response.ok) {
+    const failure = payload as { code?: string; message?: string } | null;
+    if (
+      response.status === 401 ||
+      response.status === 403 ||
+      failure?.code === '42501' ||
+      failure?.message === 'permission denied'
+    )
+      return c.json({ error: 'statement_forbidden' }, 403);
+    return c.json(
+      { error: response.status >= 500 ? 'statement_unavailable' : 'statement_request_failed' },
+      response.status >= 500 ? 502 : 400,
+    );
+  }
+  return documentResponse(
+    accountStatementSpec(payload as AccountStatementData, new Date()),
+    format,
+  );
 });
 
 ownershipFinanceRoutes.get('/:id/units/:unitId/account-statement', async (c) => {

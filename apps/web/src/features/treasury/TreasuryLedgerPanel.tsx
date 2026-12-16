@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
-import { Badge, Button, Field, Select, Skeleton } from '../../components/ui';
+import { DocumentExport } from '../../components/DocumentExport';
+import { Badge, Field, Select, Skeleton } from '../../components/ui';
 import {
   DataTable,
   DataToolbar,
@@ -9,7 +10,7 @@ import {
   KpiCard,
   KpiGrid,
 } from '../../components/WorkspaceUi';
-import { apiBaseUrl, apiRequest } from '../../lib/api';
+import { apiRequest } from '../../lib/api';
 import '../../receivables-portfolio.css';
 import { formatTreasuryAmount, formatTreasuryDate } from './types';
 import type { TreasuryAccount, TreasuryReconciliation } from './types';
@@ -71,7 +72,6 @@ export function TreasuryLedgerPanel({ condominiumId, session, accounts, reconcil
   const [ledger, setLedger] = useState<Ledger | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const [downloading, setDownloading] = useState('');
 
   const query = `from=${from}&to=${to}`;
   const path = `/v1/condominiums/${condominiumId}/treasury/accounts/${accountId}/ledger`;
@@ -105,29 +105,6 @@ export function TreasuryLedgerPanel({ condominiumId, session, accounts, reconcil
         .sort((left, right) => right.period_end.localeCompare(left.period_end)),
     [accountId, reconciliations],
   );
-
-  const download = async (format: 'csv' | 'xlsx') => {
-    setDownloading(format);
-    setError('');
-    try {
-      const response = await fetch(`${apiBaseUrl}${path}.${format}?${query}`, {
-        headers: { Authorization: `Bearer ${session.access_token}` },
-      });
-      if (!response.ok) throw new Error('No se pudo generar el archivo.');
-      const url = URL.createObjectURL(await response.blob());
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `libro-auxiliar-${from}-${to}.${format}`;
-      link.click();
-      URL.revokeObjectURL(url);
-    } catch (requestError) {
-      setError(
-        requestError instanceof Error ? requestError.message : 'No se pudo generar el archivo.',
-      );
-    } finally {
-      setDownloading('');
-    }
-  };
 
   if (!accounts.length) {
     return (
@@ -171,22 +148,14 @@ export function TreasuryLedgerPanel({ condominiumId, session, accounts, reconcil
             />
           </Field>
           <span className="ux-data-table__actions">
-            <Button
-              disabled={!ledger || Boolean(downloading)}
-              onClick={() => void download('csv')}
-              size="sm"
-              variant="secondary"
-            >
-              {downloading === 'csv' ? 'Generando…' : 'Exportar CSV'}
-            </Button>
-            <Button
-              disabled={!ledger || Boolean(downloading)}
-              onClick={() => void download('xlsx')}
-              size="sm"
-              variant="secondary"
-            >
-              {downloading === 'xlsx' ? 'Generando…' : 'Exportar XLSX'}
-            </Button>
+            <DocumentExport
+              disabled={!ledger}
+              fallbackName={`libro-auxiliar-${from}-${to}`}
+              formats={['pdf', 'xlsx', 'csv']}
+              label="Exportar libro"
+              path={(format) => `${path}/export?format=${format}&${query}`}
+              session={session}
+            />
           </span>
         </DataToolbar>
         {error ? (

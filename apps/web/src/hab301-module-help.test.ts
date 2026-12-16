@@ -27,7 +27,7 @@ describe('HAB-301 contextual help coverage', () => {
     expect(MODULE_HELP.treasury.steps.join(' ')).toContain('Registrar movimiento');
     expect(MODULE_HELP.expenses.steps.join(' ')).toContain('Registrar gasto');
     expect(MODULE_HELP.budgets.steps.join(' ')).toContain('Enviar a aprobación');
-    expect(MODULE_HELP.reports.steps.join(' ')).toContain('Exportar CSV');
+    expect(MODULE_HELP.reports.steps.join(' ')).toContain('Reporte financiero pulsa PDF, Excel o CSV');
     expect(MODULE_HELP.community.steps.join(' ')).toContain('Completar directorio');
     expect(MODULE_HELP.documents.steps.join(' ')).toContain('Nuevo documento');
     expect(MODULE_HELP.governance.steps.join(' ')).toContain('Crear propuesta');

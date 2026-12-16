@@ -1,28 +1,20 @@
 import { app } from './security-entry';
-import { consumeIntegrationQueue, enqueuePendingIntegrationEvents } from './integrations/worker';
+import { consumeIntegrationQueue } from './integrations/worker';
 import type {
   IntegrationBindings,
   IntegrationQueueMessage,
   WorkerQueueMessage,
 } from './integrations/types';
-import { consumeNotificationQueue, runScheduled } from './notifications/worker';
+import { consumeNotificationQueue } from './notifications/worker';
 import type { NotificationQueueMessage } from './notifications/types';
-import { runPaymentProofRetentionCleanup } from './payment-proof-retention';
-import { runDataExports } from './data-export/worker';
+import { runScheduledJobs } from './scheduled-jobs';
 
 const isIntegrationQueue = (queue: string) => queue.includes('integrations');
 
 export default {
   fetch: app.fetch,
   async scheduled(_controller, env, ctx) {
-    ctx.waitUntil(
-      Promise.all([
-        runScheduled(env),
-        enqueuePendingIntegrationEvents(env),
-        runPaymentProofRetentionCleanup(env),
-        runDataExports(env),
-      ]),
-    );
+    ctx.waitUntil(runScheduledJobs(env));
   },
   async queue(batch, env) {
     if (isIntegrationQueue(batch.queue)) {

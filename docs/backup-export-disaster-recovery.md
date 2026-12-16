@@ -117,7 +117,7 @@ Cambiar la retención en Super Admin no cambia la regla de R2. La comprobación 
 - **Nada interno.**
   - Las columnas de ubicación en almacenamiento, de idempotencia y las que parecen credenciales se excluyen en SQL, y la prueba pgTAP lo verifica en todos los conjuntos.
   - Los identificadores (UUID) se conservan, porque son las relaciones entre hojas.
-- **Fórmulas.** Un texto que empieza por `=`, `+`, `-`, `@`, tabulador o retorno lleva un apóstrofo delante en el CSV y en el XLSX. Los importes negativos siguen siendo números.
+- **Fórmulas.** Un texto que empieza por `=`, `+`, `-`, `@`, tabulador o retorno lleva un apóstrofo delante en el CSV; en el XLSX es una celda de texto con `quotePrefix`, que Excel mantiene como texto incluso al editarla. Los importes negativos siguen siendo números.
 - **Rutas del ZIP.** Los nombres de archivo del cliente se reducen a un componente seguro: sin `..`, `/`, `\`, unidades ni caracteres de control.
 - **Descargas privadas.** No hay URL pública ni firmada. La descarga pasa por el Worker con la sesión del usuario. La base de datos la autoriza y la audita, y verifica el condominio, el prefijo del objeto y el tamaño. La respuesta es `private, no-store`.
 - **Generación asíncrona:**

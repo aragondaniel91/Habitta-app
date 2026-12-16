@@ -51,7 +51,7 @@ Consejos para leerlo:
 
 - Cada registro tiene un **ID**. Una columna como «ID unidad» indica a qué unidad pertenece ese pago o esa cuota (búscalo en la hoja *Unidades*).
 - Los importes van con todos sus decimales y con su moneda. Nunca se suman monedas distintas.
-- Si un texto empieza por `=`, `+`, `-` o `@`, verás un apóstrofo delante. Es una protección para que Excel no lo ejecute como fórmula.
+- Si un texto empieza por `=`, `+`, `-` o `@`, en los CSV verás un apóstrofo delante; en Excel se guarda como texto. Es una protección para que la hoja de cálculo no lo ejecute como fórmula.
 
 ## Exportación programada
 

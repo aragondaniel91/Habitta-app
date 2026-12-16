@@ -9,9 +9,10 @@ import {
   ReportsIcon,
   UnitsIcon,
 } from '../components/icons';
+import { DocumentExport } from '../components/DocumentExport';
 import { Badge, Button, EmptyState, InfoHint, Select, Skeleton, Surface } from '../components/ui';
 import { PageHeader } from '../components/PageHeader';
-import { apiBaseUrl, apiRequest } from '../lib/api';
+import { apiRequest } from '../lib/api';
 import {
   buildMonthlyFinancialSeries,
   formatDashboardAmount,
@@ -331,7 +332,6 @@ export function ReportsPage({ condominiumId, condominiumName, session }: Props) 
   const [error, setError] = useState('');
   const [selectedCurrency, setSelectedCurrency] = useState('');
   const [period, setPeriod] = useState<ReportPeriod>(6);
-  const [exportingXlsx, setExportingXlsx] = useState(false);
 
   // A response belongs to the condominium that started it, not to the access token in effect at
   // that time. A Supabase session token refresh keeps the same tenant and must not be treated as
@@ -459,35 +459,6 @@ export function ReportsPage({ condominiumId, condominiumName, session }: Props) 
     download('unidades', createUnitReportCsv(report.units, selectedCurrency));
   };
 
-  const exportXlsx = async () => {
-    if (exportingXlsx) return;
-    setExportingXlsx(true);
-    try {
-      const response = await fetch(
-        `${apiBaseUrl}/v1/condominiums/${condominiumId}/reports/financial.xlsx?months=${period}`,
-        { headers: { Authorization: `Bearer ${session.access_token}` } },
-      );
-      if (!response.ok) throw new Error('No se pudo preparar el archivo de Excel.');
-      const blob = await response.blob();
-      const downloaded = document.createElement('a');
-      const objectUrl = URL.createObjectURL(blob);
-      downloaded.href = objectUrl;
-      downloaded.download = `${condominiumName.replace(/[^\w.-]+/g, '_') || 'reporte-financiero'}-${period}m.xlsx`;
-      document.body.append(downloaded);
-      downloaded.click();
-      downloaded.remove();
-      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 0);
-    } catch (requestError) {
-      setError(
-        requestError instanceof Error
-          ? requestError.message
-          : 'No se pudo descargar el archivo de Excel.',
-      );
-    } finally {
-      setExportingXlsx(false);
-    }
-  };
-
   if (loading && !data) return <ReportsLoading />;
 
   if (error && !data) {
@@ -533,17 +504,15 @@ export function ReportsPage({ condominiumId, condominiumName, session }: Props) 
               <option value={6}>Últimos 6 meses</option>
               <option value={12}>Últimos 12 meses</option>
             </Select>
-            <Button onClick={exportCsv} size="sm">
-              Exportar CSV
-            </Button>
-            <Button
-              disabled={exportingXlsx}
-              onClick={() => void exportXlsx()}
-              size="sm"
-              variant="secondary"
-            >
-              {exportingXlsx ? 'Preparando Excel…' : 'Descargar Excel'}
-            </Button>
+            <DocumentExport
+              fallbackName={`reporte-financiero-${period}m`}
+              formats={['pdf', 'xlsx', 'csv']}
+              label="Reporte financiero"
+              path={(format) =>
+                `/v1/condominiums/${condominiumId}/reports/financial/export?format=${format}&months=${period}`
+              }
+              session={session}
+            />
           </>
         }
         description={`${condominiumName} · lectura ejecutiva de cobranza, cartera y comportamiento por unidad.`}

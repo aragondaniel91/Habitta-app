@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { Badge, Button, Field, Surface } from '../../components/ui';
-import { apiBaseUrl } from '../../lib/api';
+import { DocumentDownloadError, fetchDocument, saveBlob } from '../../lib/document-download';
 import { supabase } from '../../supabase';
 import './data-export-panel.css';
 
@@ -125,6 +125,21 @@ export function friendlyExportError(error: { message?: string; hint?: string; co
   return 'No se pudo completar la solicitud. Vuelve a intentarlo.';
 }
 
+const STUCK_MINUTES = 10;
+
+/** Where a pending export is, in words: queued since when, or which attempt is running. */
+export function jobProgress(
+  job: Pick<ExportJob, 'status' | 'attempts' | 'created_at'>,
+  now = Date.now(),
+) {
+  const minutes = Math.floor((now - new Date(job.created_at).getTime()) / 60_000);
+  if (job.status === 'running')
+    return `Preparando el archivo${job.attempts > 1 ? ` · intento ${job.attempts} de 3` : ''}. Esta página se actualiza sola.`;
+  if (minutes >= STUCK_MINUTES)
+    return `Lleva ${minutes} minutos en cola. Si no avanza pronto, escríbenos desde Soporte de Habitta.`;
+  return 'En cola: empezará a prepararse en los próximos minutos. Esta página se actualiza sola.';
+}
+
 export function describeJob(job: ExportJob) {
   const scope =
     job.scope === 'full'
@@ -153,7 +168,9 @@ export function DataExportPanel({
   const [includeFiles, setIncludeFiles] = useState(true);
   const [periodFrom, setPeriodFrom] = useState('');
   const [periodTo, setPeriodTo] = useState('');
-  const [downloading, setDownloading] = useState<string | null>(null);
+  const [downloading, setDownloading] = useState<{ id: string; percent: number | null } | null>(
+    null,
+  );
   const [schedule, setSchedule] = useState({
     active: false,
     frequency: 'monthly' as 'weekly' | 'monthly',
@@ -253,34 +270,53 @@ export function DataExportPanel({
 
   const download = async (job: ExportJob) => {
     setError('');
-    setDownloading(job.id);
+    setDownloading({ id: job.id, percent: null });
     try {
-      const response = await fetch(
-        `${apiBaseUrl}/v1/condominiums/${condominiumId}/data-exports/${job.id}/download`,
-        { headers: { Authorization: `Bearer ${session.access_token}` } },
+      const { blob, fileName } = await fetchDocument(
+        `/v1/condominiums/${condominiumId}/data-exports/${job.id}/download`,
+        session,
+        {
+          fallbackName: job.file_name ?? 'habitta-datos.zip',
+          onProgress: ({ received, total }) =>
+            setDownloading({
+              id: job.id,
+              percent: total ? Math.round((received / total) * 100) : null,
+            }),
+        },
       );
-      if (response.status === 410)
-        throw new Error('Esta descarga venció. Prepara una nueva exportación.');
-      if (!response.ok) throw new Error('No se pudo descargar la exportación.');
-      const blob = await response.blob();
-      const link = document.createElement('a');
-      const url = URL.createObjectURL(blob);
-      link.href = url;
-      link.download = job.file_name ?? 'habitta-datos.zip';
-      document.body.append(link);
-      link.click();
-      link.remove();
-      window.setTimeout(() => URL.revokeObjectURL(url), 0);
+      saveBlob(blob, job.file_name ?? fileName);
     } catch (downloadError) {
       setError(
-        downloadError instanceof Error
-          ? downloadError.message
-          : 'No se pudo descargar la exportación.',
+        downloadError instanceof DocumentDownloadError && downloadError.status === 410
+          ? 'Esta descarga venció. Prepara una nueva exportación.'
+          : downloadError instanceof Error
+            ? downloadError.message
+            : 'No se pudo descargar la exportación.',
       );
     } finally {
       setDownloading(null);
       await load();
     }
+  };
+
+  // A failed export is asked for again with exactly the same options.
+  const retry = async (job: ExportJob) => {
+    setMessage('');
+    setError('');
+    setBusy(true);
+    const { error: rpcError } = await supabase!.rpc('request_condominium_data_export_v1', {
+      p_condominium: condominiumId,
+      p_scope: job.scope,
+      p_modules: job.scope === 'full' ? null : job.modules,
+      p_formats: job.formats,
+      p_include_files: job.include_files,
+      p_period_from: job.period_from,
+      p_period_to: job.period_to,
+    });
+    setBusy(false);
+    if (rpcError) return setError(friendlyExportError(rpcError));
+    setMessage('Exportación en cola de nuevo, con las mismas opciones.');
+    await load();
   };
 
   const saveSchedule = async (event: FormEvent) => {
@@ -484,6 +520,11 @@ export function DataExportPanel({
                           {formatSize(job.byte_size)} · vence el {formatDate(job.expires_at, true)}
                         </p>
                       ) : null}
+                      {job.status === 'queued' || job.status === 'running' ? (
+                        <p className="data-export-meta" aria-live="polite">
+                          {jobProgress(job)}
+                        </p>
+                      ) : null}
                       {job.status === 'failed' && job.error_code ? (
                         <p className="data-export-meta">
                           {ERRORS[job.error_code] ?? ERRORS.export_generation_failed}
@@ -496,12 +537,27 @@ export function DataExportPanel({
                     <div className="data-export-job__actions">
                       {job.downloadable ? (
                         <Button
-                          disabled={downloading === job.id}
+                          disabled={downloading?.id === job.id}
                           onClick={() => void download(job)}
                           size="sm"
                           type="button"
                         >
-                          {downloading === job.id ? 'Cargando…' : 'Descargar'}
+                          {downloading?.id === job.id
+                            ? downloading.percent === null
+                              ? 'Descargando…'
+                              : `Descargando ${downloading.percent} %`
+                            : 'Descargar'}
+                        </Button>
+                      ) : null}
+                      {job.status === 'failed' && job.error_code !== 'permission_revoked' ? (
+                        <Button
+                          disabled={busy || Boolean(pending)}
+                          onClick={() => void retry(job)}
+                          size="sm"
+                          type="button"
+                          variant="secondary"
+                        >
+                          Volver a intentar
                         </Button>
                       ) : null}
                       {job.status === 'queued' ? (

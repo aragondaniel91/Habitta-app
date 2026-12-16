@@ -75,7 +75,7 @@ Las imágenes subidas solo se aceptan con `PREVIEW_HOST=localhost` (túnel SSH):
 
 Si el candidato incluye BDR (`supabase/migrations/*_bdr_data_export_backup_recovery.sql`):
 
-- **Exportaciones de clientes:** entra a la Web App como el administrador del fixture y abre **Configuración > Respaldo y exportación de datos**. Al pedir una exportación queda «En cola». El Worker local la genera en el minuto siguiente: la vista previa llama a su tarea programada cada 60 s (`/__scheduled`, solo en local). Los archivos van al R2 simulado del Worker local, nunca a Cloudflare.
+- **Exportaciones de clientes:** entra a la Web App como el administrador del fixture y abre **Configuración > Respaldo y exportación de datos**. Al pedir una exportación queda «En cola». El Worker local la genera en el minuto siguiente: la vista previa llama a su tarea programada al arrancar y cada 60 s (`/cdn-cgi/handler/scheduled`, solo en local; cada llamada queda en `logs/scheduler.log`). Los archivos van al R2 simulado del Worker local, nunca a Cloudflare.
 - **Super Admin > Respaldo y recuperación** muestra evidencia **sintética**:
   - Dos respaldos de base de datos exitosos y un fallo anterior.
   - Un respaldo de archivos con su comparación contra la base de datos.

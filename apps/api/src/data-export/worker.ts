@@ -1,7 +1,8 @@
 // Generates condominium data exports from the scheduled handler. Postgres decides everything that
 // matters (who may export, which condominium, which rows and columns, leases, retries, expiry);
 // this file only streams the package to private R2 and reports back.
-import { buildXlsx, type XlsxSheet } from '../financial-xlsx';
+import { Deflater } from '../documents/deflate';
+import { XlsxWorkbook, type XlsxColumn, type XlsxSheetWriter } from '../documents/xlsx';
 import { serviceRpc } from '../notifications/worker';
 import type { NotificationBindings } from '../notifications/types';
 import {
@@ -14,7 +15,6 @@ import {
   isNumericColumn,
   readme,
   safeDownloadName,
-  uniqueSheetName,
   type DatasetResult,
   type ExportColumn,
   type ExportRow,
@@ -24,7 +24,6 @@ import { Sha256, ZipStreamWriter, safeZipComponent } from './zip-stream';
 const PAGE_SIZE = 500;
 const MAX_ROWS_PER_DATASET = 100_000;
 const MAX_XLSX_ROWS = 60_000;
-const MAX_XLSX_TEXT = 32_000;
 // R2 multipart: every part but the last must have the same size, of at least 5 MiB.
 const PART_SIZE = 8 * 1024 * 1024;
 
@@ -149,20 +148,25 @@ class MultipartSink {
   }
 }
 
-const xlsxCell = (column: ExportColumn, value: unknown) => {
-  const text = cellText(value);
-  if (isNumericColumn(column) && /^-?\d{1,15}(\.\d{1,12})?$/.test(text))
-    return { type: 'number' as const, value: text };
-  if (isDateColumn(column) && /^\d{4}-\d{2}-\d{2}$/.test(text))
-    return { type: 'date' as const, value: text };
-  if (typeof value === 'boolean') return { type: 'text' as const, value: value ? 'Sí' : 'No' };
-  return {
-    type: 'text' as const,
-    value: text.length > MAX_XLSX_TEXT ? `${text.slice(0, MAX_XLSX_TEXT)}…` : text,
-  };
+// Amount-like numeric columns are shown with two decimals and the row's currency; other numbers
+// keep their exact value. Timestamps are UTC, as the manifest states.
+const MONEY_COLUMN = /amount|balance|total|price|fee|surcharge|credit|debit|importe|monto/;
+const CURRENCY_COLUMNS = ['currency_code', 'original_currency_code', 'payment_currency_code'];
+const xlsxColumnFor = (column: ExportColumn, header: string): XlsxColumn => {
+  if (isNumericColumn(column))
+    return {
+      header,
+      kind: /^(integer|bigint|smallint)/.test(column.type)
+        ? 'integer'
+        : MONEY_COLUMN.test(column.name)
+          ? 'money'
+          : 'number',
+    };
+  if (isDateColumn(column)) return { header, kind: 'date' };
+  if (/^timestamp/.test(column.type)) return { header: `${header} (UTC)`, kind: 'datetime' };
+  return { header, kind: 'text' };
 };
-const textCell = (value: string) => ({ type: 'text' as const, value });
-// Excel table headers must be unique within a sheet; two technical names can share a label.
+// Excel headers are clearer when unique within a sheet; two technical names can share a label.
 const uniqueHeaders = (columns: ExportColumn[]) => {
   const seen = new Map<string, number>();
   for (const column of columns) {
@@ -198,11 +202,17 @@ export async function buildExportPackage(
   const rpc = <T>(name: string, payload: Record<string, unknown>) =>
     serviceRpc<T>(env, name, { p_job: job.id, p_lease: job.lease_id, ...payload });
   const wantsCsv = job.formats.includes('csv');
-  let wantsXlsx = job.formats.includes('xlsx');
+  // The workbook is written sheet by sheet as pages arrive, compressed in memory; it is dropped
+  // (with a warning) if the data outgrows what Excel can open comfortably.
+  let workbook: XlsxWorkbook | null = job.formats.includes('xlsx')
+    ? new XlsxWorkbook({
+        title: `Datos de ${job.condominium_name ?? 'condominio'}`,
+        subject: 'Exportación de datos de Habitta',
+        created: generatedAt,
+      })
+    : null;
   let xlsxOmitted = false;
   let xlsxRows = 0;
-  const sheetNames = new Set<string>();
-  const sheets: XlsxSheet[] = [];
   const dictionary: string[][] = [];
   const results: DatasetResult[] = [];
   const checksums: string[] = [];
@@ -215,6 +225,15 @@ export async function buildExportPackage(
     name: string | null;
     sha256: string | null;
   }> = [];
+  const subtitle = [
+    job.condominium_name ?? 'Condominio',
+    `Generado el ${generatedAt.toISOString().slice(0, 16).replace('T', ' ')} UTC por Habitta`,
+  ];
+  const omitXlsx = () => {
+    workbook = null;
+    xlsxOmitted = true;
+    warnings.push('xlsx_omitted_too_large');
+  };
 
   const add = async (path: string, contents: Uint8Array | string) => {
     const bytes = typeof contents === 'string' ? encoder.encode(contents) : contents;
@@ -223,7 +242,7 @@ export async function buildExportPackage(
     return bytes.length;
   };
 
-  for (const dataset of job.datasets) {
+  for (const [position, dataset] of job.datasets.entries()) {
     const info = await rpc<{ columns: ExportColumn[]; count: number }>(
       'service_data_export_dataset_v1',
       {
@@ -232,8 +251,25 @@ export async function buildExportPackage(
     );
     if (info.count > MAX_ROWS_PER_DATASET) throw new ExportFailure('dataset_too_large', false);
     const columns = info.columns;
-    const csv: string[] = wantsCsv ? [csvHeader(columns)] : [];
-    const rows: XlsxSheet['rows'] = [];
+    // CSV goes straight into a deflate stream, hashed as it is written: never held as text.
+    const csvHash = new Sha256();
+    const csv = wantsCsv ? new Deflater('deflate-raw', (bytes) => csvHash.update(bytes)) : null;
+    if (csv) await csv.write(csvHeader(columns));
+    if (workbook && xlsxRows + info.count > MAX_XLSX_ROWS) omitXlsx();
+    const currencyColumn = columns.find((column) => CURRENCY_COLUMNS.includes(column.name))?.name;
+    const headers = uniqueHeaders(columns);
+    let sheet: XlsxSheetWriter | null = workbook
+      ? (workbook as XlsxWorkbook).sheet(
+          dataset.label_es,
+          columns.map((column, index) => xlsxColumnFor(column, headers[index]!)),
+          {
+            title: dataset.label_es,
+            subtitle: [dataset.description_es, ...subtitle],
+            order: position + 2,
+            landscape: columns.length > 6,
+          },
+        )
+      : null;
     let records = 0;
     let after: string | null = null;
     for (;;) {
@@ -244,8 +280,27 @@ export async function buildExportPackage(
       });
       for (const item of page) {
         records += 1;
-        if (wantsCsv) csv.push(csvLine(columns, item.d));
-        if (wantsXlsx) rows.push(columns.map((column) => xlsxCell(column, item.d[column.name])));
+        if (csv) await csv.write(csvLine(columns, item.d));
+        if (sheet) {
+          xlsxRows += 1;
+          if (xlsxRows > MAX_XLSX_ROWS) {
+            sheet = null;
+            omitXlsx();
+          } else {
+            const currency = currencyColumn ? cellText(item.d[currencyColumn]) || null : null;
+            await sheet.addRow(
+              columns.map((column) => {
+                // JSON values (objects, arrays) are kept as JSON text, as in the CSV.
+                const value = item.d[column.name];
+                return value !== null && typeof value === 'object'
+                  ? cellText(value)
+                  : (value as string | number | boolean | null | undefined);
+              }),
+              undefined,
+              currency ? columns.map(() => ({ currency })) : undefined,
+            );
+          }
+        }
         if (item.f) fileRefs.push({ dataset: dataset.dataset, record: item.k, ...item.f });
       }
       if (records > MAX_ROWS_PER_DATASET) throw new ExportFailure('dataset_too_large', false);
@@ -254,26 +309,13 @@ export async function buildExportPackage(
     }
     if (records !== info.count) warnings.push(`changed_during_export:${dataset.dataset}`);
 
-    const csvPath = wantsCsv ? `datos/${dataset.dataset}.csv` : null;
-    if (csvPath) await add(csvPath, csv.join(''));
-
-    let sheet: string | null = null;
-    if (wantsXlsx) {
-      xlsxRows += records;
-      if (xlsxRows > MAX_XLSX_ROWS) {
-        wantsXlsx = false;
-        xlsxOmitted = true;
-        sheets.length = 0;
-        warnings.push('xlsx_omitted_too_large');
-      } else {
-        sheet = uniqueSheetName(dataset.label_es, sheetNames);
-        sheets.push({
-          name: sheet,
-          rows: [uniqueHeaders(columns).map(textCell), ...rows],
-          tableName: `T_${dataset.dataset}`,
-        });
-      }
+    const csvPath = csv ? `datos/${dataset.dataset}.csv` : null;
+    if (csv && csvPath) {
+      await zip.addPrepared(csvPath, await csv.close());
+      checksums.push(`${csvHash.digestHex()}  ${csvPath}`);
     }
+    if (sheet) await sheet.close();
+
     for (const column of columns)
       dictionary.push([dataset.label_es, columnLabel(column.name), column.name, column.type]);
 
@@ -286,7 +328,7 @@ export async function buildExportPackage(
       records,
       expected: info.count,
       csv_path: csvPath,
-      sheet,
+      sheet: sheet ? sheet.name : null,
       files: { listed: 0, included: 0, missing: 0, mismatched: 0, removed: 0 },
     });
   }
@@ -338,29 +380,42 @@ export async function buildExportPackage(
     }
   }
 
+  // A workbook dropped part way names no sheets in the manifest or the guide.
+  if (xlsxOmitted) for (const item of results) item.sheet = null;
   const baseName = safeDownloadName(job.condominium_name ?? 'condominio');
-  const xlsxPath = wantsXlsx && sheets.length ? `${baseName}-datos.xlsx` : null;
-  if (xlsxPath) {
-    const summarySheet: XlsxSheet = {
-      name: uniqueSheetName('Resumen', sheetNames),
-      rows: [
-        [textCell('Información'), textCell('Registros')],
-        ...results.map((item) => [
-          textCell(item.label),
-          { type: 'number' as const, value: item.records },
-        ]),
+  const finalWorkbook = workbook as XlsxWorkbook | null;
+  const xlsxPath = finalWorkbook && finalWorkbook.sheetCount ? `${baseName}-datos.xlsx` : null;
+  if (finalWorkbook && xlsxPath) {
+    const summary = finalWorkbook.sheet(
+      'Resumen',
+      [
+        { header: 'Información' },
+        { header: 'Descripción' },
+        { header: 'Registros', kind: 'integer' },
+        { header: 'Hoja' },
       ],
-      tableName: 'T_resumen',
-    };
-    const dictionarySheet: XlsxSheet = {
-      name: uniqueSheetName('Diccionario', sheetNames),
-      rows: [
-        ['Hoja', 'Columna', 'Nombre técnico (CSV)', 'Tipo de dato'].map(textCell),
-        ...dictionary.map((row) => row.map(textCell)),
+      { title: 'Resumen de la exportación', subtitle, order: 0 },
+    );
+    for (const item of results)
+      await summary.addRow([item.label, item.description, item.records, item.sheet ?? '']);
+    await summary.addRow(
+      ['Total', '', results.reduce((total, item) => total + item.records, 0), ''],
+      'total',
+    );
+    await summary.close();
+    const glossary = finalWorkbook.sheet(
+      'Diccionario',
+      [
+        { header: 'Hoja' },
+        { header: 'Columna' },
+        { header: 'Nombre técnico (CSV)' },
+        { header: 'Tipo de dato' },
       ],
-      tableName: 'T_diccionario',
-    };
-    await add(xlsxPath, buildXlsx([summarySheet, dictionarySheet, ...sheets]));
+      { title: 'Diccionario de columnas', subtitle, order: 1 },
+    );
+    for (const entry of dictionary) await glossary.addRow(entry);
+    await glossary.close();
+    await add(xlsxPath, await finalWorkbook.finish());
   }
 
   const files = results.reduce(

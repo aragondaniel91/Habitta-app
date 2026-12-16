@@ -204,7 +204,7 @@ export const readme = (input: {
     '- Cada registro tiene un "ID". Las columnas que empiezan por "ID" (por ejemplo "ID unidad") señalan el registro relacionado en otra hoja.',
     '- Los importes conservan todos sus decimales y van acompañados de su moneda. Nunca se suman monedas distintas.',
     '- Las fechas están en formato año-mes-día; las fechas con hora están en UTC.',
-    '- Un texto que empieza por "=", "+", "-" o "@" lleva un apóstrofo delante para que la hoja de cálculo no lo ejecute como fórmula.',
+    '- En los CSV, un texto que empieza por "=", "+", "-" o "@" lleva un apóstrofo delante para que la hoja de cálculo no lo ejecute como fórmula. En el Excel esos textos se guardan como texto.',
     '',
     'IMPORTANTE',
     '- Esta copia es para consulta y respaldo propio del condominio. No es un respaldo técnico de Habitta ni puede importarse de vuelta sobre la información financiera.',

@@ -267,42 +267,6 @@ export function createAgingReportCsv(buckets: AgingBucket[], currencyCode: strin
   );
 }
 
-export type StatementCsvRow = {
-  effective_date: string;
-  description: string;
-  entry_type: string;
-  debit?: string | undefined;
-  credit?: string | undefined;
-  running_balance: string;
-  currency_code: string;
-};
-
-/** The statement a board hands to an owner: one row per movement, balance carried down. */
-export function createStatementCsv(rows: StatementCsvRow[], unitCode: string) {
-  return toCsv(
-    [
-      'unit_code',
-      'effective_date',
-      'entry_type',
-      'description',
-      'currency_code',
-      'debit',
-      'credit',
-      'running_balance',
-    ],
-    rows.map((row) => [
-      unitCode,
-      row.effective_date,
-      row.entry_type,
-      row.description,
-      row.currency_code,
-      row.debit ?? '',
-      row.credit ?? '',
-      row.running_balance,
-    ]),
-  );
-}
-
 export function createPaymentStatusCsv(rows: PaymentStatusRow[], currencyCode: string) {
   return toCsv(
     ['status', 'currency_code', 'payment_count', 'amount'],

@@ -2,14 +2,13 @@ import { useEffect, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { Drawer as SharedDrawer } from '../components/Drawer';
+import { DocumentExport } from '../components/DocumentExport';
 import { CheckCircleIcon, FeesIcon, ReportsIcon, UnitsIcon } from '../components/icons';
 import { FormActions, FormGrid } from '../components/FormLayout';
 import { Badge, Button, EmptyState, Field, Select, Skeleton } from '../components/ui';
 import { apiRequest } from '../lib/api';
-import { csvFileName, downloadCsv } from '../lib/csv-export';
 import { formatDashboardAmount, formatDashboardDate } from '../lib/dashboard';
 import { canManage, useCondominiumRoles } from '../lib/roles';
-import { createStatementCsv } from '../lib/reports';
 import { unitReferenceLabel } from '../lib/unit-domain';
 import {
   conceptCategoryLabels,
@@ -708,22 +707,15 @@ export function ReceivablesDrawerHost({
           ) : null}
           {statement.length ? (
             <FormActions align="start">
-              <Button
-                onClick={() =>
-                  downloadCsv(
-                    csvFileName('estado-de-cuenta', statementUnitCode),
-                    createStatementCsv(statement, statementUnitCode),
-                  )
+              <DocumentExport
+                fallbackName={`estado-de-cuenta-${statementUnitCode}`}
+                formats={['pdf', 'xlsx', 'csv']}
+                label="Descargar estado de cuenta"
+                path={(format) =>
+                  `/v1/condominiums/${condominiumId}/units/${statementUnitId}/statement/export?format=${format}`
                 }
-                variant="secondary"
-              >
-                Descargar CSV
-              </Button>
-              {/* The browser's print dialog saves to PDF, so a statement reaches an owner without
-                  pulling a PDF library into the Worker. */}
-              <Button onClick={() => window.print()} variant="secondary">
-                Imprimir o guardar PDF
-              </Button>
+                session={session}
+              />
             </FormActions>
           ) : null}
           {statement.length ? (
