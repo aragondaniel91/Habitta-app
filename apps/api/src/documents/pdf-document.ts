@@ -23,6 +23,7 @@ const LINE = 11;
 const PAD = 4;
 const MAX_CELL_LINES = 14;
 const MIN_COLUMN = 44;
+const SLACK = 1;
 
 const INK: Rgb = [31, 41, 51];
 const MUTED: Rgb = [91, 107, 123];
@@ -229,14 +230,17 @@ class Layout {
       (column) =>
         NUMERIC.has(column.kind ?? '') || column.kind === 'date' || column.kind === 'datetime',
     );
+    // SLACK absorbs rounding, so a word that fits exactly is never split across two lines.
     const minimum = measured.map((item, index) =>
       fixed[index]
-        ? Math.max(item.content, item.headerWord) + 2 * PAD
-        : Math.max(MIN_COLUMN, item.headerWord + 2 * PAD, Math.min(item.word, 90) + 2 * PAD),
+        ? Math.max(item.content, item.headerWord) + 2 * PAD + SLACK
+        : Math.max(MIN_COLUMN, item.headerWord + 2 * PAD, Math.min(item.word, 90) + 2 * PAD) +
+          SLACK,
     );
+    // Amount and date headers may take up to ~90 pt before wrapping, so they rarely need 3 lines.
     const preferred = measured.map((item, index) =>
       fixed[index]
-        ? minimum[index]!
+        ? Math.max(minimum[index]!, Math.min(item.header, 90) + 2 * PAD + SLACK)
         : Math.max(
             minimum[index]!,
             Math.min(Math.max(item.content, Math.min(item.header, 110)), 280) + 2 * PAD,

@@ -467,7 +467,7 @@ export const MODULE_HELP: ModuleHelpByRoute = {
     actions: [
       'Cambiar el período entre 3, 6 y 12 meses.',
       'Cambiar la moneda del informe sin mezclar libros.',
-      'Descargar el reporte financiero en PDF, Excel o CSV, o el CSV de cada panel para análisis externo.',
+      'Descargar el reporte financiero, cada panel y la exportación contable en PDF, Excel o CSV.',
     ],
     steps: [
       'Selecciona el condominio correcto y, en Período del reporte, elige Últimos 3, 6 o 12 meses.',
@@ -476,7 +476,7 @@ export const MODULE_HELP: ModuleHelpByRoute = {
       'Lee Cargos vs cobros y Antigüedad de saldos para entender tendencia y riesgo de cartera.',
       'Revisa Estados del período y Señales principales para detectar pagos en validación o saldos vencidos.',
       'Baja al detalle por unidad para identificar qué unidades concentran saldo pendiente.',
-      'En Reporte financiero pulsa PDF, Excel o CSV para descargar el periodo seleccionado, o el CSV dentro de cada panel cuando necesites trabajar esos datos fuera de Habitta.',
+      'En Reporte financiero pulsa PDF, Excel o CSV para descargar el periodo seleccionado; cada panel tiene sus propios botones PDF, Excel y CSV, y administración o contabilidad encuentran al final la Exportación contable con su rango de fechas.',
     ],
     beforeConfirm: [
       'Antes de comparar dos cifras, confirma que pertenecen al mismo período y a la misma moneda.',
@@ -484,7 +484,7 @@ export const MODULE_HELP: ModuleHelpByRoute = {
     ],
     result: [
       'Cambiar período o moneda recalcula la vista sin alterar ningún dato financiero.',
-      'El reporte financiero descargado incluye todas las monedas del período, cada una por separado; los CSV de cada panel corresponden a la moneda seleccionada.',
+      'El reporte financiero descargado incluye todas las monedas del período, cada una por separado; la descarga de cada panel corresponde a la moneda y el período seleccionados.',
     ],
     troubleshooting: [
       'Si no hay información financiera, confirma que existan cargos o pagos en el condominio y moneda seleccionados.',

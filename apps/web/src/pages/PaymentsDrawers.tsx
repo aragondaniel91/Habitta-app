@@ -688,10 +688,10 @@ function ReceiptView({
         <div className="payments-review__actions">
           <DocumentExport
             fallbackName={`recibo-${receipt.receipt_number}`}
-            formats={['pdf']}
+            formats={['pdf', 'xlsx', 'csv']}
             label="Descargar recibo"
-            path={() =>
-              `/v1/condominiums/${condominiumId}/payments/${payment.id}/receipt/export?format=pdf`
+            path={(format) =>
+              `/v1/condominiums/${condominiumId}/payments/${payment.id}/receipt/export?format=${format}`
             }
             session={session}
             size="md"

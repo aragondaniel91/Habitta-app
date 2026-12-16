@@ -11,7 +11,13 @@ import {
   receivableStatusLabels,
   treasuryMovementKindLabels,
 } from './documents/labels';
-import { row, type DocumentFormat, type DocumentSpec } from './documents/model';
+import { DOCUMENT_FORMATS, row, type DocumentFormat, type DocumentSpec } from './documents/model';
+import {
+  REPORT_PANELS,
+  reportPanelSpec,
+  type PanelData,
+  type ReportMonths,
+} from './documents/report-panels';
 import { documentResponse, parseDocumentFormat } from './documents/render';
 import type { NotificationBindings } from './notifications/types';
 
@@ -68,7 +74,7 @@ async function requireReportAccess(c: AppContext, condominiumId: string) {
   );
 }
 
-async function readAll(c: AppContext, path: string) {
+async function readAll(c: AppContext, path: string, maxRows = MAX_ROWS) {
   const rows: Row[] = [];
   let expectedTotal: number | undefined;
   for (let offset = 0; ; offset += PAGE_SIZE) {
@@ -85,8 +91,8 @@ async function readAll(c: AppContext, path: string) {
       throw new Error('Pagination metadata unavailable');
     expectedTotal ??= total;
     if (total !== expectedTotal) throw new Error('Financial data changed while preparing export');
-    if (total > MAX_ROWS || rows.length + page.length > MAX_ROWS)
-      throw new Error('Export exceeds 20,000 rows per report source');
+    if (total > maxRows || rows.length + page.length > maxRows)
+      throw new Error(`Export exceeds ${maxRows} rows per report source`);
     rows.push(...(page as Row[]));
     if (rows.length === total) return rows;
     if (!page.length) throw new Error('Financial history ended before exact count');
@@ -332,3 +338,76 @@ financialExportRoutes.get('/:id/reports/financial/export', async (c) => {
   return financialDocument(c, format);
 });
 financialExportRoutes.get('/:id/reports/financial.xlsx', (c) => financialDocument(c, 'xlsx'));
+
+// The Reports page panels (by unit, monthly, aging, payment statuses) for the currency and period
+// on screen. Same sources as the page -- units, receivable balances, every payment and the aging
+// RPC, read with the caller's token so RLS decides what comes back -- and the same 50,000-row
+// ceiling as its complete reads.
+const SCREEN_MAX_ROWS = 50_000;
+const panelQuerySchema = z.object({
+  panel: z.enum(REPORT_PANELS),
+  format: z.enum(DOCUMENT_FORMATS),
+  currency,
+  months: z.coerce
+    .number()
+    .int()
+    .refine((value): value is ReportMonths => [3, 6, 12].includes(value)),
+});
+
+financialExportRoutes.get('/:id/reports/panels/export', async (c) => {
+  const condominiumId = uuidSchema.parse(c.req.param('id'));
+  const parsed = panelQuerySchema.safeParse(c.req.query());
+  if (!parsed.success) return c.json({ error: 'invalid_report_filters' }, 400);
+  const { panel, format, months } = parsed.data;
+  try {
+    const [condominiums, units, receivables, payments, aging] = await Promise.all([
+      readAll(c, `condominiums?id=eq.${condominiumId}&select=name`),
+      readAll(
+        c,
+        `units?condominium_id=eq.${condominiumId}&select=id,code&order=code.asc,id.asc`,
+        SCREEN_MAX_ROWS,
+      ),
+      readAll(
+        c,
+        `receivable_balances?condominium_id=eq.${condominiumId}&select=unit_id,currency_code,status,outstanding_amount,original_amount,issue_date,due_date,created_at&order=issue_date.desc,id.desc`,
+        SCREEN_MAX_ROWS,
+      ),
+      readAll(
+        c,
+        `payments?condominium_id=eq.${condominiumId}&select=unit_id,status,original_amount,original_currency_code,payment_date,created_at&order=created_at.desc,id.desc`,
+        SCREEN_MAX_ROWS,
+      ),
+      rest(c, 'rpc/get_receivables_aging', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ target: condominiumId }),
+      }),
+    ]);
+    if (!aging.ok) return c.json({ error: 'Forbidden' }, aging.status === 403 ? 403 : 502);
+    const spec = reportPanelSpec(
+      panel,
+      {
+        units: units as PanelData['units'],
+        receivables: receivables as PanelData['receivables'],
+        payments: payments as PanelData['payments'],
+        aging: (await aging.json()) as PanelData['aging'],
+      },
+      {
+        condominiumName: text(condominiums[0]?.name) || 'Condominio',
+        currency: parsed.data.currency,
+        months: months as ReportMonths,
+      },
+      new Date(),
+    );
+    return await documentResponse(spec, format);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : '';
+    if (message === 'Forbidden') return c.json({ error: 'Forbidden' }, 403);
+    if (message.startsWith('Export exceeds'))
+      return c.json(
+        { error: 'export_too_large', publicMessage: 'Hay demasiados registros para este reporte.' },
+        413,
+      );
+    return c.json({ error: 'report_unavailable' }, 502);
+  }
+});

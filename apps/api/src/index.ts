@@ -1613,10 +1613,12 @@ app.get('/v1/condominiums/:id/payments/:paymentId/receipt', async (c) => {
   const rows = (await r.json()) as unknown[];
   return rows.length ? c.json(rows[0]) : c.json({ error: 'Receipt not found' }, 404);
 });
-// The receipt as a PDF, from the snapshot frozen at approval. Read with the caller's token, so the
-// same people who can see the receipt can download it; a reversed payment is marked as such.
+// The receipt as a document (PDF, Excel or CSV), from the snapshot frozen at approval. Read with
+// the caller's token, so the same people who can see the receipt can download it; a reversed
+// payment is marked as such.
 app.get('/v1/condominiums/:id/payments/:paymentId/receipt/export', async (c) => {
-  if ((c.req.query('format') ?? 'pdf') !== 'pdf') return c.json({ error: 'invalid_format' }, 400);
+  const format = parseDocumentFormat(c.req.query('format') ?? 'pdf');
+  if (!format) return c.json({ error: 'invalid_format' }, 400);
   const id = uuidSchema.parse(c.req.param('id'));
   const paymentId = uuidSchema.parse(c.req.param('paymentId'));
   const [receipts, payments] = await Promise.all([
@@ -1653,7 +1655,7 @@ app.get('/v1/condominiums/:id/payments/:paymentId/receipt/export', async (c) => 
   }
   return documentResponse(
     paymentReceiptSpec(receipt, { paymentStatus: status, items }, new Date()),
-    'pdf',
+    format,
   );
 });
 app.get('/v1/condominiums/:id/payments/:paymentId/events', async (c) => {

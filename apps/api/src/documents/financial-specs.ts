@@ -49,6 +49,7 @@ export type AccountStatementData = {
 };
 
 const movementColumns: DocColumn[] = [
+  { key: 'unit', label: 'Unidad', pdf: false },
   { key: 'date', label: 'Fecha', kind: 'date' },
   { key: 'description', label: 'Descripción', weight: 1.5 },
   { key: 'type', label: 'Tipo' },
@@ -126,6 +127,7 @@ export function accountStatementSpec(
       columns: movementColumns,
       rows: data.movements.map((movement) =>
         row({
+          unit,
           date: movement.effective_date,
           description: movement.description,
           type: statementEntryLabel(movement),
@@ -186,6 +188,7 @@ export function unitStatementSpec(
         columns: movementColumns,
         rows: input.rows.map((item) =>
           row({
+            unit: input.unitCode,
             date: item.effective_date,
             description: item.description,
             type: statementEntryLabel({
@@ -285,6 +288,7 @@ export function paymentReceiptSpec(
     kind: 'table',
     title: 'Aplicación del pago',
     columns: [
+      { key: 'receipt', label: 'Recibo', pdf: false },
       { key: 'item', label: 'Cuota', weight: 1.5 },
       { key: 'due', label: 'Vencimiento', kind: 'date' },
       { key: 'paymentCurrency', label: 'Moneda del pago', pdf: false },
@@ -306,6 +310,7 @@ export function paymentReceiptSpec(
     rows: allocations.map((allocation) => {
       const item = context.items.get(allocation.receivable_item_id);
       return row({
+        receipt: receipt.receipt_number,
         item: item?.description ?? `Cuota ${allocation.receivable_item_id.slice(0, 8)}`,
         due: item?.due_date ?? null,
         paymentCurrency: allocation.payment_currency_code,

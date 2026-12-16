@@ -47,19 +47,43 @@ En la web, `components/DocumentExport.tsx` es el único control de descarga:
 
 ## Inventario de exportaciones
 
-| Módulo                | Dónde                                              | Formatos                                  | Ruta                                                                                     |
-| --------------------- | -------------------------------------------------- | ----------------------------------------- | ---------------------------------------------------------------------------------------- |
-| Estado de cuenta      | Cuentas por cobrar › Estado de cuenta de la unidad | PDF, Excel, CSV                           | `GET /v1/condominiums/:id/units/:unitId/account-statement/export?format=&from=&to=`      |
-| Estado de cuenta      | Cuentas por cobrar › Estado de cuenta (cajón)      | PDF, Excel, CSV                           | `GET /v1/condominiums/:id/units/:unitId/statement/export?format=`                        |
-| Recibo de pago        | Pagos › Recibo                                     | PDF                                       | `GET /v1/condominiums/:id/payments/:paymentId/receipt/export?format=pdf`                 |
-| Libro auxiliar        | Tesorería › Libro auxiliar                         | PDF, Excel, CSV                           | `GET /v1/condominiums/:id/treasury/accounts/:accountId/ledger/export?format=&from=&to=`  |
-| Reporte financiero    | Reportes                                           | PDF, Excel, CSV (ZIP)                     | `GET /v1/condominiums/:id/reports/financial/export?format=&months=`                      |
-| Exportación contable  | API (sin pantalla todavía)                         | PDF, Excel, CSV (ZIP)                     | `GET /v1/condominiums/:id/reports/accounting-export/export?format=&from=&to=`            |
-| Exportación de datos  | Configuración › Respaldo y exportación de datos    | ZIP con Excel, CSV, originales y manifiesto | Tarea programada del Worker (`data-export/worker.ts`)                                  |
+Revisión completa de la Web App y de Super Admin (diciembre de 2026). Toda exportación de información estructurada pasa por el motor y se ofrece en PDF, Excel y CSV mediante el componente común `DocumentExport`.
 
-Se mantienen por compatibilidad `ledger.csv`, `ledger.xlsx`, `reports/financial.xlsx` y `reports/accounting-export.xlsx`; ahora usan el mismo motor.
+| Pantalla                                              | Documento                                       | Ruta                                                                                         |
+| ----------------------------------------------------- | ----------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| Cuentas por cobrar › Estado de cuenta de la unidad    | Estado de cuenta (periodo en pantalla)          | `GET /v1/condominiums/:id/units/:unitId/account-statement/export?format=&from=&to=`          |
+| Cuentas por cobrar › Estado de cuenta (cajón)         | Estado de cuenta                                | `GET /v1/condominiums/:id/units/:unitId/statement/export?format=`                            |
+| Pagos › Recibo                                        | Recibo de pago (marca los reversados)           | `GET /v1/condominiums/:id/payments/:paymentId/receipt/export?format=`                        |
+| Tesorería › Libro auxiliar                            | Libro auxiliar (cuenta y periodo en pantalla)   | `GET /v1/condominiums/:id/treasury/accounts/:accountId/ledger/export?format=&from=&to=`      |
+| Reportes › Reporte financiero                         | Reporte financiero (todas las monedas)          | `GET /v1/condominiums/:id/reports/financial/export?format=&months=`                          |
+| Reportes › Cargos vs cobros                           | Cargos y cobros por mes                         | `GET /v1/condominiums/:id/reports/panels/export?panel=monthly&format=&currency=&months=`     |
+| Reportes › Antigüedad de saldos                       | Antigüedad de saldos                            | `GET /v1/condominiums/:id/reports/panels/export?panel=aging&format=&currency=&months=`       |
+| Reportes › Estados del período                        | Estados de pago                                 | `GET /v1/condominiums/:id/reports/panels/export?panel=statuses&format=&currency=&months=`    |
+| Reportes › Desempeño de cobranza                      | Cobranza por unidad                             | `GET /v1/condominiums/:id/reports/panels/export?panel=units&format=&currency=&months=`       |
+| Reportes › Exportación contable (administración y contabilidad) | Auxiliar de CxC, bancos y saldos aplicados | `GET /v1/condominiums/:id/reports/accounting-export/export?format=&from=&to=`            |
 
-**Pendiente de migrar:** las descargas CSV por sección de la página de Reportes («Descargar detalle», mensual, antigüedad y estados) se siguen calculando en el navegador a partir de los datos ya cargados.
+Se mantienen por compatibilidad `ledger.csv`, `ledger.xlsx`, `reports/financial.xlsx` y `reports/accounting-export.xlsx`; usan el mismo motor.
+
+**Paneles de Reportes.** El servidor lee las mismas fuentes que la pantalla con el token de la persona:
+
+- unidades, saldos de cuotas y todos los pagos, con el mismo tope de 50.000 filas;
+- la RPC de antigüedad.
+
+Después aplica las mismas reglas que `apps/web/src/lib/reports.ts`, con la moneda y el período elegidos y con decimales exactos. Las pruebas de `report-panels.test.ts` usan los mismos datos que las de la pantalla. Ya no queda ningún CSV generado en el navegador.
+
+**Totales.**
+
+- Estados de cuenta, recibo, libro auxiliar, reporte financiero y paneles: con totales por moneda.
+- Exportación contable: sin totales por tabla. Mezcla débitos y créditos de varias monedas por asiento, y una suma sin separar dirección y moneda no tendría sentido contable.
+
+### Excepciones justificadas
+
+| Descarga                                                                 | Por qué no pasa por PDF, Excel y CSV                                                                                                                                                             |
+| ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Exportación de datos (Configuración › Respaldo y exportación de datos)  | Es un paquete para conservar o migrar toda la información. Usa ZIP con un Excel (generado por el motor), un CSV por conjunto, los archivos originales, el manifiesto y las sumas SHA-256. Un PDF de hasta 100.000 filas por conjunto no sería legible, y el ZIP es necesario para incluir los originales. Se prepara en segundo plano con progreso, reintentos y vencimiento. |
+| Documentos, comprobantes, soportes y adjuntos (Documentos, Pagos, Gastos, Solicitudes, Anuncios, Gobernanza, Mantenimiento) | Son archivos originales subidos por las personas. Se entregan tal como se subieron, sin conversiones. Convertirlos alteraría la evidencia y su huella. |
+| Plantillas del importador CSV (Comunidad › Importar personas)                 | No exportan información: son el formato de entrada que el importador espera. Un PDF o un Excel no se pueden volver a importar sin pasos intermedios.                                              |
+| Super Admin                                                              | No tiene ninguna exportación de información: no hay descargas, CSV ni impresión. La pestaña «Exportaciones de clientes» solo muestra el estado y el tamaño, nunca el contenido, por diseño. |
 
 ## Librerías evaluadas
 

@@ -6,8 +6,6 @@ import type {
   ReceivableSummary,
 } from './dashboard';
 import { getAgingBuckets } from './dashboard';
-import type { AgingBucket, MonthlyFinancialPoint } from './dashboard';
-import { toCsv } from './csv-export';
 
 export type ReportPeriod = 3 | 6 | 12;
 
@@ -215,61 +213,5 @@ export function buildPaymentStatusRows(
   });
   return [...rows.values()].sort(
     (left, right) => right.count - left.count || right.amount - left.amount,
-  );
-}
-
-export function createUnitReportCsv(rows: UnitFinancialRow[], currencyCode: string) {
-  return toCsv(
-    [
-      'unit_code',
-      'currency_code',
-      'charges',
-      'collections',
-      'outstanding',
-      'overdue',
-      'payment_count',
-      'open_item_count',
-    ],
-    rows.map((row) => [
-      row.unitCode,
-      currencyCode,
-      row.charges.toFixed(2),
-      row.collections.toFixed(2),
-      row.outstanding.toFixed(2),
-      row.overdue.toFixed(2),
-      row.paymentCount,
-      row.openItemCount,
-    ]),
-  );
-}
-
-export function createMonthlyReportCsv(points: MonthlyFinancialPoint[], currencyCode: string) {
-  return toCsv(
-    ['month', 'currency_code', 'collections', 'charges'],
-    points.map((point) => [
-      point.key,
-      currencyCode,
-      point.collections.toFixed(2),
-      point.charges.toFixed(2),
-    ]),
-  );
-}
-
-export function createAgingReportCsv(buckets: AgingBucket[], currencyCode: string) {
-  return toCsv(
-    ['bucket', 'label', 'currency_code', 'amount'],
-    buckets.map((bucket) => [
-      bucket.key,
-      bucket.label,
-      currencyCode,
-      bucket.numericAmount.toFixed(2),
-    ]),
-  );
-}
-
-export function createPaymentStatusCsv(rows: PaymentStatusRow[], currencyCode: string) {
-  return toCsv(
-    ['status', 'currency_code', 'payment_count', 'amount'],
-    rows.map((row) => [row.status, currencyCode, row.count, row.amount.toFixed(2)]),
   );
 }
