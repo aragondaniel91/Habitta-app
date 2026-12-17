@@ -429,6 +429,63 @@ repositorio, así que la causa exacta del `Broken pipe` de workerd no se pudo le
 aislado. Si la repetición del job vuelve a fallar del mismo modo, hay que revisar ese log antes de
 aceptar.
 
+### Estabilidad del laboratorio: reset local de Supabase (run 49989927207)
+
+En 787b58e9, Financial E2E falló en los dos intentos (jobs 154090841604 y 154373056626) igual:
+
+- **Suite financiera:** 63 pruebas, 43 aprobadas, 0 fallidas, 20 omitidas.
+- **«Reset and provision data for the Release A required tests»:** `supabase db reset` terminó con
+  `Error status 502` a los 33–37 s. Release A, Release E y sus controles quedaron sin ejecutar, y
+  el job falló como debía.
+- **Ensayo con el código base:** esperó 180 s a `/auth/v1/health` sin respuesta. REST, en cambio,
+  sí respondía.
+
+**Diagnóstico**, sobre el código de la CLI 2.84.2 (`internal/db/reset/reset.go`). El reset:
+
+1. recrea el contenedor de la base y aplica todas las migraciones;
+2. imprime «Restarting containers...» y reinicia Storage, Auth, Realtime y el pooler;
+3. siembra `[storage.buckets]`, y antes lista los buckets a través de Kong (`GET /storage/v1/bucket`).
+
+Un `Error status 502` sale de ese tercer paso, cuando la base ya está reconstruida. Tras el fallo,
+Kong siguió sin llegar a Auth, que también se había reiniciado, durante más de 180 s, mientras REST,
+que no se reinicia, respondía. Esto apunta a que el gateway seguía enrutando a los contenedores
+reiniciados tal como estaban antes. El log completo del job exige permisos de administrador y no se
+pudo leer, así que el origen exacto en Kong queda sin confirmar. Por eso la recuperación publica
+evidencia saneada si vuelve a fallar.
+
+**Corrección** (`e2e/scripts/reset-financial-fixture.mjs`). Solo se recupera ese fallo y una sola
+vez: el reset terminó en un 502, 503 o 504 del gateway *después* de «Restarting containers...».
+
+- Kong se reinicia.
+- Rest, Auth y Storage deben responder a través de él (`wait-for-local-supabase.sh`).
+- El paso que falló, `supabase seed buckets --local`, se repite y debe terminar bien.
+- La base debe tener exactamente las migraciones de la rama.
+
+Cualquier otro fallo de `supabase db reset` (SQL, migraciones, reinicio de contenedores, otro código
+HTTP), o cualquier fallo durante la recuperación, detiene el job como antes. Además publica como
+anotación un extracto saneado (sin tokens, claves ni correos) de la salida y del estado de los
+contenedores.
+
+Nada de lo siguiente cambia:
+
+- no se repiten pruebas ni aprovisionamientos;
+- ninguna prueba se omite ni se relaja;
+- el ensayo con la versión anterior y los controles de Release A y Release E siguen igual;
+- los contratos de seguridad del reset (solo `localhost:54321`, confirmación exacta y la llamada
+  literal a `supabase db reset --local`) se conservan.
+
+`reset-financial-fixture.test.mjs` (5 pruebas, nuevo paso de CI «Test the Supabase reset recovery»)
+fija la clasificación. Una simulación con CLIs falsas recorrió seis casos:
+
+| Caso                                         | Resultado                                |
+| -------------------------------------------- | ---------------------------------------- |
+| Reset correcto                               | Sin recuperación                         |
+| 502 de Kong tras recrear la base             | Se recupera                              |
+| Error de SQL                                 | Falla                                    |
+| Servicios que no responden tras reiniciar Kong | Falla con diagnóstico                  |
+| Siembra de buckets que vuelve a fallar       | Falla                                    |
+| Esquema distinto del de la rama              | Falla                                    |
+
 ### Defecto corregido durante la integración
 
 Guardar Mi cuenta copia nombre e idioma en los metadatos de Auth. Supabase responde con

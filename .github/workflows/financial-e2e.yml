@@ -80,6 +80,10 @@ jobs:
         if: steps.scope.outputs.relevant == 'true'
         run: node --test e2e/scripts/supabase-start-diagnostics.test.mjs
 
+      - name: Test the Supabase reset recovery
+        if: steps.scope.outputs.relevant == 'true'
+        run: node --test e2e/scripts/reset-financial-fixture.test.mjs
+
       - name: Start local Supabase and apply migrations
         id: supabase_start
         if: steps.scope.outputs.relevant == 'true'
@@ -212,6 +216,10 @@ jobs:
       # `supabase db reset` restarts Auth, Storage and PostgREST and returns before they answer;
       # provisioning in that window failed with Kong's "invalid response from the upstream server"
       # (runs 48671521839 and the first attempt on 09116695). Wait for readiness, never retry.
+      # When the CLI itself stops on that gateway error after rebuilding the database (run
+      # 49989927207, "Error status 502" while seeding buckets), fixture:reset restarts the gateway
+      # once, waits for every service, re-runs the bucket seed and checks the schema; anything else
+      # fails as before (e2e/scripts/reset-financial-fixture.mjs).
       - name: Reset and provision data for the Release A required tests
         id: release_a_data
         if: ${{ !cancelled() && steps.scope.outputs.relevant == 'true' }}
