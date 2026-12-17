@@ -256,7 +256,8 @@ seed() {
      E2E_FIXTURE_PASSWORD="${password}" npm --prefix e2e run fixture:provision) > "${LOGS}/seed.log" 2>&1 \
      || die "Falló la carga del fixture; ver ${LOGS}/seed.log"
   SUPABASE_URL="http://127.0.0.1:${PORT_SUPA}" SUPABASE_SERVICE_ROLE_KEY="${PV_SERVICE_KEY}" SUPABASE_ANON_KEY="${PV_ANON_KEY}" \
-    PREVIEW_PASSWORD="${password}" node "${KIT}/seed-preview.mjs" >> "${LOGS}/seed.log" 2>&1 \
+    PREVIEW_PASSWORD="${password}" PREVIEW_APP_URL="${PV_APP_URL}" PREVIEW_PILOT_LINK_FILE="${RUN}/pilot-invitation-link" \
+    node "${KIT}/seed-preview.mjs" >> "${LOGS}/seed.log" 2>&1 \
     || die "Falló la carga de datos de la vista previa; ver ${LOGS}/seed.log"
   if [[ -f "${SRC}/apps/platform-admin/website.js" ]]; then
     SUPABASE_URL="http://127.0.0.1:${PORT_SUPA}" SUPABASE_ANON_KEY="${PV_ANON_KEY}" PREVIEW_PASSWORD="${password}" \
