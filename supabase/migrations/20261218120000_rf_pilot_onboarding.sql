@@ -1017,6 +1017,9 @@ grant execute on function public.platform_start_free_pilot(uuid,integer,text,tex
 -- The pilot to decide on, locked. p_expected_ends_on is the end date the operator saw: a request
 -- built on a pilot that changed meanwhile (a repeated click, another operator) is refused instead
 -- of being applied twice.
+-- The refusal is PT409 (HTTP 409 Conflict through PostgREST), never 40001: PostgREST retries a
+-- transaction that fails with serialization_failure, and this refusal is deterministic, so a 40001
+-- here is retried until the gateway times out (PostgREST #3673, fixed after v14.7).
 create function habitta_internal.lock_free_pilot_for_decision(
   p_condominium_id uuid,
   p_expected_ends_on date
@@ -1039,7 +1042,7 @@ begin
     raise exception using errcode = '23514', message = 'the free pilot was already converted or closed';
   end if;
   if p_expected_ends_on is null or p_expected_ends_on <> pilot.ends_on then
-    raise exception using errcode = '40001',
+    raise exception using errcode = 'PT409',
       message = 'the free pilot changed since it was read; reload and decide again';
   end if;
   return pilot;

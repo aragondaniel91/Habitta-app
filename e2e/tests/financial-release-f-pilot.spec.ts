@@ -289,6 +289,9 @@ test.describe('Release F: piloto gratuito de punta a punta', () => {
       p_months: 2,
       p_note: 'Vista desactualizada',
     });
+    // A deterministic refusal (PT409 → HTTP 409), answered at once: a 40001 here would be retried
+    // by PostgREST until the gateway timed out.
+    expect(stale.status, JSON.stringify(stale.body)).toBe(409);
     expect(message(stale.body)).toContain('changed since it was read');
     const extended = await rpc(operator, 'platform_extend_free_pilot', {
       p_condominium_id: condominiumId,

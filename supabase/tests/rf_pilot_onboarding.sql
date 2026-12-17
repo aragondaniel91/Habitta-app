@@ -5,7 +5,7 @@
 -- an explicit effective date, never retroactively) or closes it. An earlier web app cannot turn a
 -- pilot into a trial. Ordinary subscriptions and other tenants keep billing as before.
 begin;
-select plan(94);
+select plan(95);
 
 -- ============================================================ structure
 select has_column('public','customer_invitations','commercial_condition','commercial condition is persisted');
@@ -263,11 +263,17 @@ select set_config('request.jwt.claim.sub','f1000000-0000-4000-8000-000000000001'
 select throws_ok(
   format($q$select public.platform_extend_free_pilot('%s'::uuid,'%s'::date,3,'Más tiempo')$q$,
     current_setting('rf.condo'), (current_date + 1)::text),
-  '40001','the free pilot changed since it was read; reload and decide again','a decision on a stale view is refused');
+  'PT409','the free pilot changed since it was read; reload and decide again','a decision on a stale view is refused');
 select throws_ok(
   format($q$select public.platform_extend_free_pilot('%s'::uuid,'%s'::date,3,'')$q$,
     current_setting('rf.condo'), current_setting('rf.ends')),
   '22023','a reason of 3 to 500 characters is required','an extension states its reason');
+select ok(
+  not exists (
+    select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+     where n.nspname in ('public', 'habitta_internal') and p.proname like '%free_pilot%'
+       and p.prosrc like '%''40001''%'),
+  'no pilot RPC refuses with 40001, which PostgREST would retry until the gateway times out');
 select is(
   (public.platform_extend_free_pilot(current_setting('rf.condo')::uuid, current_setting('rf.ends')::date, 3,
     'La administradora necesita un trimestre más'))->>'pilot_ends_on',
@@ -275,7 +281,7 @@ select is(
 select throws_ok(
   format($q$select public.platform_extend_free_pilot('%s'::uuid,'%s'::date,3,'Doble clic')$q$,
     current_setting('rf.condo'), current_setting('rf.ends')),
-  '40001',null,'a repeated extension request is not applied twice');
+  'PT409','the free pilot changed since it was read; reload and decide again','a repeated extension request is not applied twice');
 select is(
   (select next_action_code || ':' || pilot_status || ':' || pilot_ends_on::text
      from public.list_customer_invitations_for_platform() where id=current_setting('rf.id')::uuid),

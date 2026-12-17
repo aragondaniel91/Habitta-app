@@ -154,6 +154,13 @@ producción. La limpieza HAB-418 no se ejecutó. El cliente real no se incorpor�
 2. **E2E del piloto.** Al dejar de entregar el período de facturación de un piloto (para la app anterior), `main.tsx` de la app actual también dejó de escribir el traspaso, porque exigía plan y período, y el asistente no mostraba el piloto. La regla ahora es `hasInvitationHandoff`: plan con período, o piloto. Tiene pruebas unitarias y un contrato de fuente.
 3. **E2E de rollback.** Los botones de tipo de propiedad están dentro del `<label>` «Tipo de propiedad», que da su nombre accesible al primer botón. Se seleccionan por su título visible.
 
+**CI de 31ffe23b: rechazo desactualizado con timeout.**
+
+- El rechazo de una decisión construida sobre una vista desactualizada usaba SQLSTATE `40001` (serialization_failure).
+- PostgREST v14.7 (la que fija Supabase CLI 2.84.2) reintenta sin fin toda transacción que termina con `40001` (PostgREST #3673, corregido en #4222 después de esa versión). Como el rechazo es determinista, cada reintento volvía a fallar hasta que Kong cortaba con «The upstream server is timing out». pgTAP no lo veía porque llama directo a PostgreSQL.
+- El rechazo usa ahora `PT409`: HTTP 409 Conflict, sin reintentos. El mensaje, el bloqueo y la comprobación de la fecha no cambian.
+- pgTAP comprueba que ninguna RPC del piloto use `40001`, y el E2E exige HTTP 409.
+
 ## 3. F2 — Recibos (#639)
 
 - El recibo en pantalla es un documento con el monograma y nombre del condominio, número, estado,
