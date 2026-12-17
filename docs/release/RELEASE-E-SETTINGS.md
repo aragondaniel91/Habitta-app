@@ -287,6 +287,50 @@ E2E_ADMIN_EMAIL=habitta-e2e-admin@example.invalid E2E_ADMIN_PASSWORD=<contraseñ
   E2E_VISUAL_EVIDENCE_DIR=./release-e-evidence npm --prefix e2e run test:release-e
 ```
 
+### Ensayo de compatibilidad con el código base (run 49960973108, job 153995868066)
+
+El paso «Run the base branch financial suite on this branch's schema» ejecuta el Worker, la web,
+el fixture y las specs de `main` 634d6af4 sobre el esquema de esta PR. Resultado: 55 pruebas, 28
+aprobadas, 3 fallidas, 20 omitidas y 4 sin ejecutar.
+
+- HAB-629 (`financial-multi-admin-designated-approval`) no encuentra «Aprobación por
+  administradores autorizados».
+- workerd registra `Broken pipe` y `wrangler dev` sale con código 1.
+- Las dos pruebas siguientes que llaman al Worker (`financial-release-a-tenant-isolation` y
+  `financial-sole-admin-self-approval`) reciben `ECONNREFUSED 127.0.0.1:8787` en el primer
+  intento y en los dos reintentos.
+- La advertencia de Release A sobre «raw units endpoint» es una consecuencia: esa prueba depende
+  de la anterior, en serie, y quedó sin ejecutar.
+
+**Conclusión: fallo del laboratorio, no incompatibilidad con la migración.** Evidencia:
+
+1. El proceso del Worker terminó. Playwright no reinicia el `webServer`, así que cada llamada
+   posterior fue rechazada (`ECONNREFUSED`, sin respuesta HTTP). Es un fallo de proceso, no una
+   respuesta errónea de la base de datos.
+2. La pantalla Equipo, donde aparece el texto de HAB-629, solo se monta después de que la
+   aplicación cargue el espacio de trabajo por el Worker (`/v1/organizations`,
+   `/v1/condominiums`, `/v1/memberships`). Con el Worker caído se ve el aviso de error del
+   espacio de trabajo, no la pantalla. El inicio de sesión y la URL `/app/team` sí se cumplieron:
+   usan Supabase Auth directamente.
+3. La migración `20261217120000` es puramente aditiva: dos columnas anulables en `profiles` y dos
+   funciones nuevas. Es el único archivo de migración que añade la PR. No modifica ninguna función,
+   política, vista ni RPC existente, y ninguna función existente lee la fila completa de
+   `profiles`. El código de 634d6af4 no hace referencia a `phone`, `preferred_language`,
+   `get_my_profile_v1` ni `update_my_profile_v1` de `profiles`.
+4. En el mismo job, sobre la misma base de datos con la migración aplicada, la suite financiera
+   de esta PR aprobó HAB-629 y las otras dos pruebas (63 pruebas: 43 aprobadas, 0 fallidas).
+   También aprobaron Release A (16/16) y tres de las cuatro pruebas de Release E.
+5. El mismo ensayo aprobó con la base anterior, 1ee4b949, que ya contenía la spec de HAB-629: PR
+   #655, run 49856838905, 35 aprobadas y 0 fallidas. La ejecución de `main` en 634d6af4 (run
+   49866807168) también aprobó HAB-629.
+6. Supabase Database Tests (pgTAP, todas las pruebas sobre el esquema completo) aprobó.
+
+No se desactivó ni se debilitó nada: el ensayo, sus aserciones y el control de omisiones de
+Release A siguen iguales. El log completo del job exige permisos de administrador del
+repositorio, así que la causa exacta del `Broken pipe` de workerd no se pudo leer desde el entorno
+aislado. Si la repetición del job vuelve a fallar del mismo modo, hay que revisar ese log antes de
+aceptar.
+
 ### Defecto corregido durante la integración
 
 Guardar Mi cuenta copia nombre e idioma en los metadatos de Auth. Supabase responde con

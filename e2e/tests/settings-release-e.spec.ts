@@ -204,7 +204,9 @@ test.describe('Configuración reorganizada (Release E)', () => {
       await remove.click();
       const dialog = page.getByRole('dialog');
       await expect(dialog.getByRole('button', { name: 'Keep access' })).toBeVisible();
-      await expect(dialog.getByRole('button', { name: 'Close dialog' })).toBeVisible();
+      // The × inside the dialog is "Close"; "Close dialog" names the backdrop outside it.
+      await expect(dialog.getByRole('button', { name: 'Close', exact: true })).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Close dialog', exact: true })).toHaveCount(1);
       await expect(dialog).toContainText('Remove access');
       await evidence(page, 'usuarios-dialog-english');
       await dialog.getByRole('button', { name: 'Keep access' }).click();

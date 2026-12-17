@@ -412,6 +412,9 @@ describe('Release E — administration panels in English', () => {
     expect(dialog.textContent).toContain('Remove team access');
     expect(dialog.textContent).toContain('Keep access');
     expect(dialog.querySelector('[aria-label="Close"]')).not.toBeNull();
+    // "Close dialog" names the backdrop, outside the dialog; the E2E journey relies on this.
+    expect(dialog.querySelector('[aria-label="Close dialog"]')).toBeNull();
+    expect(document.body.querySelectorAll('button[aria-label="Close dialog"]')).toHaveLength(1);
     expect(spanishLeft(dialog)).toEqual([]);
   });
 
