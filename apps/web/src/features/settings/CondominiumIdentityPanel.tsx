@@ -6,6 +6,7 @@ import { FormActions, FormGrid } from '../../components/FormLayout';
 import { Button, Field, InfoHint, Surface } from '../../components/ui';
 import { SettingsIcon } from '../../components/icons';
 import { apiRequest } from '../../lib/api';
+import { usePanelI18n } from './panels-i18n';
 
 type Condominium = {
   id: string;
@@ -87,6 +88,7 @@ export function CondominiumIdentityPanel({
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
+  const { t, requestError } = usePanelI18n();
 
   const load = useCallback(async () => {
     setError('');
@@ -97,14 +99,10 @@ export function CondominiumIdentityPanel({
       setCondominium(row);
       const organizations = await apiRequest<Organization[]>('/v1/organizations', session);
       setOrganization(organizations.find((item) => item.id === row.organization_id) ?? null);
-    } catch (requestError) {
-      setError(
-        requestError instanceof Error
-          ? requestError.message
-          : 'No se pudo cargar la identidad del condominio.',
-      );
+    } catch (failure) {
+      setError(requestError(failure, 'identity.error.load'));
     }
-  }, [condominiumId, session]);
+  }, [condominiumId, requestError, session]);
 
   useEffect(() => {
     void load();
@@ -157,15 +155,11 @@ export function CondominiumIdentityPanel({
         }),
       });
       setDrawer(null);
-      setMessage('Datos del condominio actualizados.');
+      setMessage(t('identity.saved'));
       onRenamed?.(form.name.trim());
       await load();
-    } catch (requestError) {
-      setError(
-        requestError instanceof Error
-          ? requestError.message
-          : 'No se pudieron guardar los datos del condominio.',
-      );
+    } catch (failure) {
+      setError(requestError(failure, 'identity.error.save'));
     } finally {
       setBusy('');
     }
@@ -182,14 +176,10 @@ export function CondominiumIdentityPanel({
         body: JSON.stringify({ name: organizationName.trim() }),
       });
       setDrawer(null);
-      setMessage('Nombre de la organización actualizado.');
+      setMessage(t('identity.organizationSaved'));
       await load();
-    } catch (requestError) {
-      setError(
-        requestError instanceof Error
-          ? requestError.message
-          : 'No se pudo actualizar la organización.',
-      );
+    } catch (failure) {
+      setError(requestError(failure, 'identity.error.organization'));
     } finally {
       setBusy('');
     }
@@ -203,12 +193,11 @@ export function CondominiumIdentityPanel({
       <Surface className="settings-panel settings-identity-card">
         <div className="settings-section-heading">
           <div>
-            <span className="settings-kicker">Identificación</span>
+            <span className="settings-kicker">{t('identity.kicker')}</span>
             <h2>
-              Datos del condominio
-              <InfoHint label="Más información sobre datos del condominio">
-                Estos datos aparecen en recibos, certificados de solvencia y comunicaciones.
-                Corrígelos aquí cuando cambien o si quedó un error en la configuración inicial.
+              {t('identity.title')}
+              <InfoHint label={t('shared.moreInfo', { topic: t('identity.hintTopic') })}>
+                {t('identity.hint')}
               </InfoHint>
             </h2>
           </div>
@@ -228,34 +217,34 @@ export function CondominiumIdentityPanel({
 
         <dl className="settings-account-details">
           <div>
-            <dt>Condominio</dt>
+            <dt>{t('identity.condominium')}</dt>
             <dd>{condominium?.name ?? '—'}</dd>
           </div>
           <div>
-            <dt>Organización</dt>
+            <dt>{t('identity.organization')}</dt>
             <dd>{organization?.name ?? '—'}</dd>
           </div>
           <div>
-            <dt>Identificación legal</dt>
+            <dt>{t('identity.legalId')}</dt>
             <dd>
               {condominium?.legal_id_number
                 ? `${condominium.legal_id_type ?? 'ID'} ${condominium.legal_id_number}`
-                : 'Sin registrar'}
+                : t('shared.notRegistered')}
             </dd>
           </div>
           <div>
-            <dt>Dirección</dt>
+            <dt>{t('identity.address')}</dt>
             <dd>
               {condominium?.address_line1
                 ? `${condominium.address_line1}${condominium.city ? `, ${condominium.city}` : ''}`
-                : 'Sin registrar'}
+                : t('shared.notRegistered')}
             </dd>
           </div>
         </dl>
 
         <FormActions align="start">
           <Button disabled={!condominium} onClick={openCondominiumDrawer} size="sm">
-            Editar datos del condominio
+            {t('identity.edit')}
           </Button>
           <Button
             disabled={!organization}
@@ -263,25 +252,21 @@ export function CondominiumIdentityPanel({
             size="sm"
             variant="secondary"
           >
-            Renombrar organización
+            {t('identity.renameOrganization')}
           </Button>
         </FormActions>
       </Surface>
 
       {drawer === 'condominium' && form ? (
         <Drawer
-          eyebrow="Configuración"
+          eyebrow={t('shared.settings')}
           onClose={() => setDrawer(null)}
           prefix="settings"
-          title="Editar datos del condominio"
+          title={t('identity.edit')}
         >
           <form className="settings-form ux-form" onSubmit={(event) => void saveProfile(event)}>
-            <p className="settings-drawer-intro">
-              El nombre es el que Habitta pide escribir para confirmar una eliminación, y la
-              identificación legal es la que se imprime en recibos y solvencias. La estructura de
-              torres y unidades no se cambia desde aquí.
-            </p>
-            <Field label="Nombre del condominio" required>
+            <p className="settings-drawer-intro">{t('identity.drawerIntro')}</p>
+            <Field label={t('identity.field.name')} required>
               <input
                 className="input"
                 maxLength={120}
@@ -291,7 +276,10 @@ export function CondominiumIdentityPanel({
               />
             </Field>
             <FormGrid>
-              <Field hint="Denominación registrada, si es distinta." label="Nombre legal">
+              <Field
+                hint={t('identity.field.legalName.hint')}
+                label={t('identity.field.legalName')}
+              >
                 <input
                   className="input"
                   maxLength={160}
@@ -299,7 +287,10 @@ export function CondominiumIdentityPanel({
                   value={form.legalName}
                 />
               </Field>
-              <Field hint="Por ejemplo RIF." label="Tipo de identificación">
+              <Field
+                hint={t('identity.field.legalIdType.hint')}
+                label={t('identity.field.legalIdType')}
+              >
                 <input
                   className="input"
                   maxLength={24}
@@ -308,7 +299,10 @@ export function CondominiumIdentityPanel({
                 />
               </Field>
             </FormGrid>
-            <Field hint="Aparece en recibos y certificados." label="Número de identificación">
+            <Field
+              hint={t('identity.field.legalIdNumber.hint')}
+              label={t('identity.field.legalIdNumber')}
+            >
               <input
                 className="input"
                 maxLength={40}
@@ -316,7 +310,7 @@ export function CondominiumIdentityPanel({
                 value={form.legalIdNumber}
               />
             </Field>
-            <Field label="Dirección" required>
+            <Field label={t('identity.field.address1')} required>
               <input
                 className="input"
                 maxLength={200}
@@ -325,7 +319,7 @@ export function CondominiumIdentityPanel({
                 value={form.addressLine1}
               />
             </Field>
-            <Field label="Complemento de dirección">
+            <Field label={t('identity.field.address2')}>
               <input
                 className="input"
                 maxLength={200}
@@ -334,7 +328,7 @@ export function CondominiumIdentityPanel({
               />
             </Field>
             <FormGrid>
-              <Field label="Ciudad" required>
+              <Field label={t('identity.field.city')} required>
                 <input
                   className="input"
                   maxLength={120}
@@ -343,7 +337,7 @@ export function CondominiumIdentityPanel({
                   value={form.city}
                 />
               </Field>
-              <Field label="Estado o región">
+              <Field label={t('identity.field.state')}>
                 <input
                   className="input"
                   maxLength={120}
@@ -353,7 +347,7 @@ export function CondominiumIdentityPanel({
               </Field>
             </FormGrid>
             <FormGrid>
-              <Field label="Municipio">
+              <Field label={t('identity.field.municipality')}>
                 <input
                   className="input"
                   maxLength={120}
@@ -361,7 +355,7 @@ export function CondominiumIdentityPanel({
                   value={form.municipality}
                 />
               </Field>
-              <Field label="Parroquia">
+              <Field label={t('identity.field.parish')}>
                 <input
                   className="input"
                   maxLength={120}
@@ -371,7 +365,11 @@ export function CondominiumIdentityPanel({
               </Field>
             </FormGrid>
             <FormGrid>
-              <Field hint="Código ISO de dos letras." label="País" required>
+              <Field
+                hint={t('identity.field.country.hint')}
+                label={t('identity.field.country')}
+                required
+              >
                 <input
                   className="input"
                   maxLength={2}
@@ -380,7 +378,7 @@ export function CondominiumIdentityPanel({
                   value={form.countryCode}
                 />
               </Field>
-              <Field label="Código postal">
+              <Field label={t('identity.field.postalCode')}>
                 <input
                   className="input"
                   maxLength={24}
@@ -389,7 +387,11 @@ export function CondominiumIdentityPanel({
                 />
               </Field>
             </FormGrid>
-            <Field hint="Por ejemplo America/Caracas." label="Zona horaria" required>
+            <Field
+              hint={t('identity.field.timezone.hint')}
+              label={t('identity.field.timezone')}
+              required
+            >
               <input
                 className="input"
                 maxLength={64}
@@ -399,7 +401,7 @@ export function CondominiumIdentityPanel({
               />
             </Field>
             <FormGrid>
-              <Field label="Moneda principal" required>
+              <Field label={t('identity.field.primaryCurrency')} required>
                 <input
                   className="input"
                   maxLength={3}
@@ -410,7 +412,10 @@ export function CondominiumIdentityPanel({
                   value={form.primaryCurrencyCode}
                 />
               </Field>
-              <Field hint="Debe ser distinta de la principal." label="Moneda secundaria">
+              <Field
+                hint={t('identity.field.secondaryCurrency.hint')}
+                label={t('identity.field.secondaryCurrency')}
+              >
                 <input
                   className="input"
                   maxLength={3}
@@ -423,10 +428,10 @@ export function CondominiumIdentityPanel({
             </FormGrid>
             <FormActions sticky>
               <Button onClick={() => setDrawer(null)} type="button" variant="secondary">
-                Cancelar
+                {t('shared.cancel')}
               </Button>
               <Button disabled={busy === 'condominium'} type="submit">
-                {busy === 'condominium' ? 'Guardando…' : 'Guardar cambios'}
+                {busy === 'condominium' ? t('shared.saving') : t('shared.save')}
               </Button>
             </FormActions>
           </form>
@@ -435,20 +440,17 @@ export function CondominiumIdentityPanel({
 
       {drawer === 'organization' ? (
         <Drawer
-          eyebrow="Configuración"
+          eyebrow={t('shared.settings')}
           onClose={() => setDrawer(null)}
           prefix="settings"
-          title="Renombrar organización"
+          title={t('identity.renameOrganization')}
         >
           <form
             className="settings-form ux-form"
             onSubmit={(event) => void saveOrganization(event)}
           >
-            <p className="settings-drawer-intro">
-              La organización agrupa a los condominios que administras. Cambiar su nombre no afecta
-              ningún dato financiero.
-            </p>
-            <Field label="Nombre de la organización" required>
+            <p className="settings-drawer-intro">{t('identity.organizationIntro')}</p>
+            <Field label={t('identity.field.organizationName')} required>
               <input
                 className="input"
                 maxLength={120}
@@ -459,10 +461,10 @@ export function CondominiumIdentityPanel({
             </Field>
             <FormActions sticky>
               <Button onClick={() => setDrawer(null)} type="button" variant="secondary">
-                Cancelar
+                {t('shared.cancel')}
               </Button>
               <Button disabled={busy === 'organization'} type="submit">
-                {busy === 'organization' ? 'Guardando…' : 'Guardar cambios'}
+                {busy === 'organization' ? t('shared.saving') : t('shared.save')}
               </Button>
             </FormActions>
           </form>

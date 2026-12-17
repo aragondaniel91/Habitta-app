@@ -117,18 +117,44 @@ todas formas sería rechazado.
 
 **Bilingüe**
 
-- Diccionario ES/EN propio de Configuración (`features/settings/i18n.ts`), con paridad de
-  claves y de marcadores verificada por pruebas.
+- Todas las secciones de Configuración funcionan íntegramente en español y en inglés:
+  formularios, botones, validaciones, estados, diálogos y mensajes de error. No queda ningún
+  aviso de «solo en español».
+- Diccionarios con paridad de claves y de marcadores verificada por pruebas:
+  - `features/settings/i18n.ts`: cuenta, seguridad, notificaciones, cobros y soporte.
+  - `features/settings/panels-i18n.ts`: los paneles reutilizados (Perfil del condominio y zona
+    de peligro, Usuarios y accesos, Respaldo y exportación, Plan y facturación) y el panel de
+    pagos con tarjeta (Stripe) de Métodos de cobro.
+  - `features/settings/guides-en.ts`: las guías de Ayuda y soporte. Los demás módulos de la
+    aplicación siguen rotulados en español, así que la guía inglesa cita cada botón entre
+    comillas tal como aparece en pantalla (por ejemplo, Press “Registrar pago”).
+  - `features/settings/export-dataset-labels.ts`: nombres ingleses de los conjuntos de datos
+    exportables, tomados de `label_en` del catálogo de Release D. Una prueba los mantiene
+    sincronizados con la migración.
+- Componentes compartidos: `Dialog`, `ConfirmDialog` y `Drawer` toman sus textos fijos (cerrar,
+  cancelar, «Confirmación requerida», «Esta acción no se puede deshacer») de
+  `components/ui-language.ts`. El valor por defecto es español, así que el resto de la aplicación
+  no cambia; Configuración aporta el idioma de la persona.
+- Las librerías que redactan textos aceptan el idioma, con español por defecto y sin cambiar
+  ninguna regla: `paymentApprovalPolicyCopy`, roles administrativos, errores de equipo (ahora con
+  código, `TeamAccessError`), estado y notas de la suscripción, errores de promociones, y la
+  descripción, el progreso y los errores de las exportaciones.
+- Mensajes del servidor: el API redacta sus `publicMessage` en español. En inglés, la pantalla
+  explica el fallo según su estado (sesión, permiso, servidor) o con su propio texto; los
+  rechazos de equipo conservan su significado exacto gracias al código.
+- Se mantienen en español a propósito, porque son datos o los comprueba el servidor:
+  - La frase de confirmación `ELIMINAR <nombre>` de la zona de peligro.
+  - El nombre «Tarjeta (USD)» que se guarda como método de pago.
+  - El nombre del archivo `LEEME.txt` dentro del ZIP.
 - El idioma guardado en Mi cuenta se aplica en el acto a todo el módulo.
-- Los paneles reutilizados que aún están solo en español (perfil del condominio, usuarios,
-  respaldo y plan) muestran un aviso en inglés. Traducirlos es una entrega posterior.
 
 ## 3. Decisiones
 
 - **MFA no se ofrece.** El API (Worker) y las políticas RLS no exigen `aal2`. Un segundo factor
   añadido solo en la interfaz no protegería nada y aparentaría una garantía inexistente. La
   instrucción era no exponer controles de seguridad que no operan. Integrarlo de verdad exige
-  que el Worker y las políticas comprueben `aal2`; queda como propuesta.
+  que el Worker y las políticas comprueben `aal2`. El fundador aceptó posponer MFA hasta que
+  exista una implementación real y segura.
 - **Una migración aditiva**, `20261217120000_re_personal_account_profile.sql`.
   - `profiles` no tenía ninguna ruta de escritura para su dueño, y el nombre que muestran pagos
     y exportaciones sale de `profiles.full_name`.
@@ -170,9 +196,11 @@ metadatos de Auth se conserva.
 | `tsc --noEmit` (e2e)                                | OK                                              |
 | ESLint web y api                                    | OK                                              |
 | Prettier en los archivos cambiados                  | OK                                              |
-| Vitest web                                          | 231 archivos, 1266 pruebas, todas OK            |
-| Vitest api                                          | 769/770; ver nota 1                             |
+| Vitest web                                          | 233 archivos, 1291 pruebas, todas OK            |
+| Vitest api                                          | 769/770; ver nota 1 (el API no cambió en el ajuste bilingüe) |
 | `vite build`                                        | OK                                              |
+| `node --test check-release-e-settings.test.mjs`     | 3/3 OK                                          |
+| `playwright test --list --project=release-e-settings` | 4 pruebas asignadas al proyecto               |
 | pgTAP `re_personal_account_profile.sql` (17) y registro SD | No ejecutado localmente; ver nota 2      |
 | Playwright `settings-release-e.spec.ts`             | No ejecutado localmente; ver nota 3             |
 
@@ -182,15 +210,44 @@ Notas:
    disponible en el entorno aislado. La prueba que invoca (`notification-worker.test.ts`) pasa
    en la misma ejecución.
 2. No hay Postgres ni Docker en el entorno aislado; corresponde a CI.
-3. Requiere el laboratorio aislado (`E2E_ADMIN_*`); corresponde a CI.
+3. Necesita la pila local de Supabase y el Worker; corresponde a CI.
 
 Una prueba omitida no es una prueba superada: pgTAP y E2E deben pasar en CI antes de la
 aceptación.
+
+### Cómo las ejecuta CI
+
+- **pgTAP** (`supabase-tests.yml`). La PR toca `supabase/`, así que el job ejecuta
+  `supabase test db` sobre todos los archivos de `supabase/tests/`, incluido
+  `re_personal_account_profile.sql` (`plan(17)`). La anotación «pgTAP» muestra ahora también la
+  línea de ese archivo.
+- **E2E** (`financial-e2e.yml`). Antes la spec no correspondía a ningún proyecto de Playwright y
+  no se habría ejecutado nunca. Ahora:
+  - Tiene su propio proyecto, `release-e-settings` (`npm --prefix e2e run test:release-e`).
+  - Se ejecuta después de las pruebas de Release A, sobre los mismos datos sintéticos locales y
+    con el administrador `habitta-e2e-admin@example.invalid`.
+  - El paso «Require every Release E settings test to have passed»
+    (`scripts/check-release-e-settings.mjs`) exige que las 4 pruebas se hayan ejecutado y
+    aprobado a la primera. Una omitida, ausente, renombrada o con reintento falla el job.
+  - Las capturas que toma la spec se publican como artefacto `release-e-settings-screenshots`
+    (14 días) para la aceptación visual. Son solo PNG de datos sintéticos; no se sube ningún
+    informe, traza ni log (HAB-528).
+  - El filtro de relevancia del workflow incluye ahora Configuración (`features/settings/`,
+    `SettingsPage`, `TeamAccessPage` y los componentes compartidos de diálogo).
 
 Pruebas nuevas:
 
 - `release-e-settings.test.ts`: validaciones de cuenta y contraseña, importes y mensajes del
   plan, familias de cobro, soporte, paridad ES/EN y ausencia de MFA y de credenciales.
+- `release-e-panels-i18n.test.ts`: paridad ES/EN de los diccionarios, ausencia de texto
+  español en los diccionarios ingleses, catálogo de exportación sincronizado con la migración,
+  guías con los mismos pasos que la ayuda española, y textos de equipo, suscripción,
+  promociones, exportaciones y errores en ambos idiomas.
+- `release-e-panels-i18n.dom.test.tsx`: la página real en inglés para Perfil del condominio
+  (con formulario y error del servidor), Usuarios y accesos (con diálogo y rechazo del
+  servidor), Respaldo y exportación (con validación), Plan y facturación, guías de soporte y
+  pagos con tarjeta. Busca cualquier texto español visible, incluidos `aria-label`,
+  `placeholder` y `title`, y comprueba que en español todo sigue igual.
 - `release-e-settings.dom.test.tsx`:
   - Guardado de Mi cuenta y cambio de idioma.
   - Aviso de cambios sin guardar.
@@ -204,6 +261,8 @@ Pruebas nuevas:
   - Escritorio y móvil sin desbordamiento.
   - Redirección desde `/app/team` y enlaces anteriores.
   - Guardado y restauración del teléfono propio.
+  - Recorrido en inglés por Perfil del condominio, Usuarios y accesos, Respaldo, Plan y
+    Soporte, con capturas. Restaura el idioma español al terminar.
 
 ## 6. Vista previa con datos sintéticos
 
@@ -214,5 +273,6 @@ sintético:
 pnpm --filter @habitta/web dev   # http://localhost:5173/app/settings
 ```
 
-Las capturas de evidencia se generan con
-`E2E_VISUAL_EVIDENCE_DIR=… npx playwright test tests/settings-release-e.spec.ts`.
+Las capturas de evidencia las genera CI (artefacto `release-e-settings-screenshots` del
+workflow Financial E2E). Localmente, con la pila de Supabase en marcha:
+`E2E_VISUAL_EVIDENCE_DIR=… npm --prefix e2e run test:release-e`.

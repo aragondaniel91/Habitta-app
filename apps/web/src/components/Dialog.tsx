@@ -2,6 +2,7 @@ import { useCallback, useId, useRef } from 'react';
 import type { HTMLAttributes, KeyboardEvent, ReactNode } from 'react';
 import { useDialogBehavior } from './Drawer';
 import { Button } from './ui';
+import { useUiChrome } from './ui-language';
 import '../app-dialog.css';
 
 type DialogProps = {
@@ -67,11 +68,12 @@ export function Dialog({
   );
 
   useDialogBehavior(panel, requestClose);
+  const chrome = useUiChrome();
 
   return (
     <div className="app-dialog-layer" role="presentation">
       <button
-        aria-label="Cerrar diálogo"
+        aria-label={chrome('closeDialog')}
         className="app-dialog-backdrop"
         disabled={closeDisabled}
         onClick={requestClose}
@@ -96,7 +98,7 @@ export function Dialog({
             {description ? <p id={descriptionId}>{description}</p> : null}
           </div>
           <Button
-            aria-label="Cerrar"
+            aria-label={chrome('close')}
             className="app-dialog__close"
             data-confirm-dialog-action="cancel"
             disabled={closeDisabled}
@@ -141,17 +143,18 @@ export function ConfirmDialog({
   confirmLabel,
   onConfirm,
   onCancel,
-  cancelLabel = 'Cancelar',
+  cancelLabel,
   busy = false,
-  busyLabel = 'Procesando…',
+  busyLabel,
   destructive = false,
   children,
 }: ConfirmDialogProps) {
+  const chrome = useUiChrome();
   return (
     <Dialog
       closeDisabled={busy}
       description={description}
-      {...(destructive ? { eyebrow: 'Confirmación requerida' } : {})}
+      {...(destructive ? { eyebrow: chrome('confirmationRequired') } : {})}
       onClose={onCancel}
       requireExplicitConfirm={destructive}
       size="sm"
@@ -161,7 +164,7 @@ export function ConfirmDialog({
         {children}
         {destructive ? (
           <div className="app-dialog__danger-note" role="note">
-            Esta acción no se puede deshacer.
+            {chrome('irreversible')}
           </div>
         ) : null}
       </DialogBody>
@@ -174,7 +177,7 @@ export function ConfirmDialog({
           type="button"
           variant="secondary"
         >
-          {cancelLabel}
+          {cancelLabel ?? chrome('cancel')}
         </Button>
         <Button
           autoFocus={!destructive}
@@ -184,7 +187,7 @@ export function ConfirmDialog({
           type="button"
           variant={destructive ? 'danger' : 'primary'}
         >
-          {busy ? busyLabel : confirmLabel}
+          {busy ? (busyLabel ?? chrome('processing')) : confirmLabel}
         </Button>
       </DialogFooter>
     </Dialog>

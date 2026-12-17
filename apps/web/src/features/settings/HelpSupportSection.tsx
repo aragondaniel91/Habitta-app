@@ -7,6 +7,7 @@ import { APP_ROUTES } from '../../navigation';
 import { allowedRoutes, type CondominiumRole } from '../../lib/roles';
 import { supabase } from '../../supabase';
 import { MODULE_HELP } from '../help/module-help';
+import { GUIDES_EN, type GuideCopy, type GuideRouteKey } from './guides-en';
 import { useSettingsI18n, type SettingsMessageKey } from './i18n';
 
 /*
@@ -464,11 +465,25 @@ function HelpGuides({ roles, language }: { roles: readonly CondominiumRole[]; la
       allowedRoutes(APP_ROUTES, [...roles]).filter((route) => route.key !== 'board-groups-preview'),
     [roles],
   );
+  // The guide of each module in the person's language: the module help in Spanish, its English
+  // version otherwise.
+  const guide = (route: (typeof routes)[number]): GuideCopy & { title: string } => {
+    const english = language === 'en' ? GUIDES_EN[route.key as GuideRouteKey] : undefined;
+    if (english) return { ...english, title: english.label };
+    const help = MODULE_HELP[route.key];
+    return {
+      label: route.label,
+      title: route.title,
+      purpose: help.purpose,
+      steps: help.steps,
+      troubleshooting: help.troubleshooting ?? [],
+    };
+  };
   const normalized = query.trim().toLowerCase();
   const matches = routes.filter((route) => {
     if (!normalized) return true;
-    const help = MODULE_HELP[route.key];
-    return [route.label, route.title, help.purpose].join(' ').toLowerCase().includes(normalized);
+    const copy = guide(route);
+    return [copy.label, copy.title, copy.purpose].join(' ').toLowerCase().includes(normalized);
   });
 
   return (
@@ -477,9 +492,6 @@ function HelpGuides({ roles, language }: { roles: readonly CondominiumRole[]; la
         <div>
           <h3>{t('support.guides.title')}</h3>
           <p className="settings-muted">{t('support.guides.description')}</p>
-          {language === 'en' ? (
-            <p className="settings-muted">{t('support.guides.spanish')}</p>
-          ) : null}
         </div>
       </div>
       <Field label={t('support.guides.search')}>
@@ -493,11 +505,11 @@ function HelpGuides({ roles, language }: { roles: readonly CondominiumRole[]; la
       {matches.length ? (
         <div className="settings-guides">
           {matches.map((route) => {
-            const help = MODULE_HELP[route.key];
+            const help = guide(route);
             return (
               <details key={route.key}>
                 <summary>
-                  <strong>{route.label}</strong>
+                  <strong>{help.label}</strong>
                   <small>{help.purpose}</small>
                 </summary>
                 <h4>{t('support.guides.steps')}</h4>
@@ -506,7 +518,7 @@ function HelpGuides({ roles, language }: { roles: readonly CondominiumRole[]; la
                     <li key={step}>{step}</li>
                   ))}
                 </ol>
-                {help.troubleshooting?.length ? (
+                {help.troubleshooting.length ? (
                   <>
                     <h4>{t('support.guides.troubleshooting')}</h4>
                     <ul>

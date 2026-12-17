@@ -11,6 +11,7 @@ import { Badge, Button, Field, Surface } from '../../components/ui';
 import { apiRequest } from '../../lib/api';
 import { previewProcessingFee, type FeeMode } from '../../lib/processing-fee';
 import { useCondominiumRoles } from '../../lib/roles';
+import { usePanelI18n, type PanelMessageKey } from './panels-i18n';
 
 type ConnectionStatus =
   | 'pending'
@@ -63,61 +64,34 @@ type Charge = {
   created_at: string;
 };
 
-const STATUS: Record<
-  ConnectionStatus,
-  { label: string; tone: 'neutral' | 'success' | 'info' | 'warning'; help: string }
-> = {
-  pending: {
-    label: 'Sin iniciar',
-    tone: 'neutral',
-    help: 'Todavía no se creó la cuenta en Stripe.',
-  },
-  onboarding: {
-    label: 'Faltan datos',
-    tone: 'info',
-    help: 'Stripe necesita que completes los datos del condominio y su cuenta bancaria.',
-  },
-  verifying: {
-    label: 'En verificación',
-    tone: 'info',
-    help: 'Stripe está revisando la información. Puede tardar unos días.',
-  },
-  connected: {
-    label: 'Lista para cobrar',
-    tone: 'success',
-    help: 'La cuenta puede recibir pagos con tarjeta.',
-  },
-  requires_attention: {
-    label: 'Requiere atención',
-    tone: 'warning',
-    help: 'Stripe pidió algo más. Los pagos con tarjeta están pausados hasta resolverlo.',
-  },
-  disabled: { label: 'Desactivada', tone: 'neutral', help: 'Esta conexión ya no se usa.' },
-  replaced: {
-    label: 'Sustituida',
-    tone: 'neutral',
-    help: 'Se reemplazó por otra cuenta; su historial se conserva.',
-  },
+const STATUS_TONE: Record<ConnectionStatus, 'neutral' | 'success' | 'info' | 'warning'> = {
+  pending: 'neutral',
+  onboarding: 'info',
+  verifying: 'info',
+  connected: 'success',
+  requires_attention: 'warning',
+  disabled: 'neutral',
+  replaced: 'neutral',
 };
 
-const DISPLAY_STATE: Record<string, string> = {
-  initiated: 'Pago iniciado',
-  processing: 'En proceso',
-  provider_confirmed: 'Cobro confirmado por Stripe',
-  pending_admin_approval: 'Pendiente de aprobación',
-  approved: 'Pago aprobado',
-  settled: 'Liquidado en el banco',
-  refund: 'Reembolso',
-  dispute: 'Disputa',
-  reversed: 'Reversado',
-  failed: 'Fallido',
-  canceled: 'Cancelado',
-};
+const CHARGE_STATES = [
+  'initiated',
+  'processing',
+  'provider_confirmed',
+  'pending_admin_approval',
+  'approved',
+  'settled',
+  'refund',
+  'dispute',
+  'reversed',
+  'failed',
+  'canceled',
+];
 
-const money = (value: string | number | null, currency: string) =>
+const money = (value: string | number | null, currency: string, locale = 'es-VE') =>
   value === null || value === undefined
     ? '—'
-    : new Intl.NumberFormat('es-VE', { style: 'currency', currency }).format(Number(value));
+    : new Intl.NumberFormat(locale, { style: 'currency', currency }).format(Number(value));
 
 export function PaymentProvidersPanel({
   condominiumId,
@@ -128,6 +102,7 @@ export function PaymentProvidersPanel({
 }) {
   const roles = useCondominiumRoles();
   const canManage = roles.includes('condominium_admin') || roles.includes('accountant');
+  const { t, locale, requestError } = usePanelI18n();
   const [data, setData] = useState<ProvidersResponse | null>(null);
   const [charges, setCharges] = useState<Charge[]>([]);
   const [busy, setBusy] = useState(false);
@@ -162,12 +137,12 @@ export function PaymentProvidersPanel({
   useEffect(() => {
     let cancelled = false;
     void refresh().catch(() => {
-      if (!cancelled) setError('No pudimos cargar la configuración de pagos con tarjeta.');
+      if (!cancelled) setError(t('providers.loadError'));
     });
     return () => {
       cancelled = true;
     };
-  }, [refresh]);
+  }, [refresh, t]);
 
   // Coming back from Stripe's onboarding: re-read the account once.
   useEffect(() => {
@@ -189,7 +164,7 @@ export function PaymentProvidersPanel({
       setNotice(success);
       await refresh();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'No se pudo completar la acción.');
+      setError(requestError(cause, 'providers.actionError'));
     } finally {
       setBusy(false);
     }
@@ -206,26 +181,22 @@ export function PaymentProvidersPanel({
         },
       );
       window.location.assign(response.onboardingUrl);
-    }, 'Abriendo Stripe…');
+    }, t('providers.opening'));
 
   if (!data && !error)
     return (
       <Surface className="settings-panel">
-        <p>Cargando pagos con tarjeta…</p>
+        <p>{t('providers.loading')}</p>
       </Surface>
     );
 
   return (
     <Surface className="settings-panel payment-providers-panel">
       <header>
-        <h2>Pagos con tarjeta (Stripe)</h2>
-        <p>
-          Los residentes pagan con tarjeta y el dinero llega directamente a la cuenta Stripe del
-          condominio. Habitta no recibe ni guarda esos fondos. Cada pago sigue necesitando tu
-          aprobación, como hoy.
-        </p>
+        <h2>{t('providers.title')}</h2>
+        <p>{t('providers.intro')}</p>
         {data?.environment === 'sandbox' ? (
-          <Badge tone="info">Modo de prueba: no se cobra dinero real</Badge>
+          <Badge tone="info">{t('providers.sandbox')}</Badge>
         ) : null}
       </header>
 
@@ -240,17 +211,15 @@ export function PaymentProvidersPanel({
         </p>
       ) : null}
       {data && !data.connectConfigured ? (
-        <p className="form-hint">
-          Los pagos con tarjeta todavía no están habilitados en este entorno de Habitta.
-        </p>
+        <p className="form-hint">{t('providers.notEnabled')}</p>
       ) : null}
 
       {!active ? (
         <div>
-          <p>El condominio aún no tiene una cuenta Stripe conectada.</p>
+          <p>{t('providers.noAccount')}</p>
           {canManage && data?.connectConfigured ? (
             <Button disabled={busy} onClick={() => void startOnboarding(false)} type="button">
-              Conectar la cuenta Stripe del condominio
+              {t('providers.connect')}
             </Button>
           ) : null}
         </div>
@@ -262,10 +231,9 @@ export function PaymentProvidersPanel({
           onContinue={() => void startOnboarding(false)}
           onDisable={() =>
             setConfirmation({
-              title: 'Desactivar pagos con tarjeta',
-              description:
-                'Los residentes ya no podrán pagar con tarjeta. Los pagos anteriores y su historial se conservan.',
-              confirmLabel: 'Desactivar',
+              title: t('providers.disable.title'),
+              description: t('providers.disable.description'),
+              confirmLabel: t('providers.disable.confirm'),
               destructive: true,
               action: () =>
                 void run(
@@ -273,23 +241,22 @@ export function PaymentProvidersPanel({
                     apiRequest(`${base}/${active.connection_id}/disable`, session, {
                       method: 'POST',
                     }),
-                  'Conexión desactivada.',
+                  t('providers.disabled'),
                 ),
             })
           }
           onReplace={() =>
             setConfirmation({
-              title: 'Sustituir la cuenta Stripe',
-              description:
-                'La cuenta actual deja de usarse y se conserva con todo su historial. Después conectarás la nueva.',
-              confirmLabel: 'Sustituir',
+              title: t('providers.replace.title'),
+              description: t('providers.replace.description'),
+              confirmLabel: t('providers.replace.confirm'),
               action: () => void startOnboarding(true),
             })
           }
           onSync={() =>
             void run(
               () => apiRequest(`${base}/${active.connection_id}/sync`, session, { method: 'POST' }),
-              'Estado actualizado.',
+              t('providers.synced'),
             )
           }
         />
@@ -306,7 +273,7 @@ export function PaymentProvidersPanel({
                   method: 'POST',
                   body: JSON.stringify({ currency, displayName: `Tarjeta (${currency})` }),
                 }),
-              `Pago con tarjeta activado en ${currency}.`,
+              t('providers.activated', { currency }),
             )
           }
           onSave={(payload) =>
@@ -316,21 +283,21 @@ export function PaymentProvidersPanel({
                   method: 'PUT',
                   body: JSON.stringify(payload),
                 }),
-              'Política de comisión guardada.',
+              t('providers.policySaved'),
             )
           }
         />
       ) : null}
 
       {data?.alerts.some((alert) => !alert.acknowledged_at) ? (
-        <section aria-label="Alertas de pagos con tarjeta">
-          <h3>Alertas</h3>
+        <section aria-label={t('providers.alerts.label')}>
+          <h3>{t('providers.alerts.title')}</h3>
           <ul>
             {data.alerts
               .filter((alert) => !alert.acknowledged_at)
               .map((alert) => (
                 <li key={alert.id}>
-                  <Badge tone="warning">Atención</Badge> {alert.message}{' '}
+                  <Badge tone="warning">{t('providers.alerts.attention')}</Badge> {alert.message}{' '}
                   <Button
                     onClick={() =>
                       void run(
@@ -338,14 +305,14 @@ export function PaymentProvidersPanel({
                           apiRequest(`${base}/alerts/${alert.id}/acknowledge`, session, {
                             method: 'POST',
                           }),
-                        'Alerta marcada como revisada.',
+                        t('providers.alerts.acknowledged'),
                       )
                     }
                     size="sm"
                     type="button"
                     variant="ghost"
                   >
-                    Marcar como revisada
+                    {t('providers.alerts.acknowledge')}
                   </Button>
                 </li>
               ))}
@@ -354,33 +321,37 @@ export function PaymentProvidersPanel({
       ) : null}
 
       {charges.length ? (
-        <section aria-label="Conciliación de pagos con tarjeta">
-          <h3>Conciliación</h3>
+        <section aria-label={t('providers.reconciliation.label')}>
+          <h3>{t('providers.reconciliation.title')}</h3>
           <div className="table-scroll">
             <table>
               <thead>
                 <tr>
-                  <th>Fecha</th>
-                  <th>Estado</th>
-                  <th>Cuotas</th>
-                  <th>Recargo</th>
-                  <th>Total cobrado</th>
-                  <th>Comisión real</th>
-                  <th>Neto</th>
-                  <th>Diferencia</th>
+                  <th>{t('providers.col.date')}</th>
+                  <th>{t('providers.col.state')}</th>
+                  <th>{t('providers.col.principal')}</th>
+                  <th>{t('providers.col.surcharge')}</th>
+                  <th>{t('providers.col.gross')}</th>
+                  <th>{t('providers.col.fee')}</th>
+                  <th>{t('providers.col.net')}</th>
+                  <th>{t('providers.col.difference')}</th>
                 </tr>
               </thead>
               <tbody>
                 {charges.map((charge) => (
                   <tr key={charge.charge_id}>
-                    <td>{new Date(charge.created_at).toLocaleDateString('es-VE')}</td>
-                    <td>{DISPLAY_STATE[charge.display_state] ?? charge.display_state}</td>
-                    <td>{money(charge.principal_amount, charge.currency)}</td>
-                    <td>{money(charge.surcharge_amount, charge.currency)}</td>
-                    <td>{money(charge.gross_amount, charge.currency)}</td>
-                    <td>{money(charge.actual_provider_fee, charge.currency)}</td>
-                    <td>{money(charge.net_amount, charge.currency)}</td>
-                    <td>{money(charge.reconciliation_difference, charge.currency)}</td>
+                    <td>{new Date(charge.created_at).toLocaleDateString(locale)}</td>
+                    <td>
+                      {CHARGE_STATES.includes(charge.display_state)
+                        ? t(`providers.charge.${charge.display_state}` as PanelMessageKey)
+                        : charge.display_state}
+                    </td>
+                    <td>{money(charge.principal_amount, charge.currency, locale)}</td>
+                    <td>{money(charge.surcharge_amount, charge.currency, locale)}</td>
+                    <td>{money(charge.gross_amount, charge.currency, locale)}</td>
+                    <td>{money(charge.actual_provider_fee, charge.currency, locale)}</td>
+                    <td>{money(charge.net_amount, charge.currency, locale)}</td>
+                    <td>{money(charge.reconciliation_difference, charge.currency, locale)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -423,27 +394,31 @@ function ConnectionCard({
   onReplace: () => void;
   onDisable: () => void;
 }) {
-  const status = STATUS[connection.status];
+  const { t } = usePanelI18n();
+  const tone = STATUS_TONE[connection.status];
   return (
     <article className="payment-provider-card">
       <p>
-        <Badge tone={status.tone}>{status.label}</Badge> {status.help}
+        <Badge tone={tone}>{t(`providers.status.${connection.status}`)}</Badge>{' '}
+        {t(`providers.status.${connection.status}.help`)}
       </p>
       <dl>
-        <dt>Cuenta</dt>
+        <dt>{t('providers.card.account')}</dt>
         <dd>{connection.account_reference ?? '—'}</dd>
-        <dt>País de registro de la cuenta</dt>
-        <dd>{connection.account_country_code ?? 'Lo indicará Stripe'}</dd>
-        <dt>Monedas</dt>
+        <dt>{t('providers.card.country')}</dt>
+        <dd>{connection.account_country_code ?? t('providers.card.countryPending')}</dd>
+        <dt>{t('providers.card.currencies')}</dt>
         <dd>{connection.supported_currencies.join(', ') || '—'}</dd>
-        <dt>Puede cobrar</dt>
-        <dd>{connection.charges_enabled ? 'Sí' : 'Todavía no'}</dd>
-        <dt>Puede liquidar al banco</dt>
-        <dd>{connection.payouts_enabled ? 'Sí' : 'Todavía no'}</dd>
+        <dt>{t('providers.card.charges')}</dt>
+        <dd>{connection.charges_enabled ? t('providers.card.yes') : t('providers.card.notYet')}</dd>
+        <dt>{t('providers.card.payouts')}</dt>
+        <dd>{connection.payouts_enabled ? t('providers.card.yes') : t('providers.card.notYet')}</dd>
         {connection.requirements_due.length ? (
           <>
-            <dt>Stripe pide</dt>
-            <dd>{connection.requirements_due.length} dato(s) pendiente(s)</dd>
+            <dt>{t('providers.card.requirements')}</dt>
+            <dd>
+              {t('providers.card.requirementsCount', { count: connection.requirements_due.length })}
+            </dd>
           </>
         ) : null}
       </dl>
@@ -453,17 +428,17 @@ function ConnectionCard({
             connection.status,
           ) ? (
             <Button disabled={busy} onClick={onContinue} type="button">
-              Completar datos en Stripe
+              {t('providers.card.complete')}
             </Button>
           ) : null}
           <Button disabled={busy} onClick={onSync} type="button" variant="secondary">
-            Actualizar estado
+            {t('providers.card.sync')}
           </Button>
           <Button disabled={busy} onClick={onReplace} type="button" variant="ghost">
-            Sustituir cuenta
+            {t('providers.card.replace')}
           </Button>
           <Button disabled={busy} onClick={onDisable} type="button" variant="danger">
-            Desactivar
+            {t('providers.card.disable')}
           </Button>
         </div>
       ) : null}
@@ -482,6 +457,7 @@ function FeePolicyForm({
   onSave: (payload: Record<string, unknown>) => Promise<unknown>;
   onActivate: (currency: string) => Promise<unknown>;
 }) {
+  const { t, locale } = usePanelI18n();
   const currencies = connection.supported_currencies.length
     ? connection.supported_currencies
     : [connection.default_currency ?? 'USD'];
@@ -518,12 +494,9 @@ function FeePolicyForm({
 
   return (
     <form className="ux-form payment-fee-policy" onSubmit={submit}>
-      <h3>¿Quién paga la comisión de la tarjeta?</h3>
-      <p className="form-hint">
-        Escribe la tarifa que figura en tu contrato con Stripe. Habitta no cobra comisión por cada
-        pago.
-      </p>
-      <Field label="Moneda">
+      <h3>{t('providers.fee.title')}</h3>
+      <p className="form-hint">{t('providers.fee.hint')}</p>
+      <Field label={t('providers.fee.currency')}>
         <select onChange={(event) => setCurrency(event.target.value)} value={currency}>
           {currencies.map((item) => (
             <option key={item} value={item}>
@@ -532,7 +505,7 @@ function FeePolicyForm({
           ))}
         </select>
       </Field>
-      <Field label="Comisión del proveedor (%)">
+      <Field label={t('providers.fee.percent')}>
         <input
           inputMode="decimal"
           min="0"
@@ -543,7 +516,7 @@ function FeePolicyForm({
           value={percent}
         />
       </Field>
-      <Field label={`Cargo fijo por pago (${currency})`}>
+      <Field label={t('providers.fee.fixed', { currency })}>
         <input
           inputMode="decimal"
           min="0"
@@ -555,7 +528,7 @@ function FeePolicyForm({
         />
       </Field>
       <fieldset>
-        <legend>La comisión la paga</legend>
+        <legend>{t('providers.fee.payer')}</legend>
         <label>
           <input
             checked={mode === 'condominium_absorbs'}
@@ -563,7 +536,7 @@ function FeePolicyForm({
             onChange={() => setMode('condominium_absorbs')}
             type="radio"
           />{' '}
-          El condominio
+          {t('providers.fee.condominium')}
         </label>
         <label>
           <input
@@ -572,7 +545,7 @@ function FeePolicyForm({
             onChange={() => setMode('resident_pays')}
             type="radio"
           />{' '}
-          El residente
+          {t('providers.fee.resident')}
         </label>
         <label>
           <input
@@ -581,11 +554,11 @@ function FeePolicyForm({
             onChange={() => setMode('shared')}
             type="radio"
           />{' '}
-          Se comparte
+          {t('providers.fee.shared')}
         </label>
       </fieldset>
       {mode === 'shared' ? (
-        <Field label="Porcentaje que paga el residente">
+        <Field label={t('providers.fee.share')}>
           <input
             max="99"
             min="1"
@@ -597,19 +570,16 @@ function FeePolicyForm({
       ) : null}
       {mode !== 'condominium_absorbs' ? (
         <div className="notice">
-          <p>
-            Cobrar la comisión al residente no está permitido en todos los países, cuentas o tipos
-            de tarjeta. Solo actívalo si lo confirmaste con Stripe o con tu asesor.
-          </p>
+          <p>{t('providers.fee.warning')}</p>
           <label>
             <input
               checked={confirmed}
               onChange={(event) => setConfirmed(event.target.checked)}
               type="checkbox"
             />{' '}
-            Confirmo que está permitido para esta cuenta, país y método de pago
+            {t('providers.fee.confirm')}
           </label>
-          <Field label="¿En qué te basas? (queda registrado)">
+          <Field label={t('providers.fee.basis')}>
             <textarea
               minLength={10}
               onChange={(event) => setBasis(event.target.value)}
@@ -620,16 +590,21 @@ function FeePolicyForm({
         </div>
       ) : null}
       <p aria-live="polite" className="form-hint">
-        Ejemplo con una cuota de {money(50, currency)}: el residente paga{' '}
-        {money(example.gross, currency)}
-        {example.surcharge > 0
-          ? ` (incluye ${money(example.surcharge, currency)} de comisión)`
-          : ''}{' '}
-        y el condominio recibe aproximadamente {money(example.estimatedNet, currency)}.
+        {t('providers.fee.example', {
+          principal: money(50, currency, locale),
+          gross: money(example.gross, currency, locale),
+          surcharge:
+            example.surcharge > 0
+              ? t('providers.fee.exampleSurcharge', {
+                  surcharge: money(example.surcharge, currency, locale),
+                })
+              : '',
+          net: money(example.estimatedNet, currency, locale),
+        })}
       </p>
       <div className="form-actions">
         <Button disabled={busy} type="submit">
-          Guardar política
+          {t('providers.fee.save')}
         </Button>
         <Button
           disabled={busy}
@@ -637,7 +612,7 @@ function FeePolicyForm({
           type="button"
           variant="secondary"
         >
-          Activar pago con tarjeta en {currency}
+          {t('providers.fee.activate', { currency })}
         </Button>
       </div>
     </form>

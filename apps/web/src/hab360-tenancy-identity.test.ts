@@ -3,7 +3,10 @@ import { describe, expect, it } from 'vitest';
 
 const source = (relative: string) => readFileSync(new URL(relative, import.meta.url), 'utf8');
 
-const panel = source('./features/settings/CondominiumIdentityPanel.tsx');
+// Release E: the screen's copy lives in the Settings panels dictionary (ES/EN).
+const panel =
+  source('./features/settings/CondominiumIdentityPanel.tsx') +
+  source('./features/settings/panels-i18n.ts');
 const settingsPage = source('./pages/SettingsPage.tsx');
 const migration = source(
   '../../../supabase/migrations/20260826030000_hab360_edit_tenancy_identity.sql',

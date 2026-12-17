@@ -129,6 +129,12 @@ export default defineConfig({
       use: { ...devices['Desktop Chrome'], trace: 'off', screenshot: 'off', video: 'off' },
     },
     {
+      // Release E — Configuración, against the local stack of the Financial E2E workflow.
+      name: 'release-e-settings',
+      testMatch: /settings-release-e\.spec\.ts/,
+      use: { ...devices['Desktop Chrome'], trace: 'off', video: 'off' },
+    },
+    {
       // This project is intentionally local-only: it has no production credentials or email.
       name: 'platform-admin-local',
       testMatch: /platform-admin-local-.*\.spec\.ts/,

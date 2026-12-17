@@ -16,8 +16,8 @@ import {
 } from '../components/ui';
 import { PageHeader } from '../components/PageHeader';
 import {
-  ADMINISTRATIVE_ROLE_OPTIONS,
   administrativeRoleLabel,
+  administrativeRoleOptions,
   createAdminInvitation,
   loadTeamAccess,
   manageTeamMember,
@@ -30,6 +30,12 @@ import {
   type PaymentApprovalPolicy,
   type TeamMember,
 } from '../lib/teamAccess';
+import {
+  panelTranslate,
+  usePanelI18n,
+  type PanelMessageKey,
+} from '../features/settings/panels-i18n';
+import type { SettingsLanguage } from '../lib/account';
 import '../team-access.css';
 
 type Props = {
@@ -61,8 +67,8 @@ function dateInputValue(daysFromNow: number) {
   return date.toISOString().slice(0, 10);
 }
 
-function formatDate(value: string) {
-  return new Intl.DateTimeFormat('es', {
+function formatDate(value: string, locale = 'es') {
+  return new Intl.DateTimeFormat(locale, {
     dateStyle: 'medium',
     timeStyle: 'short',
   }).format(new Date(value));
@@ -74,47 +80,43 @@ function invitationTone(status: AdminInvitation['status']) {
   return 'warning' as const;
 }
 
-function invitationStatus(status: AdminInvitation['status']) {
-  const labels: Record<AdminInvitation['status'], string> = {
-    pending: 'Pendiente',
-    accepted: 'Aceptada',
-    expired: 'Vencida',
-    revoked: 'Revocada',
-  };
-  return labels[status];
-}
-
-export function invitationDeliveryFailureMessage(delivery: AdminInvitationDelivery) {
+export function invitationDeliveryFailureMessage(
+  delivery: AdminInvitationDelivery,
+  language: SettingsLanguage = 'es',
+) {
   const errorCode = delivery.errorCode ?? 'unknown';
-  let explanation = 'El proveedor rechazó o no pudo procesar la solicitud.';
+  let explanation: PanelMessageKey = 'team.delivery.generic';
 
   if (errorCode.includes('token_missing')) {
-    explanation = 'El Worker no recibió el Send Mail Token de ZeptoMail.';
+    explanation = 'team.delivery.token_missing';
   } else if (errorCode.includes('sandbox_email_invalid')) {
-    explanation = 'El correo sandbox configurado en Cloudflare no es válido.';
+    explanation = 'team.delivery.sandbox_email_invalid';
   } else if (errorCode.includes('from_email_invalid')) {
-    explanation = 'La dirección remitente configurada en Cloudflare no es válida.';
+    explanation = 'team.delivery.from_email_invalid';
   } else if (errorCode.startsWith('zeptomail_401')) {
-    explanation =
-      'ZeptoMail rechazó la autenticación. El token puede ser inválido, estar vencido o pertenecer a otro Agent.';
+    explanation = 'team.delivery.401';
   } else if (errorCode.startsWith('zeptomail_403')) {
-    explanation =
-      'El Agent o la cuenta de ZeptoMail no tienen autorización para enviar con este dominio.';
+    explanation = 'team.delivery.403';
   } else if (errorCode.startsWith('zeptomail_400')) {
-    explanation =
-      'ZeptoMail rechazó los datos del mensaje. Revisa la asociación entre el Agent y mihabitta.com.';
+    explanation = 'team.delivery.400';
   } else if (errorCode.startsWith('zeptomail_429')) {
-    explanation = 'ZeptoMail aplicó un límite temporal o no hay crédito disponible.';
+    explanation = 'team.delivery.429';
   } else if (errorCode.includes('timeout')) {
-    explanation = 'ZeptoMail no respondió antes del tiempo máximo de espera.';
+    explanation = 'team.delivery.timeout';
   } else if (errorCode.includes('network_error')) {
-    explanation = 'El Worker no pudo conectarse con la API de ZeptoMail.';
+    explanation = 'team.delivery.network_error';
   }
 
-  const requestReference = delivery.providerId
-    ? ` Referencia del proveedor: ${delivery.providerId}.`
-    : '';
-  return `${explanation} Código técnico: ${errorCode}.${requestReference}`;
+  const parts = [
+    panelTranslate(language, explanation),
+    panelTranslate(language, 'team.delivery.code', { code: errorCode }),
+  ];
+  if (delivery.providerId) {
+    parts.push(
+      panelTranslate(language, 'team.delivery.reference', { reference: delivery.providerId }),
+    );
+  }
+  return parts.join(' ');
 }
 
 export function TeamAccessPage({
@@ -139,6 +141,8 @@ export function TeamAccessPage({
   const [deliveryWarning, setDeliveryWarning] = useState('');
   const [createdLink, setCreatedLink] = useState('');
   const [createdEmail, setCreatedEmail] = useState('');
+  const { t, language, locale, requestError } = usePanelI18n();
+  const roleOptions = administrativeRoleOptions(language);
 
   // A response belongs to the condominium that started it. A session refresh can retain this
   // page's data, but a condominium switch must invalidate every in-flight load so members and
@@ -168,18 +172,14 @@ export function TeamAccessPage({
           nextData.members.map((member) => [member.user_id, member.role]),
         ) as Record<string, AdministrativeRole>,
       );
-    } catch (requestError) {
+    } catch (failure) {
       if (!ownsRequest()) return;
       setDataScope(requestScope);
-      setError(
-        requestError instanceof Error
-          ? requestError.message
-          : 'No se pudo cargar el equipo del condominio.',
-      );
+      setError(requestError(failure, 'team.load.error'));
     } finally {
       if (ownsRequest()) setLoading(false);
     }
-  }, [condominiumId, ownsScope]);
+  }, [condominiumId, ownsScope, requestError]);
 
   useEffect(() => {
     // This deliberately runs only for a real condominium change. It clears the previous
@@ -235,7 +235,7 @@ export function TeamAccessPage({
     event.preventDefault();
     const actionScope = condominiumId;
     if (!email.trim()) {
-      setError('Introduce el correo del administrador que deseas invitar.');
+      setError(t('team.invite.emailRequired'));
       return;
     }
 
@@ -259,23 +259,19 @@ export function TeamAccessPage({
       if (result.emailDelivery.status === 'sent') {
         setMessage(
           result.emailDelivery.recipient === result.invitation.email
-            ? 'Invitación creada y enviada automáticamente por correo.'
-            : 'Invitación creada y enviada al correo de pruebas configurado para este ambiente.',
+            ? t('team.invite.sent')
+            : t('team.invite.sentSandbox'),
         );
       } else if (result.emailDelivery.status === 'failed') {
-        setDeliveryWarning(invitationDeliveryFailureMessage(result.emailDelivery));
+        setDeliveryWarning(invitationDeliveryFailureMessage(result.emailDelivery, language));
       } else {
-        setDeliveryWarning(
-          'La invitación se creó, pero el envío automático está desactivado. Usa el enlace seguro de respaldo.',
-        );
+        setDeliveryWarning(t('team.invite.deliveryDisabled'));
       }
       setEmail('');
       await load();
-    } catch (requestError) {
+    } catch (failure) {
       if (!ownsScope(actionScope)) return;
-      setError(
-        requestError instanceof Error ? requestError.message : 'No se pudo crear la invitación.',
-      );
+      setError(requestError(failure, 'team.invite.error'));
     } finally {
       if (ownsScope(actionScope)) setCreating(false);
     }
@@ -287,18 +283,18 @@ export function TeamAccessPage({
     try {
       await navigator.clipboard.writeText(createdLink);
       if (!ownsScope(actionScope)) return;
-      setMessage('Enlace copiado al portapapeles.');
+      setMessage(t('team.link.copied'));
     } catch {
       if (!ownsScope(actionScope)) return;
-      setError('No se pudo copiar automáticamente. Selecciona el enlace y cópialo manualmente.');
+      setError(t('team.link.copyError'));
     }
   };
 
   const openEmail = () => {
     if (!createdLink || !createdEmail) return;
-    const subject = encodeURIComponent(`Invitación a ${condominiumName} en Habitta`);
+    const subject = encodeURIComponent(t('team.mail.subject', { condominium: condominiumName }));
     const body = encodeURIComponent(
-      `Has sido invitado a administrar ${condominiumName} en Habitta.\n\nAbre este enlace seguro para aceptar la invitación:\n${createdLink}\n\nEl enlace vence en la fecha indicada por la administración.`,
+      t('team.mail.body', { condominium: condominiumName, link: createdLink }),
     );
     window.location.href = `mailto:${encodeURIComponent(createdEmail)}?subject=${subject}&body=${body}`;
   };
@@ -312,13 +308,11 @@ export function TeamAccessPage({
     try {
       await revokeAdminInvitation(invitationId);
       if (!ownsScope(actionScope)) return;
-      setMessage('Invitación revocada correctamente.');
+      setMessage(t('team.invitation.revoked'));
       await load();
-    } catch (requestError) {
+    } catch (failure) {
       if (!ownsScope(actionScope)) return;
-      setError(
-        requestError instanceof Error ? requestError.message : 'No se pudo revocar la invitación.',
-      );
+      setError(requestError(failure, 'team.invitation.revokeError'));
     } finally {
       if (ownsScope(actionScope)) setRevokingId('');
     }
@@ -343,22 +337,12 @@ export function TeamAccessPage({
       });
       if (!ownsScope(actionScope)) return;
 
-      const successMessages = {
-        change_role: 'Rol actualizado correctamente.',
-        suspend: 'Acceso suspendido. El usuario ya no puede operar este condominio.',
-        reactivate: 'Acceso reactivado correctamente.',
-        remove: 'Acceso retirado. La cuenta global y el historial se conservaron.',
-      };
-      setMessage(successMessages[action]);
+      setMessage(t(`team.success.${action}`));
       setPendingMemberAction(null);
       await load();
-    } catch (requestError) {
+    } catch (failure) {
       if (!ownsScope(actionScope)) return;
-      setError(
-        requestError instanceof Error
-          ? requestError.message
-          : 'No se pudo actualizar el acceso de este miembro.',
-      );
+      setError(requestError(failure, 'team.member.error'));
     } finally {
       if (ownsScope(actionScope)) setMemberBusyId('');
     }
@@ -377,18 +361,14 @@ export function TeamAccessPage({
       await setPaymentApprovalDesignation({ condominiumId, userId: member.user_id, designated });
       if (!ownsScope(actionScope)) return;
       setMessage(
-        designated
-          ? `${member.full_name ?? member.email} ahora puede aprobar pagos registrados por otros administradores.`
-          : `${member.full_name ?? member.email} ya no puede aprobar pagos registrados por otros administradores.`,
+        t(designated ? 'team.approval.granted' : 'team.approval.revoked', {
+          name: member.full_name ?? member.email,
+        }),
       );
       await load();
-    } catch (requestError) {
+    } catch (failure) {
       if (!ownsScope(actionScope)) return;
-      setError(
-        requestError instanceof Error
-          ? requestError.message
-          : 'No se pudo actualizar la autorización de pagos.',
-      );
+      setError(requestError(failure, 'team.approval.error'));
     } finally {
       if (ownsScope(actionScope)) setMemberBusyId('');
     }
@@ -396,7 +376,7 @@ export function TeamAccessPage({
 
   if (!scopedData && (loading || dataScope !== condominiumId)) {
     return (
-      <div className="team-access-page" aria-label="Cargando equipo y accesos">
+      <div className="team-access-page" aria-label={t('team.loading')}>
         <Skeleton className="skeleton--title" />
         <Skeleton className="settings-panel-skeleton" />
       </div>
@@ -407,18 +387,20 @@ export function TeamAccessPage({
     return (
       <Surface className="team-access-load-error">
         <EmptyState
-          actionLabel="Intentar nuevamente"
-          description={error || 'No se pudo abrir la administración del equipo.'}
+          actionLabel={t('shared.retry')}
+          description={error || t('team.unavailable.description')}
           icon={<PeopleIcon size={28} />}
           onAction={() => void load()}
-          title="Equipo y accesos no disponible"
+          title={t('team.unavailable')}
         />
       </Surface>
     );
   }
 
   const approvalPolicy = scopedData.paymentApprovalPolicy ?? null;
-  const approvalPolicyCopy = approvalPolicy ? paymentApprovalPolicyCopy(approvalPolicy) : null;
+  const approvalPolicyCopy = approvalPolicy
+    ? paymentApprovalPolicyCopy(approvalPolicy, language)
+    : null;
   const pendingMemberName = pendingMemberAction
     ? (pendingMemberAction.member.full_name ?? pendingMemberAction.member.email)
     : '';
@@ -432,24 +414,23 @@ export function TeamAccessPage({
         {embedded ? (
           <div className="settings-section-heading team-access-embedded-heading">
             <div>
-              <span className="settings-kicker">Seguridad y colaboración</span>
-              <h2>Usuarios y accesos</h2>
+              <span className="settings-kicker">{t('team.kicker')}</span>
+              <h2>{t('team.title')}</h2>
               <p className="settings-muted">
-                {condominiumName} · invita, asigna roles y controla el acceso administrativo. Tus
-                datos personales se editan en Mi cuenta.
+                {t('team.embeddedDescription', { condominium: condominiumName })}
               </p>
             </div>
             <div className="team-access-metrics">
               <span>
-                <strong>{activeMembers}</strong> activos
+                <strong>{activeMembers}</strong> {t('team.metric.active')}
               </span>
               {suspendedMembers ? (
                 <span>
-                  <strong>{suspendedMembers}</strong> suspendidos
+                  <strong>{suspendedMembers}</strong> {t('team.metric.suspended')}
                 </span>
               ) : null}
               <span>
-                <strong>{pendingInvitations}</strong> pendientes
+                <strong>{pendingInvitations}</strong> {t('team.metric.pending')}
               </span>
             </div>
           </div>
@@ -458,29 +439,29 @@ export function TeamAccessPage({
             actions={
               <div className="team-access-metrics">
                 <span>
-                  <strong>{activeMembers}</strong> activos
+                  <strong>{activeMembers}</strong> {t('team.metric.active')}
                 </span>
                 {suspendedMembers ? (
                   <span>
-                    <strong>{suspendedMembers}</strong> suspendidos
+                    <strong>{suspendedMembers}</strong> {t('team.metric.suspended')}
                   </span>
                 ) : null}
                 <span>
-                  <strong>{pendingInvitations}</strong> pendientes
+                  <strong>{pendingInvitations}</strong> {t('team.metric.pending')}
                 </span>
               </div>
             }
-            description={`${condominiumName} · invita, asigna roles y controla el acceso administrativo.`}
-            eyebrow="Seguridad y colaboración"
-            title="Equipo y accesos"
+            description={t('team.pageDescription', { condominium: condominiumName })}
+            eyebrow={t('team.kicker')}
+            title={t('team.pageTitle')}
           />
         )}
 
         {error ? <div className="settings-inline-alert">{error}</div> : null}
         {deliveryWarning ? (
           <div className="settings-inline-alert" role="alert">
-            <strong>La invitación se creó, pero el correo no pudo enviarse.</strong>{' '}
-            {deliveryWarning} Usa el enlace seguro de respaldo mientras corregimos la integración.
+            <strong>{t('team.deliveryFailedTitle')}</strong> {deliveryWarning}{' '}
+            {t('team.deliveryFailedTail')}
           </div>
         ) : null}
         {message ? (
@@ -492,25 +473,22 @@ export function TeamAccessPage({
         {createdLink ? (
           <Surface className="team-invitation-link-card">
             <div>
-              <span className="settings-kicker">Enlace seguro de respaldo</span>
-              <h3>Invitación para {createdEmail}</h3>
-              <p>
-                Habitta almacena únicamente el hash del token. Conserva este enlace hasta confirmar
-                que el invitado recibió el correo.
-              </p>
+              <span className="settings-kicker">{t('team.link.kicker')}</span>
+              <h3>{t('team.link.title', { email: createdEmail })}</h3>
+              <p>{t('team.link.description')}</p>
             </div>
             <input
-              aria-label="Enlace de invitación"
+              aria-label={t('team.link.label')}
               className="input"
               readOnly
               value={createdLink}
             />
             <div>
               <Button onClick={() => void copyLink()} type="button">
-                Copiar enlace
+                {t('team.link.copy')}
               </Button>
               <Button onClick={openEmail} type="button" variant="secondary">
-                Abrir en mi correo
+                {t('team.link.openEmail')}
               </Button>
             </div>
           </Surface>
@@ -520,11 +498,11 @@ export function TeamAccessPage({
           <Surface className="team-access-panel">
             <div className="settings-section-heading">
               <div>
-                <span className="settings-kicker">Nueva invitación</span>
+                <span className="settings-kicker">{t('team.invite.kicker')}</span>
                 <h2>
-                  Invitar administrador
-                  <InfoHint label="Más información sobre invitar administrador">
-                    El rol y el condominio se asignan al aceptar el enlace seguro.
+                  {t('team.invite.title')}
+                  <InfoHint label={t('shared.moreInfo', { topic: t('team.invite.hintTopic') })}>
+                    {t('team.invite.hint')}
                   </InfoHint>
                 </h2>
               </div>
@@ -533,26 +511,26 @@ export function TeamAccessPage({
 
             <form className="team-invitation-form ux-form" onSubmit={createInvitation}>
               <FormGrid>
-                <Field label="Correo electrónico">
+                <Field label={t('team.invite.email')}>
                   <input
                     autoCapitalize="none"
                     autoComplete="email"
                     className="input"
                     inputMode="email"
                     onChange={(event) => setEmail(event.target.value)}
-                    placeholder="administrador@correo.com"
+                    placeholder={t('team.invite.emailPlaceholder')}
                     required
                     type="email"
                     value={email}
                   />
                 </Field>
 
-                <Field label="Rol administrativo">
+                <Field label={t('team.invite.role')}>
                   <Select
                     onChange={(event) => setRole(event.target.value as AdministrativeRole)}
                     value={role}
                   >
-                    {ADMINISTRATIVE_ROLE_OPTIONS.map((option) => (
+                    {roleOptions.map((option) => (
                       <option key={option.value} value={option.value}>
                         {option.label}
                       </option>
@@ -562,10 +540,10 @@ export function TeamAccessPage({
               </FormGrid>
 
               <p className="team-role-description">
-                {ADMINISTRATIVE_ROLE_OPTIONS.find((option) => option.value === role)?.description}
+                {roleOptions.find((option) => option.value === role)?.description}
               </p>
 
-              <Field hint="Entre mañana y 90 días." label="Fecha de expiración">
+              <Field hint={t('team.invite.expirationHint')} label={t('team.invite.expiration')}>
                 <input
                   className="input"
                   max={dateInputValue(90)}
@@ -577,15 +555,11 @@ export function TeamAccessPage({
                 />
               </Field>
 
-              <p className="team-role-description">
-                En producción, al enviar esta invitación Habitta enviará un correo transaccional
-                real a la dirección indicada. Este envío es independiente de los correos automáticos
-                del condominio.
-              </p>
+              <p className="team-role-description">{t('team.invite.deliveryNote')}</p>
 
               <FormActions>
                 <Button disabled={creating} type="submit">
-                  {creating ? 'Creando invitación…' : 'Crear y enviar invitación'}
+                  {creating ? t('team.invite.creating') : t('team.invite.submit')}
                 </Button>
               </FormActions>
             </form>
@@ -594,15 +568,17 @@ export function TeamAccessPage({
           <Surface className="team-access-panel">
             <div className="settings-section-heading">
               <div>
-                <span className="settings-kicker">Acceso actual</span>
+                <span className="settings-kicker">{t('team.members.kicker')}</span>
                 <h2>
-                  Miembros del equipo
-                  <InfoHint label="Más información sobre miembros del equipo">
-                    Cambia roles, suspende temporalmente o retira accesos sin borrar cuentas.
+                  {t('team.members.title')}
+                  <InfoHint label={t('shared.moreInfo', { topic: t('team.members.hintTopic') })}>
+                    {t('team.members.hint')}
                   </InfoHint>
                 </h2>
               </div>
-              <Badge tone="success">{activeMembers} activos</Badge>
+              <Badge tone="success">
+                {t('team.members.activeBadge', { count: activeMembers })}
+              </Badge>
             </div>
 
             {approvalPolicyCopy ? (
@@ -638,21 +614,27 @@ export function TeamAccessPage({
                       <div className="team-member-identity">
                         <strong>
                           {member.full_name ?? member.email}
-                          {isCurrentUser ? ' · Tú' : ''}
+                          {isCurrentUser ? t('team.member.you') : ''}
                         </strong>
                         <small>{member.email}</small>
-                        <small>Desde {formatDate(member.joined_at)}</small>
+                        <small>
+                          {t('team.member.since', { date: formatDate(member.joined_at, locale) })}
+                        </small>
                       </div>
                       <Badge tone={member.status === 'active' ? 'success' : 'warning'}>
-                        {member.status === 'active' ? 'Activo' : 'Suspendido'}
+                        {member.status === 'active'
+                          ? t('team.member.active')
+                          : t('team.member.suspended')}
                       </Badge>
                       {member.payment_approval_designated ? (
-                        <Badge tone="info">Aprueba pagos de administradores</Badge>
+                        <Badge tone="info">{t('team.member.approves')}</Badge>
                       ) : null}
 
                       <div className="team-member-controls">
                         <Select
-                          aria-label={`Rol de ${member.full_name ?? member.email}`}
+                          aria-label={t('team.member.roleOf', {
+                            name: member.full_name ?? member.email,
+                          })}
                           className="team-member-role-select"
                           disabled={busy}
                           onChange={(event) =>
@@ -663,7 +645,7 @@ export function TeamAccessPage({
                           }
                           value={selectedRole}
                         >
-                          {ADMINISTRATIVE_ROLE_OPTIONS.map((option) => (
+                          {roleOptions.map((option) => (
                             <option key={option.value} value={option.value}>
                               {option.label}
                             </option>
@@ -681,7 +663,7 @@ export function TeamAccessPage({
                               type="button"
                               variant="secondary"
                             >
-                              Guardar rol
+                              {t('team.member.saveRole')}
                             </Button>
                             <Button
                               disabled={busy || isLastAdministrator}
@@ -690,7 +672,7 @@ export function TeamAccessPage({
                               type="button"
                               variant="ghost"
                             >
-                              Suspender
+                              {t('team.member.suspend')}
                             </Button>
                           </>
                         ) : (
@@ -701,7 +683,7 @@ export function TeamAccessPage({
                             type="button"
                             variant="secondary"
                           >
-                            Reactivar
+                            {t('team.member.reactivate')}
                           </Button>
                         )}
 
@@ -712,7 +694,7 @@ export function TeamAccessPage({
                           type="button"
                           variant="ghost"
                         >
-                          Quitar acceso
+                          {t('team.member.remove')}
                         </Button>
 
                         {approvalPolicy?.can_designate &&
@@ -726,18 +708,14 @@ export function TeamAccessPage({
                             variant="secondary"
                           >
                             {member.payment_approval_designated
-                              ? 'Retirar autorización de pagos'
-                              : 'Autorizar aprobación de pagos'}
+                              ? t('team.member.revokeApproval')
+                              : t('team.member.grantApproval')}
                           </Button>
                         ) : null}
                       </div>
 
                       {isLastAdministrator ? (
-                        <p className="team-member-hint">
-                          Este es el único administrador activo del condominio. Asigna el rol de
-                          administrador a otra persona antes de cambiar, suspender o retirar este
-                          acceso.
-                        </p>
+                        <p className="team-member-hint">{t('team.member.lastAdmin')}</p>
                       ) : null}
                     </article>
                   );
@@ -745,9 +723,9 @@ export function TeamAccessPage({
               </div>
             ) : (
               <EmptyState
-                description="Aún no hay otros miembros administrativos en este condominio."
+                description={t('team.members.empty.description')}
                 icon={<PeopleIcon size={26} />}
-                title="Equipo sin miembros adicionales"
+                title={t('team.members.empty.title')}
               />
             )}
           </Surface>
@@ -756,11 +734,11 @@ export function TeamAccessPage({
         <Surface className="team-access-panel">
           <div className="settings-section-heading">
             <div>
-              <span className="settings-kicker">Trazabilidad</span>
+              <span className="settings-kicker">{t('team.history.kicker')}</span>
               <h2>
-                Historial de invitaciones
-                <InfoHint label="Más información sobre historial de invitaciones">
-                  Consulta estado, rol y expiración de cada invitación administrativa.
+                {t('team.history.title')}
+                <InfoHint label={t('shared.moreInfo', { topic: t('team.history.hintTopic') })}>
+                  {t('team.history.hint')}
                 </InfoHint>
               </h2>
             </div>
@@ -772,14 +750,22 @@ export function TeamAccessPage({
                 <article key={invitation.id}>
                   <div>
                     <strong>{invitation.email}</strong>
-                    <small>{administrativeRoleLabel(invitation.intended_role)}</small>
+                    <small>{administrativeRoleLabel(invitation.intended_role, language)}</small>
                   </div>
                   <div>
-                    <small>Creada {formatDate(invitation.created_at)}</small>
-                    <small>Vence {formatDate(invitation.expires_at)}</small>
+                    <small>
+                      {t('team.history.created', {
+                        date: formatDate(invitation.created_at, locale),
+                      })}
+                    </small>
+                    <small>
+                      {t('team.history.expires', {
+                        date: formatDate(invitation.expires_at, locale),
+                      })}
+                    </small>
                   </div>
                   <Badge tone={invitationTone(invitation.status)}>
-                    {invitationStatus(invitation.status)}
+                    {t(`team.invitation.status.${invitation.status}`)}
                   </Badge>
                   {invitation.status === 'pending' ? (
                     <Button
@@ -789,7 +775,9 @@ export function TeamAccessPage({
                       type="button"
                       variant="ghost"
                     >
-                      {revokingId === invitation.id ? 'Revocando…' : 'Revocar'}
+                      {revokingId === invitation.id
+                        ? t('team.history.revoking')
+                        : t('team.history.revoke')}
                     </Button>
                   ) : null}
                 </article>
@@ -797,9 +785,9 @@ export function TeamAccessPage({
             </div>
           ) : (
             <EmptyState
-              description="Las invitaciones que crees aparecerán aquí con su estado."
+              description={t('team.history.empty.description')}
               icon={<PeopleIcon size={26} />}
-              title="Sin invitaciones registradas"
+              title={t('team.history.empty.title')}
             />
           )}
         </Surface>
@@ -808,23 +796,30 @@ export function TeamAccessPage({
       {pendingMemberAction ? (
         <ConfirmDialog
           busy={pendingMemberBusy}
-          busyLabel={pendingMemberAction.action === 'remove' ? 'Quitando acceso…' : 'Suspendiendo…'}
-          cancelLabel="Conservar acceso"
-          confirmLabel={
-            pendingMemberAction.action === 'remove' ? 'Quitar acceso' : 'Suspender acceso'
-          }
-          description={
+          busyLabel={t(
             pendingMemberAction.action === 'remove'
-              ? `${pendingMemberName} dejará de pertenecer al equipo de ${condominiumName}. Su cuenta global y el historial de acciones se conservarán.`
-              : `${pendingMemberName} perderá temporalmente el acceso operativo a ${condominiumName}. Podrás reactivarlo después.`
-          }
+              ? 'team.dialog.removing'
+              : 'team.dialog.suspending',
+          )}
+          cancelLabel={t('team.dialog.keep')}
+          confirmLabel={t(
+            pendingMemberAction.action === 'remove' ? 'team.dialog.remove' : 'team.dialog.suspend',
+          )}
+          description={t(
+            pendingMemberAction.action === 'remove'
+              ? 'team.dialog.removeDescription'
+              : 'team.dialog.suspendDescription',
+            { name: pendingMemberName, condominium: condominiumName },
+          )}
           onCancel={() => !pendingMemberBusy && setPendingMemberAction(null)}
           onConfirm={() =>
             void runMemberAction(pendingMemberAction.member, pendingMemberAction.action)
           }
-          title={
-            pendingMemberAction.action === 'remove' ? 'Quitar acceso al equipo' : 'Suspender acceso'
-          }
+          title={t(
+            pendingMemberAction.action === 'remove'
+              ? 'team.dialog.removeTitle'
+              : 'team.dialog.suspendTitle',
+          )}
         />
       ) : null}
     </>

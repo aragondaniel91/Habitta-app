@@ -4,7 +4,8 @@ import { describe, expect, it } from 'vitest';
 const source = (relative: string) => readFileSync(new URL(relative, import.meta.url), 'utf8');
 
 const teamAccess = source('./lib/teamAccess.ts');
-const page = source('./pages/TeamAccessPage.tsx');
+// Release E: the screen's copy lives in the Settings panels dictionary (ES/EN).
+const page = source('./pages/TeamAccessPage.tsx') + source('./features/settings/panels-i18n.ts');
 const css = source('./team-access.css');
 const migration = source(
   '../../../supabase/migrations/20260826080000_hab361_team_role_null_guards.sql',

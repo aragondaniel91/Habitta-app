@@ -101,27 +101,70 @@ export async function recordCommercialConsent(
   return result.data as CommercialCheckoutPreview;
 }
 
-export function commercialStatusLabel(status: CommercialSummary['status']) {
-  if (!status) return 'Sin suscripción';
-  return {
+export type CommercialLanguage = 'es' | 'en';
+
+const STATUS_LABELS: Record<
+  CommercialLanguage,
+  Record<NonNullable<CommercialSummary['status']> | 'none', string>
+> = {
+  es: {
+    none: 'Sin suscripción',
     trialing: 'Prueba gratuita',
     active: 'Activa',
     past_due: 'Pago vencido',
     suspended: 'Suspendida',
     cancelled: 'Cancelada',
-  }[status];
+  },
+  en: {
+    none: 'No subscription',
+    trialing: 'Free trial',
+    active: 'Active',
+    past_due: 'Payment overdue',
+    suspended: 'Suspended',
+    cancelled: 'Cancelled',
+  },
+};
+
+export function commercialStatusLabel(
+  status: CommercialSummary['status'],
+  language: CommercialLanguage = 'es',
+) {
+  return STATUS_LABELS[language][status ?? 'none'];
 }
 
-export function commercialBenefitLabel(summary: CommercialSummary) {
+const BENEFIT_LABELS = {
+  es: {
+    trialDays: '{days} días gratis',
+    trial: 'Prueba gratuita',
+    gift: 'Acceso regalado',
+    coupon: 'Descuento promocional',
+    annual: 'Facturación anual',
+    monthly: 'Facturación mensual',
+  },
+  en: {
+    trialDays: '{days} days free',
+    trial: 'Free trial',
+    gift: 'Gifted access',
+    coupon: 'Promotional discount',
+    annual: 'Annual billing',
+    monthly: 'Monthly billing',
+  },
+} as const;
+
+export function commercialBenefitLabel(
+  summary: CommercialSummary,
+  language: CommercialLanguage = 'es',
+) {
+  const labels = BENEFIT_LABELS[language];
   if (summary.status === 'trialing') {
     // The trial this customer was granted, not the current setting for new trials.
     const days = grantedTrialDays(summary.trial_starts_at, summary.trial_ends_at);
-    return days ? `${days} días gratis` : 'Prueba gratuita';
+    return days ? labels.trialDays.replace('{days}', String(days)) : labels.trial;
   }
-  if (summary.adjustment_source === 'gift') return 'Acceso regalado';
-  if (summary.adjustment_source === 'coupon') return 'Descuento promocional';
+  if (summary.adjustment_source === 'gift') return labels.gift;
+  if (summary.adjustment_source === 'coupon') return labels.coupon;
   // The status already has its own badge; the subtitle names the billing period instead.
-  return summary.billing_period === 'annual' ? 'Facturación anual' : 'Facturación mensual';
+  return summary.billing_period === 'annual' ? labels.annual : labels.monthly;
 }
 
 /**
@@ -148,8 +191,26 @@ export function commercialPriceRows(summary: CommercialSummary): CommercialPrice
   return rows;
 }
 
+export type CommercialDateKey = 'trialEnds' | 'trialEnded' | 'renewal' | 'next';
+
+const DATE_LABELS: Record<CommercialLanguage, Record<CommercialDateKey, string>> = {
+  es: {
+    trialEnds: 'Fin de la prueba',
+    trialEnded: 'La prueba terminó',
+    renewal: 'Próxima renovación',
+    next: 'Próxima fecha',
+  },
+  en: {
+    trialEnds: 'Trial ends',
+    trialEnded: 'Trial ended',
+    renewal: 'Next renewal',
+    next: 'Next date',
+  },
+};
+
 export type CommercialDateRow = {
-  label: 'Fin de la prueba' | 'La prueba terminó' | 'Próxima renovación' | 'Próxima fecha';
+  key: CommercialDateKey;
+  label: string;
   value: string | null | undefined;
 };
 
@@ -164,16 +225,21 @@ export function trialHasEnded(summary: CommercialSummary, now = new Date()) {
   return startOfDay(summary.trial_ends_at).getTime() < now.getTime();
 }
 
-export function commercialDateRow(summary: CommercialSummary, now = new Date()): CommercialDateRow {
+export function commercialDateRow(
+  summary: CommercialSummary,
+  now = new Date(),
+  language: CommercialLanguage = 'es',
+): CommercialDateRow {
+  const row = (key: CommercialDateKey, value: string | null | undefined) => ({
+    key,
+    label: DATE_LABELS[language][key],
+    value,
+  });
   if (summary.status === 'trialing') {
-    return {
-      label: trialHasEnded(summary, now) ? 'La prueba terminó' : 'Fin de la prueba',
-      value: summary.trial_ends_at,
-    };
+    return row(trialHasEnded(summary, now) ? 'trialEnded' : 'trialEnds', summary.trial_ends_at);
   }
-  if (summary.status === 'active')
-    return { label: 'Próxima renovación', value: summary.next_billing_date };
-  return { label: 'Próxima fecha', value: summary.next_billing_date };
+  if (summary.status === 'active') return row('renewal', summary.next_billing_date);
+  return row('next', summary.next_billing_date);
 }
 
 /**
@@ -181,34 +247,79 @@ export function commercialDateRow(summary: CommercialSummary, now = new Date()):
  * subscription, no "today" promise for a trial that already ended, and the granted trial length
  * instead of a fixed 30 days.
  */
-export function commercialStatusNote(summary: CommercialSummary, now = new Date()) {
+const STATUS_NOTES = {
+  es: {
+    trialEnded:
+      'Tu período de prueba terminó. Habitta no realiza cobros automáticos sin un método de pago preparado y tu consentimiento; si necesitas ayuda para continuar, escríbenos desde Ayuda y soporte.',
+    trialConsented:
+      'Tu consentimiento comercial ya está registrado. Habitta no intentará un cobro automático mientras no exista también un método de pago preparado y el cobro automático permanezca deshabilitado.',
+    trialDays:
+      'Estás en tu prueba de {days} días. No se cobra hoy. Habitta no intentará un cobro automático al finalizar sin una configuración y consentimiento explícitos.',
+    trial:
+      'Estás en tu prueba. No se cobra hoy. Habitta no intentará un cobro automático al finalizar sin una configuración y consentimiento explícitos.',
+    gift: 'Este período fue otorgado sin costo y no representa un pago ni un abono contable.',
+    coupon:
+      'El descuento es temporal. Tu precio contractual base permanece registrado por separado.',
+    active:
+      'Tu suscripción está activa. El precio mostrado corresponde al término comercial vigente.',
+    past_due:
+      'Hay un cobro de la suscripción pendiente. Revisa el método de pago de Habitta o escríbenos desde Ayuda y soporte.',
+    suspended: 'La suscripción está suspendida. Escríbenos desde Ayuda y soporte para reactivarla.',
+    cancelled:
+      'La suscripción está cancelada. Escríbenos desde Ayuda y soporte si necesitas reactivarla.',
+    none: 'No hay una suscripción registrada para este condominio.',
+  },
+  en: {
+    trialEnded:
+      'Your trial period has ended. Habitta does not charge automatically without a prepared payment method and your consent; if you need help to continue, write to us from Help and support.',
+    trialConsented:
+      'Your commercial consent is already recorded. Habitta will not attempt an automatic charge until a payment method is also prepared, and automatic billing stays disabled.',
+    trialDays:
+      'You are in your {days}-day trial. Nothing is charged today. Habitta will not attempt an automatic charge when it ends without explicit setup and consent.',
+    trial:
+      'You are in your trial. Nothing is charged today. Habitta will not attempt an automatic charge when it ends without explicit setup and consent.',
+    gift: 'This period was granted free of charge and is not a payment or an accounting credit.',
+    coupon: 'The discount is temporary. Your base contract price remains recorded separately.',
+    active: 'Your subscription is active. The price shown is the current commercial term.',
+    past_due:
+      'A subscription charge is pending. Check Habitta’s payment method or write to us from Help and support.',
+    suspended: 'The subscription is suspended. Write to us from Help and support to reactivate it.',
+    cancelled:
+      'The subscription is cancelled. Write to us from Help and support if you need to reactivate it.',
+    none: 'There is no subscription registered for this condominium.',
+  },
+} as const;
+
+/**
+ * The closing note always matches the subscription's real state: no trial wording for an active
+ * subscription, no "today" promise for a trial that already ended, and the granted trial length
+ * instead of a fixed 30 days.
+ */
+export function commercialStatusNote(
+  summary: CommercialSummary,
+  now = new Date(),
+  language: CommercialLanguage = 'es',
+) {
+  const notes = STATUS_NOTES[language];
   const consented = summary.billing_consent_recorded || summary.commercial_status === 'confirmed';
   switch (summary.status) {
     case 'trialing': {
-      if (trialHasEnded(summary, now)) {
-        return 'Tu período de prueba terminó. Habitta no realiza cobros automáticos sin un método de pago preparado y tu consentimiento; si necesitas ayuda para continuar, escríbenos desde Ayuda y soporte.';
-      }
-      if (consented) {
-        return 'Tu consentimiento comercial ya está registrado. Habitta no intentará un cobro automático mientras no exista también un método de pago preparado y el cobro automático permanezca deshabilitado.';
-      }
+      if (trialHasEnded(summary, now)) return notes.trialEnded;
+      if (consented) return notes.trialConsented;
       const days = grantedTrialDays(summary.trial_starts_at, summary.trial_ends_at);
-      return `Estás en tu prueba${days ? ` de ${days} días` : ''}. No se cobra hoy. Habitta no intentará un cobro automático al finalizar sin una configuración y consentimiento explícitos.`;
+      return days ? notes.trialDays.replace('{days}', String(days)) : notes.trial;
     }
     case 'active':
-      if (summary.adjustment_source === 'gift') {
-        return 'Este período fue otorgado sin costo y no representa un pago ni un abono contable.';
-      }
-      if (summary.adjustment_source === 'coupon') {
-        return 'El descuento es temporal. Tu precio contractual base permanece registrado por separado.';
-      }
-      return 'Tu suscripción está activa. El precio mostrado corresponde al término comercial vigente.';
+      if (summary.adjustment_source === 'gift') return notes.gift;
+      if (summary.adjustment_source === 'coupon') return notes.coupon;
+      return notes.active;
     case 'past_due':
-      return 'Hay un cobro de la suscripción pendiente. Revisa el método de pago de Habitta o escríbenos desde Ayuda y soporte.';
+      return notes.past_due;
     case 'suspended':
-      return 'La suscripción está suspendida. Escríbenos desde Ayuda y soporte para reactivarla.';
+      return notes.suspended;
     case 'cancelled':
-      return 'La suscripción está cancelada. Escríbenos desde Ayuda y soporte si necesitas reactivarla.';
+      return notes.cancelled;
     default:
-      return 'No hay una suscripción registrada para este condominio.';
+      return notes.none;
   }
 }

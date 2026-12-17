@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { ConfirmDialog } from '../components/Dialog';
+import { UiLanguageContext } from '../components/ui-language';
 import { PageHeader } from '../components/PageHeader';
 import { languageFromMetadata, type SettingsLanguage } from '../lib/account';
 import { useCondominiumRoles } from '../lib/roles';
@@ -35,14 +36,6 @@ type Props = {
   /** Opens another module of the app (Payments, Treasury) inside the shell. */
   onOpenModule?: ((module: 'payments' | 'treasury', search?: string) => void) | undefined;
 };
-
-/** Sections whose inner panels are not translated yet; English readers are told so. */
-const SPANISH_ONLY_SECTIONS: readonly SettingsSection[] = [
-  'condominio',
-  'usuarios',
-  'respaldo',
-  'plan',
-];
 
 /**
  * Release E — Configuración, reorganised in three groups: the person's own account, the
@@ -120,118 +113,117 @@ export function SettingsPage({ condominiumId, condominiumName, session, onOpenMo
 
   return (
     <SettingsLanguageContext.Provider value={language}>
-      <div className="settings-page" lang={language}>
-        <PageHeader
-          description={t(access.isStaff ? 'page.description.staff' : 'page.description.resident', {
-            condominium: condominiumName,
-          })}
-          eyebrow={t('page.eyebrow')}
-          title={t('page.title')}
-        />
-
-        <div className="settings-shell">
-          <SettingsNav active={active} onSelect={goTo} sections={access.sections} />
-
-          {/* Each section brings its own visible heading; the region is named after the section. */}
-          <section
-            aria-label={t(`section.${active}`)}
-            className="settings-content"
-            data-section={active}
-            ref={contentRef}
-            tabIndex={-1}
-          >
-            {language === 'en' && SPANISH_ONLY_SECTIONS.includes(active) ? (
-              <p className="settings-language-note" role="note">
-                {t('common.spanishOnly')}
-              </p>
-            ) : null}
-
-            {active === 'cuenta' ? (
-              <MyAccountSection
-                condominiumName={condominiumName}
-                onDirtyChange={onDirtyChange}
-                onLanguageSaved={setLanguage}
-                roles={roles}
-                session={session}
-              />
-            ) : null}
-
-            {active === 'seguridad' ? <SecuritySection session={session} /> : null}
-
-            {active === 'notificaciones' ? (
-              <NotificationsSection
-                condominiumId={condominiumId}
-                onDirtyChange={onDirtyChange}
-                roles={roles}
-                session={session}
-              />
-            ) : null}
-
-            {active === 'condominio' ? (
-              <div className="settings-section-stack">
-                <CondominiumIdentityPanel condominiumId={condominiumId} session={session} />
-                <div className="settings-danger-section">
-                  <CondominiumDangerZone
-                    condominiumId={condominiumId}
-                    condominiumName={condominiumName}
-                    session={session}
-                  />
-                </div>
-              </div>
-            ) : null}
-
-            {active === 'usuarios' ? (
-              <TeamAccessPage
-                condominiumId={condominiumId}
-                condominiumName={condominiumName}
-                embedded
-                session={session}
-              />
-            ) : null}
-
-            {active === 'cobros' ? (
-              <PaymentCollectionSection
-                canOpenTreasury={access.canManageRules}
-                condominiumId={condominiumId}
-                onOpenModule={onOpenModule}
-                session={session}
-              />
-            ) : null}
-
-            {active === 'respaldo' ? (
-              <DataExportPanel condominiumId={condominiumId} session={session} />
-            ) : null}
-
-            {active === 'plan' ? (
-              <CondominiumBillingPanel
-                condominiumId={condominiumId}
-                condominiumName={condominiumName}
-                session={session}
-              />
-            ) : null}
-
-            {active === 'soporte' ? (
-              <HelpSupportSection condominiumId={condominiumId} roles={roles} />
-            ) : null}
-          </section>
-        </div>
-
-        {pendingSection ? (
-          <ConfirmDialog
-            cancelLabel={t('common.cancel')}
-            confirmLabel={t('common.leaveWithoutSaving')}
-            description={t('common.leaveQuestion')}
-            onCancel={() => setPendingSection(null)}
-            onConfirm={() => {
-              const next = pendingSection;
-              setPendingSection(null);
-              setDirty(false);
-              selectSection(next);
-            }}
-            title={t('common.unsaved')}
+      <UiLanguageContext.Provider value={language}>
+        <div className="settings-page" lang={language}>
+          <PageHeader
+            description={t(
+              access.isStaff ? 'page.description.staff' : 'page.description.resident',
+              {
+                condominium: condominiumName,
+              },
+            )}
+            eyebrow={t('page.eyebrow')}
+            title={t('page.title')}
           />
-        ) : null}
-      </div>
+
+          <div className="settings-shell">
+            <SettingsNav active={active} onSelect={goTo} sections={access.sections} />
+
+            {/* Each section brings its own visible heading; the region is named after the section. */}
+            <section
+              aria-label={t(`section.${active}`)}
+              className="settings-content"
+              data-section={active}
+              ref={contentRef}
+              tabIndex={-1}
+            >
+              {active === 'cuenta' ? (
+                <MyAccountSection
+                  condominiumName={condominiumName}
+                  onDirtyChange={onDirtyChange}
+                  onLanguageSaved={setLanguage}
+                  roles={roles}
+                  session={session}
+                />
+              ) : null}
+
+              {active === 'seguridad' ? <SecuritySection session={session} /> : null}
+
+              {active === 'notificaciones' ? (
+                <NotificationsSection
+                  condominiumId={condominiumId}
+                  onDirtyChange={onDirtyChange}
+                  roles={roles}
+                  session={session}
+                />
+              ) : null}
+
+              {active === 'condominio' ? (
+                <div className="settings-section-stack">
+                  <CondominiumIdentityPanel condominiumId={condominiumId} session={session} />
+                  <div className="settings-danger-section">
+                    <CondominiumDangerZone
+                      condominiumId={condominiumId}
+                      condominiumName={condominiumName}
+                      session={session}
+                    />
+                  </div>
+                </div>
+              ) : null}
+
+              {active === 'usuarios' ? (
+                <TeamAccessPage
+                  condominiumId={condominiumId}
+                  condominiumName={condominiumName}
+                  embedded
+                  session={session}
+                />
+              ) : null}
+
+              {active === 'cobros' ? (
+                <PaymentCollectionSection
+                  canOpenTreasury={access.canManageRules}
+                  condominiumId={condominiumId}
+                  onOpenModule={onOpenModule}
+                  session={session}
+                />
+              ) : null}
+
+              {active === 'respaldo' ? (
+                <DataExportPanel condominiumId={condominiumId} session={session} />
+              ) : null}
+
+              {active === 'plan' ? (
+                <CondominiumBillingPanel
+                  condominiumId={condominiumId}
+                  condominiumName={condominiumName}
+                  session={session}
+                />
+              ) : null}
+
+              {active === 'soporte' ? (
+                <HelpSupportSection condominiumId={condominiumId} roles={roles} />
+              ) : null}
+            </section>
+          </div>
+
+          {pendingSection ? (
+            <ConfirmDialog
+              cancelLabel={t('common.cancel')}
+              confirmLabel={t('common.leaveWithoutSaving')}
+              description={t('common.leaveQuestion')}
+              onCancel={() => setPendingSection(null)}
+              onConfirm={() => {
+                const next = pendingSection;
+                setPendingSection(null);
+                setDirty(false);
+                selectSection(next);
+              }}
+              title={t('common.unsaved')}
+            />
+          ) : null}
+        </div>
+      </UiLanguageContext.Provider>
     </SettingsLanguageContext.Provider>
   );
 }

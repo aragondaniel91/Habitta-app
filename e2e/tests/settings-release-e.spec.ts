@@ -3,8 +3,9 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
 /*
- * Release E — Configuración. Runs only against the isolated lab (E2E_ADMIN_*), with its synthetic
- * administrator. It changes nothing but the administrator's own phone, and puts it back.
+ * Release E — Configuración. Runs against the isolated local stack of the Financial E2E workflow
+ * (project release-e-settings), signed in as its synthetic administrator. It changes nothing but
+ * the administrator's own phone and preferred language, and puts both back.
  */
 
 const evidence = async (page: Page, name: string) => {
@@ -113,5 +114,57 @@ test.describe('Configuración reorganizada (Release E)', () => {
     await phone.fill(original);
     await page.getByRole('button', { name: 'Guardar cambios' }).click();
     await expect(page.getByText('Tus datos se guardaron correctamente.')).toBeVisible();
+  });
+
+  test('inglés: las secciones de administración se muestran completas en inglés', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await signIn(page);
+    const setLanguage = async (value: 'es' | 'en', save: string, saved: string) => {
+      await page.goto('/app/settings?tab=cuenta');
+      // The only selector of Mi cuenta that offers both languages.
+      await page
+        .locator('.settings-content select')
+        .filter({ has: page.locator('option[value="en"]') })
+        .selectOption(value);
+      await page.getByRole('button', { name: save }).click();
+      await expect(page.getByText(saved)).toBeVisible();
+    };
+
+    await setLanguage('en', 'Guardar cambios', 'Your details were saved.');
+    try {
+      const nav = page.getByRole('navigation', { name: 'Settings sections' });
+      const sections: Array<[string, RegExp, string[]]> = [
+        ['condominio', /Condominium Profile/, ['Condominium details', 'Edit condominium details']],
+        ['usuarios', /Users & Access/, ['Invite an administrator', 'Team members']],
+        ['respaldo', /Backup & Data Export/, ['Full export', 'Prepare export', 'Scheduled export']],
+        ['plan', /Plan & Billing/, ['Habitta subscription', 'Habitta billing']],
+        ['soporte', /Help & Support/, ['Payments']],
+      ];
+      for (const [tab, navName, texts] of sections) {
+        await nav.getByRole('button', { name: navName }).click();
+        await expect(page).toHaveURL(new RegExp(`tab=${tab}`));
+        for (const text of texts) await expect(page.getByText(text).first()).toBeVisible();
+        const content = page.locator('.settings-content');
+        await expect(content).not.toContainText('todavía se muestra en español');
+        await expect(content).not.toContainText(/available in Spanish|still shown in Spanish/);
+        expect(await noHorizontalOverflow(page)).toBe(true);
+        await evidence(page, `${tab}-english`);
+      }
+
+      // The shared confirmation dialog follows the language too.
+      await nav.getByRole('button', { name: /Users & Access/ }).click();
+      const remove = page.getByRole('button', { name: 'Remove access' }).first();
+      if (await remove.isEnabled()) {
+        await remove.click();
+        const dialog = page.getByRole('dialog');
+        await expect(dialog.getByRole('button', { name: 'Keep access' })).toBeVisible();
+        await evidence(page, 'usuarios-dialog-english');
+        await dialog.getByRole('button', { name: 'Keep access' }).click();
+      }
+    } finally {
+      await setLanguage('es', 'Save changes', 'Tus datos se guardaron correctamente.');
+    }
   });
 });

@@ -50,8 +50,6 @@ const es = {
   'common.yes': 'Sí',
   'common.no': 'No',
   'common.loadingSection': 'Cargando sección…',
-  'common.spanishOnly':
-    'Esta sección todavía se muestra en español. La traducción completa llegará en una próxima entrega.',
   'common.unavailable': 'No disponible',
   'language.es': 'Español',
   'language.en': 'English',
@@ -361,7 +359,6 @@ const es = {
   'support.guides.steps': 'Paso a paso',
   'support.guides.troubleshooting': 'Si algo no funciona',
   'support.guides.none': 'No hay guías que coincidan con tu búsqueda.',
-  'support.guides.spanish': 'El contenido de las guías está disponible en español.',
 } as const;
 
 export type SettingsMessageKey = keyof typeof es;
@@ -408,8 +405,6 @@ const en: Record<SettingsMessageKey, string> = {
   'common.yes': 'Yes',
   'common.no': 'No',
   'common.loadingSection': 'Loading section…',
-  'common.spanishOnly':
-    'This section is still shown in Spanish. The full translation will arrive in an upcoming release.',
   'common.unavailable': 'Not available',
   'language.es': 'Español',
   'language.en': 'English',
@@ -711,7 +706,6 @@ const en: Record<SettingsMessageKey, string> = {
   'support.guides.steps': 'Step by step',
   'support.guides.troubleshooting': 'If something does not work',
   'support.guides.none': 'No guides match your search.',
-  'support.guides.spanish': 'Guide content is available in Spanish.',
 };
 
 export const SETTINGS_MESSAGES: Record<SettingsLanguage, Record<SettingsMessageKey, string>> = {

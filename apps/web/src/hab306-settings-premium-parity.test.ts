@@ -11,10 +11,10 @@ const notifications = readFileSync(
 );
 const copy = readFileSync(new URL('./features/settings/i18n.ts', import.meta.url), 'utf8');
 const styles = readFileSync(new URL('./settings.css', import.meta.url), 'utf8');
-const dangerZone = readFileSync(
-  new URL('./features/settings/CondominiumDangerZone.tsx', import.meta.url),
-  'utf8',
-);
+// Release E: the screen's copy lives in the Settings panels dictionary (ES/EN).
+const dangerZone =
+  readFileSync(new URL('./features/settings/CondominiumDangerZone.tsx', import.meta.url), 'utf8') +
+  readFileSync(new URL('./features/settings/panels-i18n.ts', import.meta.url), 'utf8');
 const matrix = readFileSync(
   new URL('../../../docs/frontend/form-parity-matrix.md', import.meta.url),
   'utf8',
