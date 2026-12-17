@@ -229,9 +229,13 @@ aceptación.
   - El paso «Require every Release E settings test to have passed»
     (`scripts/check-release-e-settings.mjs`) exige que las 4 pruebas se hayan ejecutado y
     aprobado a la primera. Una omitida, ausente, renombrada o con reintento falla el job.
-  - Las capturas que toma la spec se publican como artefacto `release-e-settings-screenshots`
-    (14 días) para la aceptación visual. Son solo PNG de datos sintéticos; no se sube ningún
-    informe, traza ni log (HAB-528).
+  - Cada prueba y cada reintento empiezan con el idioma español guardado y comprobado tras
+    recargar. La prueba en inglés lo restaura al terminar, también si falla.
+  - Mi cuenta comprueba la respuesta de `update_my_profile_v1`, la confirmación y el valor tras
+    recargar, y siempre hace un cambio real aunque un intento anterior dejara el número de prueba.
+  - Financial E2E no publica artefactos: lo impide el control «Prevent financial E2E diagnostic
+    artifact exposure» de Quality CI, que se mantiene intacto. La evidencia visual se genera en
+    local con datos sintéticos (ver sección 6).
   - El filtro de relevancia del workflow incluye ahora Configuración (`features/settings/`,
     `SettingsPage`, `TeamAccessPage` y los componentes compartidos de diálogo).
 
@@ -273,6 +277,21 @@ sintético:
 pnpm --filter @habitta/web dev   # http://localhost:5173/app/settings
 ```
 
-Las capturas de evidencia las genera CI (artefacto `release-e-settings-screenshots` del
-workflow Financial E2E). Localmente, con la pila de Supabase en marcha:
-`E2E_VISUAL_EVIDENCE_DIR=… npm --prefix e2e run test:release-e`.
+Las capturas de la aceptación visual se generan en local, nunca en CI, con la pila local de
+Supabase y el fixture sintético (`habitta-e2e-admin@example.invalid`):
+
+```bash
+supabase start
+npm --prefix e2e run fixture:provision
+E2E_ADMIN_EMAIL=habitta-e2e-admin@example.invalid E2E_ADMIN_PASSWORD=<contraseña del fixture> \
+  E2E_VISUAL_EVIDENCE_DIR=./release-e-evidence npm --prefix e2e run test:release-e
+```
+
+### Defecto corregido durante la integración
+
+Guardar Mi cuenta copia nombre e idioma en los metadatos de Auth. Supabase responde con
+`USER_UPDATED` y un objeto de sesión nuevo para la misma persona, y la aplicación recargaba todo el
+espacio de trabajo: la pantalla de carga sustituía Configuración y la confirmación de guardado
+desaparecía, aunque el dato sí se guardaba. Lo mismo ocurría con cada `TOKEN_REFRESHED`. Ahora
+el espacio de trabajo solo se recarga cuando cambia la persona
+(`app-session-refresh.dom.test.tsx`).

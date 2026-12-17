@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { AdminInvitationExperience } from './components/AdminInvitationExperience';
 import { AdminOnboardingWizard } from './components/AdminOnboardingWizard';
@@ -273,17 +273,25 @@ function HabittaApp() {
     }
   }, []);
 
+  // The workspace belongs to the signed-in person, not to a token. Supabase hands over a new
+  // session object for the same person on USER_UPDATED (Mi cuenta saving name and language) and on
+  // every TOKEN_REFRESHED; reloading then swapped the open page for the loading screen and lost what
+  // it was showing, such as the "saved" confirmation. Reload only when the person changes.
+  const sessionUserId = session?.user.id ?? null;
+  const latestSession = useRef(session);
+  latestSession.current = session;
   useEffect(() => {
-    if (session && !passwordRecoveryMode && !adminInvitationToken) {
+    const activeSession = latestSession.current;
+    if (sessionUserId && activeSession && !passwordRecoveryMode && !adminInvitationToken) {
       const route = getRouteFromPath(window.location.pathname);
       const requested =
         route.key === 'units' || route.key === 'people'
           ? directoryRequestedCondominium(window.location.search)
           : null;
       // The loader honors this hint only when the user belongs to that condo.
-      void loadWorkspace(session, requested ?? '');
+      void loadWorkspace(activeSession, requested ?? '');
     }
-  }, [session, passwordRecoveryMode, adminInvitationToken, loadWorkspace]);
+  }, [sessionUserId, passwordRecoveryMode, adminInvitationToken, loadWorkspace]);
 
   useEffect(() => {
     const onPopState = () => {
