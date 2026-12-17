@@ -11,7 +11,7 @@ describe('HAB-484 customer invitation delivery and onboarding queue', () => {
   });
 
   it('leaves customer issue/list/revoke authorization to hardened database RPCs', () => {
-    expect(source).toContain("'create_customer_invitation_v2'");
+    expect(source).toContain("'create_customer_invitation_v3'");
     expect(source).toContain("'list_customer_invitations_for_platform'");
     expect(source).toContain("'revoke_customer_invitation'");
     expect(source).toContain('platform administrator required');
@@ -22,6 +22,18 @@ describe('HAB-484 customer invitation delivery and onboarding queue', () => {
     expect(source).toContain("billingPeriod: z.enum(['monthly', 'annual'])");
     expect(source).toContain('target_plan_code: parsed.data.planCode');
     expect(source).toContain('target_billing_period: parsed.data.billingPeriod');
+  });
+
+  it('Release F: carries the free pilot condition to the database, which re-validates it', () => {
+    expect(source).toContain(
+      "commercialCondition: z.enum(['standard', 'free_pilot']).default('standard')",
+    );
+    expect(source).toContain('pilotMonths: z.number().int().min(1).max(12).optional()');
+    expect(source).toContain('target_commercial_condition: parsed.data.commercialCondition');
+    expect(source).toContain('target_pilot_months: parsed.data.pilotMonths ?? null');
+    expect(source).toContain("'invalid_pilot'");
+    expect(source).toContain('sin cobros automáticos');
+    expect(source).toContain('escape(pilotLine)');
   });
 
   it('never returns or logs the one-time token', () => {

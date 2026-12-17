@@ -11,6 +11,8 @@ import {
   acceptCustomerInvitation,
   customerBillingPeriodLabel,
   customerPlanLabel,
+  freePilotLabel,
+  freePilotMonths,
   getCustomerInvitationPreview,
   type CustomerInvitationPreview,
 } from '../lib/customerInvitation';
@@ -42,6 +44,7 @@ function BrandLockup() {
 
 export function CustomerInvitationExperience({ rawToken, session, onAccepted, onSignOut }: Props) {
   const [preview, setPreview] = useState<CustomerInvitationPreview | null>(null);
+  const pilotMonths = freePilotMonths(preview);
   const trialDays = usePublicTrialDays();
   const [loading, setLoading] = useState(true);
   const [mode, setMode] = useState<Mode>('register');
@@ -197,7 +200,11 @@ export function CustomerInvitationExperience({ rawToken, session, onAccepted, on
             </li>
             <li>
               <CheckCircleIcon size={19} />
-              <span>{trialDays} días de prueba para planes self-service</span>
+              <span>
+                {pilotMonths
+                  ? `${freePilotLabel(pilotMonths)}, sin cobros automáticos`
+                  : `${trialDays} días de prueba para planes self-service`}
+              </span>
             </li>
             <li>
               <CheckCircleIcon size={19} />
@@ -224,8 +231,10 @@ export function CustomerInvitationExperience({ rawToken, session, onAccepted, on
                   <span className="access-kicker">Tu acceso a Habitta</span>
                   <h2>{customerPlanLabel(preview.plan_code)}</h2>
                   <p>
-                    {preview.email} · facturación{' '}
-                    {customerBillingPeriodLabel(preview.billing_period)}
+                    {preview.email} ·{' '}
+                    {pilotMonths
+                      ? freePilotLabel(pilotMonths)
+                      : `facturación ${customerBillingPeriodLabel(preview.billing_period)}`}
                   </p>
                 </div>
               </div>

@@ -150,7 +150,9 @@
           <p class="read-only-note">
             Crear una invitación <strong>no cobra</strong> ni crea deuda. Esencial y Comunidad
             reciben la prueba de 30 días al completar el primer workspace; los planes guiados quedan
-            pendientes de activación explícita en <a href="/commercial.html">Comercial</a>.
+            pendientes de activación explícita en <a href="/commercial.html">Comercial</a>. Un
+            <strong>piloto gratuito</strong> nunca inicia la prueba: cuando el cliente crea su
+            condominio, «Iniciar piloto» lo activa sin cobro automático.
           </p>
         </main>
       </div>
@@ -180,6 +182,30 @@
           <label class="field-label field-wide">
             <span>Correo del cliente</span>
             <input autocomplete="email" id="new-customer-email" required type="email" />
+          </label>
+          <label class="field-label">
+            <span>Condición comercial</span>
+            <select id="new-customer-condition">
+              <option selected value="standard">Plan del catálogo</option>
+              <option value="free_pilot">Piloto gratuito</option>
+            </select>
+          </label>
+          <label class="field-label" hidden id="new-customer-pilot-field">
+            <span>Duración del piloto</span>
+            <select id="new-customer-pilot-months">
+              <option value="1">1 mes</option>
+              <option value="2">2 meses</option>
+              <option value="3">3 meses</option>
+              <option value="4">4 meses</option>
+              <option value="5">5 meses</option>
+              <option selected value="6">6 meses</option>
+              <option value="7">7 meses</option>
+              <option value="8">8 meses</option>
+              <option value="9">9 meses</option>
+              <option value="10">10 meses</option>
+              <option value="11">11 meses</option>
+              <option value="12">12 meses</option>
+            </select>
           </label>
           <label class="field-label">
             <span>Plan</span>
@@ -223,6 +249,28 @@
           <button class="primary-button" id="new-customer-submit" type="submit">
             Enviar invitación
           </button>
+        </footer>
+      </form>
+    </dialog>
+
+    <dialog aria-describedby="pilot-description" aria-labelledby="pilot-title" id="pilot-dialog">
+      <form class="onboarding-dialog onboarding-dialog--small" id="pilot-form" method="dialog">
+        <header>
+          <div>
+            <div class="eyebrow">Confirmación</div>
+            <h2 id="pilot-title">Iniciar piloto gratuito</h2>
+            <p id="pilot-description">Revisa el efecto antes de confirmar.</p>
+          </div>
+        </header>
+        <ul class="onboarding-pilot-effects" id="pilot-effects"></ul>
+        <label class="field-label">
+          <span>Nota interna</span>
+          <textarea id="pilot-note" maxlength="500" rows="2">Piloto gratuito acordado.</textarea>
+        </label>
+        <p class="dialog-status" id="pilot-status" aria-live="polite"></p>
+        <footer>
+          <button class="secondary-button" id="pilot-cancel" type="button">Cancelar</button>
+          <button class="primary-button" id="pilot-submit" type="submit">Iniciar piloto</button>
         </footer>
       </form>
     </dialog>

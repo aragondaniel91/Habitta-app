@@ -32,7 +32,9 @@ describe('HAB-484 pilot-ready customer provisioning', () => {
     expect(main).toContain("new URLSearchParams(search).get('invitacion')");
     expect(main).toContain('<CustomerInvitationEntry rawToken={customerToken} />');
     expect(main).toContain('getMyCustomerOnboardingInvitation');
-    expect(main).toContain('habitta_customer_invitation_id');
+    // Release F: the handoff (including the free pilot case) lives in lib/customerInvitation.ts.
+    expect(main).toContain('customerInvitationHandoff(invitation)');
+    expect(invitationClient).toContain('habitta_customer_invitation_id');
     expect(main).toContain("window.location.replace('/')");
   });
 

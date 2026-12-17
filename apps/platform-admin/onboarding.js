@@ -19,6 +19,16 @@ const cancelButton = document.querySelector('#new-customer-cancel');
 const submitButton = document.querySelector('#new-customer-submit');
 const emailInput = document.querySelector('#new-customer-email');
 const planSelect = document.querySelector('#new-customer-plan');
+const conditionSelect = document.querySelector('#new-customer-condition');
+const pilotField = document.querySelector('#new-customer-pilot-field');
+const pilotMonthsSelect = document.querySelector('#new-customer-pilot-months');
+const pilotDialog = document.querySelector('#pilot-dialog');
+const pilotForm = document.querySelector('#pilot-form');
+const pilotEffects = document.querySelector('#pilot-effects');
+const pilotNote = document.querySelector('#pilot-note');
+const pilotStatus = document.querySelector('#pilot-status');
+const pilotCancel = document.querySelector('#pilot-cancel');
+const pilotSubmit = document.querySelector('#pilot-submit');
 const periodSelect = document.querySelector('#new-customer-period');
 const expirySelect = document.querySelector('#new-customer-expiry');
 const referenceInput = document.querySelector('#new-customer-reference');
@@ -40,6 +50,18 @@ const metricEmail = document.querySelector('#onboarding-metric-email');
 let invitations = [];
 let plans = [];
 let revokeTarget = null;
+let pilotTarget = null;
+
+// Release F: a free pilot is monthly, 1-12 months, onboarded on the guided path and activated by
+// platform_start_free_pilot, which never bills. The database enforces every one of these rules.
+function isPilot(invitation) {
+  return invitation?.commercial_condition === 'free_pilot';
+}
+
+function monthsLabel(months) {
+  const value = Number(months);
+  return `${value} ${value === 1 ? 'mes' : 'meses'}`;
+}
 
 function getSession() {
   try {
@@ -248,6 +270,7 @@ function nextStep(invitation) {
     wait_customer_acceptance: 'Esperar aceptación del cliente',
     customer_complete_workspace: 'Cliente debe completar su condominio',
     complete_commercial_activation: 'Completar activación comercial',
+    start_free_pilot: 'Iniciar piloto gratuito',
     open_customer_360: 'Abrir Customer 360',
     issue_new_invitation: 'Emitir una invitación nueva',
     none: 'Sin acción pendiente',
@@ -342,6 +365,9 @@ function render() {
     period.className = 'onboarding-email-detail';
     period.textContent = periodLabel(invitation.billing_period);
     planCell.append(plan, period);
+    if (isPilot(invitation)) {
+      planCell.append(badge(`Piloto gratuito · ${monthsLabel(invitation.pilot_months)}`, 'info'));
+    }
 
     const stateCell = document.createElement('td');
     stateCell.append(badge(stateLabel(state), stateTone(state)));
@@ -395,6 +421,14 @@ function render() {
       link.textContent = 'Activar';
       actions.append(link);
     }
+    if (
+      invitation.next_action_code === 'start_free_pilot' &&
+      invitation.onboarding_condominium_id
+    ) {
+      const start = button('Iniciar piloto', 'secondary', () => openPilot(invitation));
+      start.className = 'primary-button';
+      actions.append(start);
+    }
     if (state === 'completed' && invitation.onboarding_organization_id) {
       const link = document.createElement('a');
       link.className = 'secondary-button';
@@ -447,20 +481,39 @@ function updatePlanSummary() {
     planSummary.replaceChildren();
     return;
   }
-  const annual = periodSelect.value === 'annual';
+  const pilot = conditionSelect.value === 'free_pilot';
+  const annual = !pilot && periodSelect.value === 'annual';
   const amount = annual ? plan.catalog_annual_usd : plan.catalog_monthly_usd;
   const title = document.createElement('strong');
-  title.textContent = `${plan.name} · ${formatMoney(amount)} ${annual ? 'al año' : 'al mes'}`;
+  title.textContent = pilot
+    ? `${plan.name} · piloto gratuito de ${monthsLabel(pilotMonthsSelect.value)}`
+    : `${plan.name} · ${formatMoney(amount)} ${annual ? 'al año' : 'al mes'}`;
   const detail = document.createElement('span');
-  detail.textContent =
-    plan.code === 'esencial' || plan.code === 'comunidad'
-      ? 'Al completar el primer condominio se activa automáticamente una prueba real de 30 días. No se cobra hoy.'
-      : 'Este es un onboarding guiado. El workspace se crea primero y la activación comercial se completa explícitamente en Platform Admin.';
+  if (pilot) {
+    detail.textContent = `Sin prueba ni cobro automático. Cuando el cliente cree su condominio, «Iniciar piloto» activa la suscripción con ${monthsLabel(pilotMonthsSelect.value)} gratis. Al terminar, el plan es de ${formatMoney(plan.catalog_monthly_usd)} al mes y solo se emiten documentos de cobro manual.`;
+  } else {
+    detail.textContent =
+      plan.code === 'esencial' || plan.code === 'comunidad'
+        ? 'Al completar el primer condominio se activa automáticamente una prueba real de 30 días. No se cobra hoy.'
+        : 'Este es un onboarding guiado. El workspace se crea primero y la activación comercial se completa explícitamente en Platform Admin.';
+  }
   planSummary.replaceChildren(title, detail);
+}
+
+function syncCondition() {
+  const pilot = conditionSelect.value === 'free_pilot';
+  pilotField.hidden = !pilot;
+  if (pilot) periodSelect.value = 'monthly';
+  periodSelect.disabled = pilot;
+  updatePlanSummary();
 }
 
 function resetForm() {
   form.reset();
+  conditionSelect.value = 'standard';
+  pilotMonthsSelect.value = '6';
+  pilotField.hidden = true;
+  periodSelect.disabled = false;
   periodSelect.value = 'monthly';
   expirySelect.value = '14';
   if (plans[0]) planSelect.value = plans[0].code;
@@ -477,7 +530,9 @@ function openNewCustomer(source = null) {
     periodSelect.value = source.billing_period ?? 'monthly';
     referenceInput.value = source.reference ?? '';
     notesInput.value = source.notes ?? '';
-    updatePlanSummary();
+    conditionSelect.value = isPilot(source) ? 'free_pilot' : 'standard';
+    if (isPilot(source)) pilotMonthsSelect.value = String(source.pilot_months ?? 6);
+    syncCondition();
   }
   dialog.showModal();
   window.setTimeout(() => emailInput.focus(), 0);
@@ -519,6 +574,9 @@ async function resendInvitation(invitation) {
       billingPeriod: invitation.billing_period,
       ...(invitation.reference ? { reference: invitation.reference } : {}),
       ...(invitation.notes ? { notes: invitation.notes } : {}),
+      ...(isPilot(invitation)
+        ? { commercialCondition: 'free_pilot', pilotMonths: Number(invitation.pilot_months) }
+        : {}),
       expiresAt: new Date(Date.now() + validityDays * 24 * 60 * 60 * 1000).toISOString(),
     });
     if (!result) return;
@@ -537,6 +595,72 @@ function openRevoke(invitation) {
   revokeReason.value = 'Invitación reemplazada por el operador.';
   revokeStatus.textContent = '';
   revokeDialog.showModal();
+}
+
+function pilotEndDate(months) {
+  const end = new Date();
+  end.setMonth(end.getMonth() + Number(months));
+  return formatDate(end.toISOString());
+}
+
+function openPilot(invitation) {
+  pilotTarget = invitation;
+  const plan = plans.find((item) => item.code === invitation.plan_code);
+  const effects = [
+    `Suscripción activa y confirmada del plan ${planLabel(invitation.plan_code)}, sin cobro automático ni consentimiento de cobro.`,
+    `${monthsLabel(invitation.pilot_months)} gratis desde hoy hasta el ${pilotEndDate(invitation.pilot_months)}: no se emiten documentos de cobro en ese período.`,
+    `Al terminar, el plan es de ${formatMoney(plan?.catalog_monthly_usd)} al mes y solo se emiten documentos de cobro manual desde Facturación.`,
+    'Queda registrado en el historial de Super Admin. No crea pagos, deudas ni movimientos del condominio.',
+  ];
+  pilotEffects.replaceChildren(
+    ...effects.map((text) => {
+      const item = document.createElement('li');
+      item.textContent = text;
+      return item;
+    }),
+  );
+  pilotStatus.textContent = '';
+  pilotStatus.removeAttribute('data-tone');
+  pilotDialog.showModal();
+}
+
+const PILOT_ERRORS = [
+  ['platform administrator required', 'Solo el equipo de Habitta puede iniciar un piloto.'],
+  ['overlapping', 'Esta suscripción ya tiene un regalo o una oferta vigente en esas fechas.'],
+  [
+    'conflicting key value',
+    'Esta suscripción ya tiene un regalo o una oferta vigente en esas fechas.',
+  ],
+  ['does not match customer invitation', 'El plan no coincide con el de la invitación.'],
+  ['monthly commercial term', 'El piloto requiere un plan con facturación mensual.'],
+  ['cancelled subscription', 'La suscripción está cancelada.'],
+  ['only for customer accounts', 'El piloto solo aplica a cuentas de cliente.'],
+];
+
+async function startPilot(invitation, note) {
+  const session = sessionOrRedirect();
+  if (!session) return null;
+  const response = await fetch(`${config.supabaseUrl}/rest/v1/rpc/platform_start_free_pilot`, {
+    method: 'POST',
+    headers: {
+      apikey: config.supabaseAnonKey,
+      Authorization: `Bearer ${session.access_token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      p_condominium_id: invitation.onboarding_condominium_id,
+      p_months: Number(invitation.pilot_months),
+      p_note: note || null,
+    }),
+  });
+  if (response.status === 401) throw new Error('unauthorized');
+  const data = await response.json().catch(() => null);
+  if (!response.ok) {
+    const raw = String(data?.message ?? '').toLowerCase();
+    const known = PILOT_ERRORS.find(([needle]) => raw.includes(needle));
+    throw new Error(known ? known[1] : 'No se pudo iniciar el piloto.');
+  }
+  return data;
 }
 
 async function load() {
@@ -575,6 +699,35 @@ newButton.addEventListener('click', () => openNewCustomer());
 closeButton.addEventListener('click', () => dialog.close());
 cancelButton.addEventListener('click', () => dialog.close());
 planSelect.addEventListener('change', updatePlanSummary);
+conditionSelect.addEventListener('change', syncCondition);
+pilotMonthsSelect.addEventListener('change', updatePlanSummary);
+pilotCancel.addEventListener('click', () => pilotDialog.close());
+pilotForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  if (!pilotTarget) return;
+  pilotSubmit.disabled = true;
+  pilotStatus.dataset.tone = 'neutral';
+  pilotStatus.textContent = 'Iniciando piloto…';
+  try {
+    const result = await startPilot(pilotTarget, pilotNote.value.trim());
+    if (!result) return;
+    pilotDialog.close();
+    pilotTarget = null;
+    status.textContent = `Piloto iniciado hasta el ${formatDate(result.pilot_ends_on)}, sin cobro automático.`;
+    await load();
+  } catch (error) {
+    if (error instanceof Error && error.message === 'unauthorized') {
+      clearSession();
+      window.location.replace('/');
+      return;
+    }
+    pilotStatus.dataset.tone = 'error';
+    pilotStatus.textContent =
+      error instanceof Error ? error.message : 'No se pudo iniciar el piloto.';
+  } finally {
+    pilotSubmit.disabled = false;
+  }
+});
 periodSelect.addEventListener('change', updatePlanSummary);
 
 form.addEventListener('submit', async (event) => {
@@ -587,9 +740,12 @@ form.addEventListener('submit', async (event) => {
     const result = await issueInvitation({
       email: emailInput.value.trim(),
       planCode: planSelect.value,
-      billingPeriod: periodSelect.value,
+      billingPeriod: conditionSelect.value === 'free_pilot' ? 'monthly' : periodSelect.value,
       ...(referenceInput.value.trim() ? { reference: referenceInput.value.trim() } : {}),
       ...(notesInput.value.trim() ? { notes: notesInput.value.trim() } : {}),
+      ...(conditionSelect.value === 'free_pilot'
+        ? { commercialCondition: 'free_pilot', pilotMonths: Number(pilotMonthsSelect.value) }
+        : {}),
       expiresAt: new Date(Date.now() + days * 24 * 60 * 60 * 1000).toISOString(),
     });
     if (!result) return;
