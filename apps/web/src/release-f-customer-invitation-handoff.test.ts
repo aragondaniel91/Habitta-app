@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('./supabase', () => ({ supabase: null }));
@@ -7,6 +9,7 @@ import {
   freePilotLabel,
   freePilotMonths,
   freePilotMonthsFromMetadata,
+  hasInvitationHandoff,
 } from './lib/customerInvitation';
 import { selfServiceTrialIntentFromMetadata } from './lib/selfServiceOnboarding';
 
@@ -56,5 +59,45 @@ describe('Release F: customer invitation handoff for a free pilot', () => {
     expect(freePilotMonthsFromMetadata(null)).toBeNull();
     expect(freePilotLabel(1)).toBe('Piloto gratuito de 1 mes');
     expect(freePilotLabel(6)).toBe('Piloto gratuito de 6 meses');
+  });
+});
+
+describe('Release F: the handoff of a pilot that comes without a billing period', () => {
+  // PostgreSQL gives a pilot no billing period, so a web app earlier than Release F never builds
+  // a trial intent from it. The current app must still hand the pilot off to the wizard.
+  const pilot = {
+    found: true,
+    id: 'inv-1',
+    plan_code: 'esencial',
+    commercial_condition: 'free_pilot' as const,
+    pilot_months: 6,
+  };
+
+  it('hands off a pilot without a billing period, with its months and no trial intent', () => {
+    expect(hasInvitationHandoff(pilot)).toBe(true);
+    const data = customerInvitationHandoff(pilot);
+    expect(freePilotMonthsFromMetadata(data)).toBe(6);
+    expect(selfServiceTrialIntentFromMetadata(data)).toBeNull();
+  });
+
+  it('keeps requiring a billing period for a standard invitation', () => {
+    expect(
+      hasInvitationHandoff({ ...pilot, commercial_condition: 'standard', pilot_months: null }),
+    ).toBe(false);
+    expect(
+      hasInvitationHandoff({
+        ...pilot,
+        commercial_condition: 'standard',
+        pilot_months: null,
+        billing_period: 'monthly',
+      }),
+    ).toBe(true);
+    expect(hasInvitationHandoff(null)).toBe(false);
+  });
+
+  it('the acceptance in main.tsx decides the handoff with that rule', () => {
+    const main = readFileSync(resolve(process.cwd(), 'src/main.tsx'), 'utf8');
+    expect(main).toContain('if (hasInvitationHandoff(invitation)) {');
+    expect(main).not.toContain('invitation?.plan_code && invitation.billing_period');
   });
 });

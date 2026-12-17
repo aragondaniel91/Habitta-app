@@ -120,7 +120,9 @@ const acceptInBaseApp = async (
   await page.getByLabel('Nombre del condominio').fill('Residencias Rollback');
   await page.getByLabel('Dirección principal').fill('Av. Principal 3');
   await page.getByLabel('Ciudad').fill('Caracas');
-  await page.getByRole('button', { name: /Conjunto de casas/ }).click();
+  // The choices sit inside the «Tipo de propiedad» label, which names the first one: select the
+  // choice by its visible title instead of its accessible name.
+  await page.locator('.property-topology-choice').filter({ hasText: 'Conjunto de casas' }).click();
   await page.getByLabel('¿Cuántas casas administra el condominio?').fill('7');
   await page.getByRole('button', { name: /Revisar información/ }).click();
 };
@@ -183,9 +185,9 @@ test.describe('Release F rollback: app web anterior con una invitación de pilot
     const rpcCalls: string[] = [];
     await acceptInBaseApp(page, invitation.token, rpcCalls);
     await page.getByRole('button', { name: /activar prueba/ }).click();
-    await expect(page.getByRole('alert')).toContainText(
-      'Este plan requiere acompañamiento de Habitta para completar la activación.',
-    );
+    await expect(
+      page.getByText('Este plan requiere acompañamiento de Habitta para completar la activación.'),
+    ).toBeVisible();
     expect(rpcCalls).toContain('create_self_service_trial_workspace_v1');
 
     // Stopped by PostgreSQL before writing anything; the invitation stays accepted and unused.

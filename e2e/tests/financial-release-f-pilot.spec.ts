@@ -87,10 +87,16 @@ const rpc = (bearer: string, name: string, args: Json) =>
 
 const message = (body: unknown) => String((body as { message?: string } | null)?.message ?? '');
 
+// date + interval 'N months' as PostgreSQL computes it: the day is kept, or clamped to the last day
+// of the target month (2027-01-31 + 1 month = 2027-02-28).
 const addMonths = (iso: string, months: number) => {
-  const date = new Date(`${iso}T00:00:00Z`);
-  date.setUTCMonth(date.getUTCMonth() + months);
-  return date.toISOString().slice(0, 10);
+  const [year, month, day] = iso.split('-').map(Number) as [number, number, number];
+  const target = new Date(Date.UTC(year, month - 1 + months, 1));
+  const lastDay = new Date(
+    Date.UTC(target.getUTCFullYear(), target.getUTCMonth() + 1, 0),
+  ).getUTCDate();
+  target.setUTCDate(Math.min(day, lastDay));
+  return target.toISOString().slice(0, 10);
 };
 const firstOfNextMonth = (iso: string) => {
   const date = new Date(`${iso}T00:00:00Z`);
@@ -164,7 +170,12 @@ test.describe('Release F: piloto gratuito de punta a punta', () => {
     await page.getByLabel('Nombre del condominio').fill(`Residencias Piloto ${run}`);
     await page.getByLabel('Dirección principal').fill('Av. Principal 1');
     await page.getByLabel('Ciudad').fill('Caracas');
-    await page.getByRole('button', { name: /Conjunto de casas/ }).click();
+    // The choices sit inside the «Tipo de propiedad» label, which names the first one: select the
+    // choice by its visible title instead of its accessible name.
+    await page
+      .locator('.property-topology-choice')
+      .filter({ hasText: 'Conjunto de casas' })
+      .click();
     await page.getByLabel('¿Cuántas casas administra el condominio?').fill('12');
     await page.getByRole('button', { name: /Revisar información/ }).click();
     await expect(page.getByRole('button', { name: /activar prueba/ })).toHaveCount(0);

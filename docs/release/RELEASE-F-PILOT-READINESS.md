@@ -148,6 +148,12 @@ producción. La limpieza HAB-418 no se ejecutó. El cliente real no se incorpor�
 | E2E de rollback `e2e/rollback/release-f-pilot-base-web.spec.ts` | Web App y Worker **base** sobre el esquema nuevo, con una invitación de piloto pendiente: la app anterior completa el onboarding guiado sin prueba y el piloto se inicia. Con una intención de prueba residual se detiene sin escribir nada y se recupera | En CI, dentro de `run-base-financial-suite.sh`, después de la suite base; exige que todas pasen |
 | Web (vitest) | Altas: estado, «Decisión comercial pendiente», los tres diálogos con `p_expected_ends_on`, error de vista desactualizada. Web App: el camino guiado cuando PostgreSQL rechaza la prueba de un piloto | 9/9 y 3/3 |
 
+**CI roja en d14853b7 y su corrección.** Tres causas, todas en la prueba o en el traspaso de la app; la lógica de negocio no cambia:
+
+1. **Concurrencia (`supabase-tests`).** El marcador `rf_call_` estaba en la sentencia posterior al bloque `DO` que llama a la RPC. Mientras B esperaba el bloqueo, `pg_stat_activity` mostraba el `DO` sin marcador, y el detector fallaba aunque B había esperado y recibido el mismo piloto (`already_started: true`, según el log). El marcador va ahora dentro del `DO`. Reproducido localmente con el script anterior (mismo fallo) y corregido (7/7). Se mantienen las dos sesiones reales y todas las aserciones.
+2. **E2E del piloto.** Al dejar de entregar el período de facturación de un piloto (para la app anterior), `main.tsx` de la app actual también dejó de escribir el traspaso, porque exigía plan y período, y el asistente no mostraba el piloto. La regla ahora es `hasInvitationHandoff`: plan con período, o piloto. Tiene pruebas unitarias y un contrato de fuente.
+3. **E2E de rollback.** Los botones de tipo de propiedad están dentro del `<label>` «Tipo de propiedad», que da su nombre accesible al primer botón. Se seleccionan por su título visible.
+
 ## 3. F2 — Recibos (#639)
 
 - El recibo en pantalla es un documento con el monograma y nombre del condominio, número, estado,
@@ -259,7 +265,7 @@ de pago (archivos) no tienen respaldo propio. Propuesta única en §10.
 | Comprobación | Resultado |
 | --- | --- |
 | pgTAP local completo (PostgreSQL 17 embebido, 229 migraciones) | 146 archivos correctos (3319 aserciones); los mismos 10 que fallan en la base 6a5f9e57 por límites del entorno local (ninguno nuevo). CI es la referencia |
-| Web (vitest) | 1343/1343 |
+| Web (vitest) | 1346/1346 |
 | API (vitest) | 774/775; la única falla es el smoke de notificaciones, que invoca `pnpm` y no existe en este entorno; la prueba que envuelve pasa |
 | Sitio (vitest) | 14/14 |
 | Scripts de E2E y de release (`node --test`) | 63/63 |

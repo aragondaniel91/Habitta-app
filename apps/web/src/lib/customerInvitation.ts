@@ -137,6 +137,19 @@ export function customerInvitationHandoff(invitation: CustomerOnboardingInvitati
   };
 }
 
+/**
+ * Whether the accepted invitation carries a commercial context to hand off to the wizard: a plan
+ * with its billing period, or a free pilot. A pilot comes without a billing period (so a web app
+ * earlier than Release F never turns it into a trial intent), but it still has to be handed off.
+ */
+export function hasInvitationHandoff(
+  invitation: CustomerOnboardingInvitation | null,
+): invitation is CustomerOnboardingInvitation {
+  return Boolean(
+    invitation?.plan_code && (invitation.billing_period || freePilotMonths(invitation)),
+  );
+}
+
 /** Pilot months recorded at acceptance, read back by the onboarding wizard. */
 export function freePilotMonthsFromMetadata(metadata: Record<string, unknown> | null | undefined) {
   const months = Number(metadata?.habitta_free_pilot_months);

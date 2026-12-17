@@ -38,7 +38,9 @@ ok() { echo "ok - $*"; }
 scalar() { psql_exec -c "$1"; }
 
 # One platform-admin call in its own transaction, in the background, holding before commit. A
-# refused call is reported as outcome=error:<message> so the script can assert it.
+# refused call is reported as outcome=error:<message> so the script can assert it. The rf_call_
+# marker sits inside the DO block, the statement that runs the RPC: pg_stat_activity shows that
+# statement while the session waits on a lock (a marker on a later statement is never visible).
 start_session() {
   local name="$1" sql="$2" hold="${3:-0}"
   (
@@ -47,7 +49,7 @@ begin;
 set local role authenticated;
 select set_config('request.jwt.claim.role', 'authenticated', true);
 select set_config('request.jwt.claim.sub', '${ADMIN}', true);
-do \$\$
+do \$\$ /* rf_call_${name} */
 declare result text;
 begin
   begin
@@ -58,7 +60,7 @@ begin
   perform set_config('rf.outcome', result, true);
 end
 \$\$;
-select 'outcome=' || current_setting('rf.outcome') /* rf_call_${name} */;
+select 'outcome=' || current_setting('rf.outcome') /* rf_outcome_${name} */;
 select pg_sleep(${hold}) /* rf_hold_${name} */;
 commit;
 SQL

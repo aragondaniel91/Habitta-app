@@ -6,6 +6,7 @@ import { CustomerInvitationExperience } from './components/CustomerInvitationExp
 import { ResidentInvitationExperience } from './components/ResidentInvitationExperience';
 import {
   customerInvitationHandoff,
+  hasInvitationHandoff,
   getMyCustomerOnboardingInvitation,
 } from './lib/customerInvitation';
 import { installClientObservability } from './lib/client-observability';
@@ -90,7 +91,7 @@ function CustomerInvitationEntry({ rawToken }: { rawToken: string }) {
         // commercial authority.
         if (supabase) {
           const invitation = await getMyCustomerOnboardingInvitation();
-          if (invitation?.plan_code && invitation.billing_period) {
+          if (hasInvitationHandoff(invitation)) {
             // Release F: a free pilot clears the plan intent so the wizard never starts a trial.
             await supabase.auth.updateUser({ data: customerInvitationHandoff(invitation) });
           }
