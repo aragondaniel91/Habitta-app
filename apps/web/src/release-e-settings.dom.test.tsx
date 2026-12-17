@@ -18,10 +18,29 @@ const client = vi.hoisted(() => ({
     updateUser: vi.fn(),
     signInWithPassword: vi.fn(),
     signOut: vi.fn(),
+    refreshSession: vi.fn(),
     resetPasswordForEmail: vi.fn(),
+    admin: { signOut: vi.fn() },
   },
 }));
-vi.mock('./supabase', () => ({ supabase: client }));
+// Account writes act with the session that opened Settings: a throw-away client re-checks the
+// password and a session-bound client reaches the database (see lib/account.ts).
+const verifier = vi.hoisted(() => ({
+  auth: {
+    signInWithPassword: vi.fn(),
+    updateUser: vi.fn(),
+    signOut: vi.fn(),
+    admin: { signOut: vi.fn() },
+  },
+}));
+const updateAuthMetadataAs = vi.hoisted(() => vi.fn());
+vi.mock('./supabase', () => ({
+  supabase: client,
+  createSessionBoundClient: () => client,
+  createReauthClient: () => verifier,
+  updateAuthMetadataAs,
+  forgetStoredSessionOf: vi.fn(),
+}));
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean;
@@ -139,6 +158,12 @@ beforeEach(() => {
   });
   client.auth.updateUser.mockResolvedValue({ data: { user: {} }, error: null });
   client.auth.signOut.mockResolvedValue({ error: null });
+  client.auth.refreshSession.mockResolvedValue({ data: {}, error: null });
+  client.auth.admin.signOut.mockResolvedValue({ data: null, error: null });
+  updateAuthMetadataAs.mockResolvedValue({ id: USER });
+  verifier.auth.updateUser.mockResolvedValue({ data: { user: { id: USER } }, error: null });
+  verifier.auth.signOut.mockResolvedValue({ error: null });
+  verifier.auth.admin.signOut.mockResolvedValue({ data: null, error: null });
 });
 
 afterEach(async () => {
@@ -168,10 +193,13 @@ describe('Release E — Mi cuenta', () => {
       p_phone: '+58 212 555 0100',
       p_preferred_language: 'es',
     });
-    // Only the caller's own Auth metadata is mirrored: name and language, nothing about roles.
-    expect(client.auth.updateUser).toHaveBeenCalledWith({
-      data: { full_name: 'Ana María Admin', preferred_language: 'es' },
+    // Only the caller's own Auth metadata is mirrored, with the same session: name and language,
+    // nothing about roles.
+    expect(updateAuthMetadataAs).toHaveBeenCalledWith(session, {
+      full_name: 'Ana María Admin',
+      preferred_language: 'es',
     });
+    expect(client.auth.updateUser).not.toHaveBeenCalled();
     expect(host.textContent).toContain('Tus datos se guardaron correctamente.');
     expect(button('Guardar cambios')).toBeUndefined();
     // Institutional data is not part of the personal form.
@@ -230,34 +258,94 @@ describe('Release E — Seguridad', () => {
     return currentInput!.form;
   };
 
+  const verified = {
+    data: { user: { id: USER }, session: { access_token: 'verified' } },
+    error: null,
+  };
+
   it('verifies the current password, changes it and closes the other sessions', async () => {
-    client.auth.signInWithPassword.mockResolvedValue({ data: { user: { id: USER } }, error: null });
+    verifier.auth.signInWithPassword.mockResolvedValue(verified);
     const host = await render(['owner'], '/app/settings?tab=seguridad');
     await submit(await fill(host, 'Clave-Actual-2025', 'Clave-Nueva-2026'));
-    expect(client.auth.signInWithPassword).toHaveBeenCalledWith({
+    expect(verifier.auth.signInWithPassword).toHaveBeenCalledWith({
       email: 'ana@example.test',
       password: 'Clave-Actual-2025',
     });
-    expect(client.auth.updateUser).toHaveBeenCalledWith({ password: 'Clave-Nueva-2026' });
-    expect(client.auth.signOut).toHaveBeenCalledWith({ scope: 'others' });
-    expect(host.querySelector('[role="status"]')?.textContent).toBeTruthy();
+    expect(verifier.auth.updateUser).toHaveBeenCalledWith({ password: 'Clave-Nueva-2026' });
+    // Revoked with the token of the session that opened Settings; this device stays signed in.
+    expect(verifier.auth.admin.signOut).toHaveBeenCalledWith('token', 'others');
+    // The app's own session is never re-authenticated, changed or signed out.
+    expect(client.auth.signInWithPassword).not.toHaveBeenCalled();
+    expect(client.auth.updateUser).not.toHaveBeenCalled();
+    expect(client.auth.signOut).not.toHaveBeenCalled();
+    expect(host.querySelector('[role="status"]')?.textContent).toContain(
+      'Tu contraseña se actualizó y cerramos tus sesiones en otros dispositivos.',
+    );
+  });
+
+  it('says so when the password changed but the other sessions could not be closed', async () => {
+    verifier.auth.signInWithPassword.mockResolvedValue(verified);
+    verifier.auth.admin.signOut.mockResolvedValue({ data: null, error: { status: 401 } });
+    const host = await render(['owner'], '/app/settings?tab=seguridad');
+    await submit(await fill(host, 'Clave-Actual-2025', 'Clave-Nueva-2026'));
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain(
+      'no pudimos cerrar tus otras sesiones',
+    );
+    expect(host.querySelector('[role="status"]')).toBeNull();
+  });
+
+  it('stops without signing anyone out when the password opens another identity', async () => {
+    verifier.auth.signInWithPassword.mockResolvedValue({
+      data: { user: { id: '33333333-3333-4333-8333-333333333333' }, session: {} },
+      error: null,
+    });
+    const host = await render(['owner'], '/app/settings?tab=seguridad');
+    await submit(await fill(host, 'Clave-Actual-2025', 'Clave-Nueva-2026'));
+    expect(host.textContent).toContain('No pudimos confirmar que la contraseña sea de esta misma');
+    expect(verifier.auth.updateUser).not.toHaveBeenCalled();
+    expect(verifier.auth.admin.signOut).not.toHaveBeenCalled();
+    expect(client.auth.signOut).not.toHaveBeenCalled();
   });
 
   it('does not change anything when the current password is wrong', async () => {
-    client.auth.signInWithPassword.mockResolvedValue({
-      data: { user: null },
+    verifier.auth.signInWithPassword.mockResolvedValue({
+      data: { user: null, session: null },
       error: { message: 'Invalid login credentials' },
     });
     const host = await render(['owner'], '/app/settings?tab=seguridad');
     await submit(await fill(host, 'Clave-Errada-2025', 'Clave-Nueva-2026'));
     expect(host.textContent).toContain('La contraseña actual no es correcta.');
-    expect(client.auth.updateUser).not.toHaveBeenCalled();
+    expect(verifier.auth.updateUser).not.toHaveBeenCalled();
   });
 
   it('refuses a mismatched confirmation before contacting the server', async () => {
     const host = await render(['owner'], '/app/settings?tab=seguridad');
     await submit(await fill(host, 'Clave-Actual-2025', 'Clave-Nueva-2026', 'Clave-Nueva-2027'));
-    expect(client.auth.signInWithPassword).not.toHaveBeenCalled();
+    expect(verifier.auth.signInWithPassword).not.toHaveBeenCalled();
+  });
+
+  it('closes the other sessions with the opening session and reports a failure', async () => {
+    const host = await render(['owner'], '/app/settings?tab=seguridad');
+    await click(button('Cerrar las demás sesiones'));
+    const confirm = [
+      ...document.querySelectorAll<HTMLButtonElement>(
+        '[role="dialog"] button, [role="alertdialog"] button',
+      ),
+    ].find((item) => item.textContent?.trim() === 'Cerrar las demás sesiones');
+    await click(confirm);
+    expect(client.auth.admin.signOut).toHaveBeenCalledWith('token', 'others');
+    expect(client.auth.signOut).not.toHaveBeenCalled();
+    expect(host.textContent).toContain('Cerramos tus sesiones en otros dispositivos.');
+
+    client.auth.admin.signOut.mockResolvedValue({ data: null, error: new Error('offline') });
+    await click(button('Cerrar las demás sesiones'));
+    const again = [
+      ...document.querySelectorAll<HTMLButtonElement>(
+        '[role="dialog"] button, [role="alertdialog"] button',
+      ),
+    ].find((item) => item.textContent?.trim() === 'Cerrar las demás sesiones');
+    await click(again);
+    expect(document.body.textContent).toContain('No pudimos cerrar las sesiones.');
   });
 
   it('offers recovery by email and never a multi-factor switch', async () => {

@@ -133,6 +133,10 @@ const es = {
   'security.error.rate':
     'Se realizaron demasiados intentos. Espera unos minutos e inténtalo de nuevo.',
   'security.error.generic': 'No pudimos actualizar la contraseña. Inténtalo nuevamente.',
+  'security.error.identity':
+    'No pudimos confirmar que la contraseña sea de esta misma cuenta. No cambiamos nada; vuelve a iniciar sesión.',
+  'security.successSessionsOpen':
+    'Tu contraseña se actualizó, pero no pudimos cerrar tus otras sesiones. Usa «Cerrar las demás sesiones».',
   'security.success': 'Tu contraseña se actualizó y cerramos tus sesiones en otros dispositivos.',
   'security.recovery.title': '¿No recuerdas tu contraseña actual?',
   'security.recovery.description':
@@ -486,6 +490,10 @@ const en: Record<SettingsMessageKey, string> = {
   'security.error.same': 'The new password must be different from the current one.',
   'security.error.rate': 'Too many attempts. Wait a few minutes and try again.',
   'security.error.generic': 'We could not update the password. Try again.',
+  'security.error.identity':
+    'We could not confirm the password belongs to this same account. Nothing was changed; sign in again.',
+  'security.successSessionsOpen':
+    'Your password was updated, but we could not close your other sessions. Use “Sign out other sessions”.',
   'security.success': 'Your password was updated and you were signed out on your other devices.',
   'security.recovery.title': 'Forgot your current password?',
   'security.recovery.description':

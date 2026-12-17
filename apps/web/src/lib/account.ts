@@ -1,11 +1,22 @@
 import type { Session } from '@supabase/supabase-js';
-import { supabase } from '../supabase';
+import {
+  createReauthClient,
+  createSessionBoundClient,
+  forgetStoredSessionOf,
+  supabase,
+  updateAuthMetadataAs,
+} from '../supabase';
 
 /**
  * Release E — the signed-in person's own account. Every write here concerns the caller only:
  * the personal profile goes through `update_my_profile_v1` (own row, validated in Postgres) and
  * the e-mail, password and sessions through Supabase Auth's own verified flows. Nothing here
  * touches roles, memberships or condominium data.
+ *
+ * Every function that writes takes the `Session` Settings was opened with and acts with that
+ * session's token from start to end. None of them reads the shared client's current session, which
+ * another tab can replace with a different identity between two calls: comparing ids before each
+ * call would still leave that gap open.
  */
 export type SettingsLanguage = 'es' | 'en';
 
@@ -86,32 +97,44 @@ function normalizeProfile(value: unknown): MyProfile {
   };
 }
 
-export async function loadMyProfile(): Promise<MyProfile> {
-  const result = await requireClient().rpc('get_my_profile_v1');
+export async function loadMyProfile(session: Session): Promise<MyProfile> {
+  const result = await createSessionBoundClient(session).rpc('get_my_profile_v1');
   if (result.error) throw new Error(result.error.message);
-  return normalizeProfile(result.data);
+  const profile = normalizeProfile(result.data);
+  if (profile.user_id !== session.user.id) throw new Error('identity_mismatch');
+  return profile;
 }
 
 /**
  * Saves the profile, then mirrors the name and language into Auth metadata so the top bar, the team
- * list and the next session read the same values. The database write is the authoritative one: if
- * only the mirror fails the result says so and the caller can retry without losing anything.
+ * list and the next session read the same values. Both writes use the token of the session that
+ * opened the form, so they land on the same person even if the browser switched accounts
+ * meanwhile. The database write is the authoritative one: if only the mirror fails the result says
+ * so and the caller can retry without losing anything.
  */
 export async function saveMyProfile(
+  session: Session,
   draft: ProfileDraft,
 ): Promise<{ profile: MyProfile; metadataSynced: boolean }> {
-  const client = requireClient();
-  const result = await client.rpc('update_my_profile_v1', {
+  const result = await createSessionBoundClient(session).rpc('update_my_profile_v1', {
     p_full_name: normalizeName(draft.fullName),
     p_phone: draft.phone.trim() || null,
     p_preferred_language: draft.language,
   });
   if (result.error) throw new Error(result.error.message);
   const profile = normalizeProfile(result.data);
-  const mirror = await client.auth.updateUser({
-    data: { full_name: profile.full_name, preferred_language: profile.preferred_language },
-  });
-  return { profile, metadataSynced: !mirror.error };
+  if (profile.user_id !== session.user.id) throw new Error('identity_mismatch');
+  const mirrored = await updateAuthMetadataAs(session, {
+    full_name: profile.full_name,
+    preferred_language: profile.preferred_language,
+  }).catch(() => null);
+  if (mirrored?.id !== session.user.id) return { profile, metadataSynced: false };
+  // Let the open app read the new metadata (top bar, language after a reload). A refresh writes
+  // nothing of this person's, so it is harmless even if the browser now holds another session.
+  const refreshed = await requireClient()
+    .auth.refreshSession()
+    .catch(() => ({ error: true }));
+  return { profile, metadataSynced: !refreshed.error };
 }
 
 /** Supabase sends a confirmation link to the new address (and to the current one when double
@@ -126,25 +149,39 @@ export async function requestEmailChange(newEmail: string) {
   return result.data.user;
 }
 
+export type PasswordChangeResult = { otherSessionsClosed: boolean };
+
 /**
  * Changing the password from a signed-in session asks for the current one first: confirming it
- * proves the person at the keyboard owns the account, not only the open session. The other
- * sessions are closed afterwards, as the recovery flow already does.
+ * proves the person at the keyboard owns the account, not only the open session.
+ *
+ * The check runs on a throw-away client (`createReauthClient`): it opens a separate, verified
+ * session for this person without touching the one the app uses. The new password is set through
+ * that verified session, so it can only reach the identity that just proved its password. The
+ * other sessions are then revoked with the token of the session that opened Settings, which keeps
+ * this device signed in. The verified session is always revoked at the end.
  */
-export async function changePassword(session: Session, currentPassword: string, next: string) {
-  const client = requireClient();
+export async function changePassword(
+  session: Session,
+  currentPassword: string,
+  next: string,
+): Promise<PasswordChangeResult> {
   const email = session.user.email;
   if (!email) throw new Error('email_missing');
-  const check = await client.auth.signInWithPassword({ email, password: currentPassword });
-  if (check.error) throw new Error('current_password_invalid');
-  if (check.data.user?.id !== session.user.id) {
-    // Never continue on a different identity than the one that opened Settings.
-    await client.auth.signOut({ scope: 'local' });
-    throw new Error('identity_mismatch');
+  const verifier = createReauthClient();
+  try {
+    const check = await verifier.auth.signInWithPassword({ email, password: currentPassword });
+    if (check.error || !check.data.session) throw new Error('current_password_invalid');
+    if (check.data.user?.id !== session.user.id) throw new Error('identity_mismatch');
+    const update = await verifier.auth.updateUser({ password: next });
+    if (update.error) throw update.error;
+    const revoke = await verifier.auth.admin.signOut(session.access_token, 'others');
+    return { otherSessionsClosed: !revoke.error };
+  } finally {
+    // Revokes the verification session only; errors are ignored because 'others' may have
+    // revoked it already.
+    await verifier.auth.signOut({ scope: 'local' }).catch(() => undefined);
   }
-  const update = await client.auth.updateUser({ password: next });
-  if (update.error) throw update.error;
-  await client.auth.signOut({ scope: 'others' });
 }
 
 export async function sendPasswordRecovery(email: string) {
@@ -154,12 +191,23 @@ export async function sendPasswordRecovery(email: string) {
   if (result.error) throw result.error;
 }
 
-export async function signOutOtherSessions() {
-  const result = await requireClient().auth.signOut({ scope: 'others' });
+/** Revokes every other session of the person who opened Settings; this one stays open. */
+export async function signOutOtherSessions(session: Session) {
+  const result = await requireClient().auth.admin.signOut(session.access_token, 'others');
   if (result.error) throw result.error;
 }
 
-export async function signOutEverywhere() {
-  const result = await requireClient().auth.signOut({ scope: 'global' });
+/** Reloads the app on the sign-in screen (kept apart so tests can observe it). */
+export const appNavigation = { reload: () => window.location.reload() };
+
+/**
+ * Revokes every session of the person who opened Settings, this one included, then forgets this
+ * browser's copy only if it still belongs to them and reloads. If the revocation fails nothing is
+ * forgotten and the error reaches the caller.
+ */
+export async function signOutEverywhere(session: Session) {
+  const result = await requireClient().auth.admin.signOut(session.access_token, 'global');
   if (result.error) throw result.error;
+  forgetStoredSessionOf(session.user.id);
+  appNavigation.reload();
 }

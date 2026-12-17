@@ -103,6 +103,7 @@ export function passwordFormErrors(current: string, next: string, confirm: strin
 function authFailureKey(error: unknown): SettingsMessageKey {
   const message = (error instanceof Error ? error.message : String(error ?? '')).toLowerCase();
   if (message === 'current_password_invalid') return 'security.error.currentInvalid';
+  if (message === 'identity_mismatch') return 'security.error.identity';
   if (message.includes('same password') || message.includes('different from the old'))
     return 'security.error.same';
   if (message.includes('rate limit') || message.includes('too many')) return 'security.error.rate';
@@ -148,12 +149,13 @@ export function SecuritySection({ session }: { session: Session }) {
     if (Object.keys(errors).length) return;
     setBusy(true);
     try {
-      await changePassword(session, current, next);
+      const result = await changePassword(session, current, next);
       setCurrent('');
       setNext('');
       setConfirm('');
       setSubmitted(false);
-      setNotice(t('security.success'));
+      if (result.otherSessionsClosed) setNotice(t('security.success'));
+      else setFailure('security.successSessionsOpen');
     } catch (error) {
       setFailure(authFailureKey(error));
     } finally {
@@ -179,11 +181,11 @@ export function SecuritySection({ session }: { session: Session }) {
     setSessionNotice('');
     try {
       if (sessionAction === 'others') {
-        await signOutOtherSessions();
+        await signOutOtherSessions(session);
         setSessionNotice(t('security.sessions.othersDone'));
       } else {
-        // Ends this session too; the app's auth listener returns to the sign-in screen.
-        await signOutEverywhere();
+        // Ends this session too, then reloads on the sign-in screen.
+        await signOutEverywhere(session);
       }
       setSessionAction(null);
     } catch {

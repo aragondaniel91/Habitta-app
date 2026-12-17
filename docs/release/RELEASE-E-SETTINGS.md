@@ -30,8 +30,10 @@ todas formas sería rechazado.
 ### Compatibilidad de enlaces
 
 - `?tab=facturacion` → `plan`.
-- `?tab=facturacion&providerReturn=1|providerRefresh=1` → `cobros`. El Worker ahora devuelve
-  `tab=cobros` directamente.
+- `?tab=facturacion&providerReturn=1|providerRefresh=1` → `cobros`, conservando los parámetros
+  que el panel usa para volver a sincronizar la cuenta. El Worker sigue dando a Stripe
+  `tab=facturacion` (`stripeOnboardingSettingsPath`): es la URL que entienden la Web App anterior a
+  Release E y la nueva. Ver «Compatibilidad del retorno de Stripe» en la sección 3.
 - `?tab=condominio#soporte` → `soporte`. El enlace de ayuda de la barra superior apunta a
   `?tab=soporte`.
 - `/app/team`: para `condominium_admin` redirige a `/app/settings?tab=usuarios`, y el menú
@@ -52,12 +54,15 @@ todas formas sería rechazado.
 
 **Seguridad**
 
-- Cambio de contraseña que primero comprueba la actual. Verifica que la identidad sea la misma,
-  aplica la política de contraseñas existente y cierra las demás sesiones.
+- Cambio de contraseña que primero comprueba la actual, aplica la política de contraseñas
+  existente y cierra las demás sesiones. Todo el flujo actúa sobre una sola identidad (ver
+  «Identidad fija en las operaciones de la cuenta» en la sección 3).
 - Recuperación por correo.
 - Datos de la sesión: último ingreso, método, verificación del correo y cierre por inactividad
   a los 10 minutos.
-- «Cerrar las demás sesiones» y «Cerrar sesión en todos los dispositivos», con confirmación.
+- «Cerrar las demás sesiones» y «Cerrar sesión en todos los dispositivos», con confirmación. Se
+  revocan con el token de la sesión que abrió Configuración y un fallo se muestra, nunca se
+  oculta.
 
 **Notificaciones**
 
@@ -180,12 +185,102 @@ alter table public.profiles drop column if exists phone;
 Se pierden los teléfonos y las preferencias de idioma guardados. El nombre que se copió en los
 metadatos de Auth se conserva.
 
+### Identidad fija en las operaciones de la cuenta (NO-GO de Codex sobre 066ffdc7)
+
+**Hallazgo:** el cambio de contraseña comprobaba la identidad al reautenticar, pero después
+cambiaba la contraseña y cerraba las demás sesiones con el cliente compartido de Supabase. Ese
+cliente usa la sesión que el navegador tenga *en ese momento*, y otra pestaña puede iniciar sesión
+con otra cuenta entre dos llamadas. Además, `signInWithPassword` sobre el cliente compartido
+sustituía la sesión de la aplicación, el error de la revocación de las demás sesiones se ignoraba,
+y una discrepancia de identidad cerraba la sesión local, que podía ser ya la de otra persona.
+Mi cuenta tenía el mismo patrón: la RPC y la copia de nombre e idioma en los metadatos de Auth
+salían, en dos llamadas, con la sesión compartida.
+
+**Corrección** (`apps/web/src/lib/account.ts`, `apps/web/src/supabase.ts`): cada operación recibe
+la `Session` con la que se abrió Configuración y actúa con el token de esa sesión de principio a
+fin. Ninguna lee la sesión actual del cliente compartido, así que no queda una ventana entre una
+comprobación y la siguiente llamada.
+
+- **Cambio de contraseña:**
+  - La contraseña actual se comprueba en un cliente desechable (`createReauthClient`). Vive en
+    memoria, no refresca tokens y usa su propia clave de almacenamiento. Abre una sesión
+    verificada aparte sin tocar la de la aplicación.
+  - Si esa sesión es de otra identidad, el flujo se detiene sin cambiar nada y sin cerrar ninguna
+    otra sesión.
+  - La nueva contraseña se fija con esa sesión verificada, así que solo alcanza a la identidad que
+    acaba de demostrar su contraseña.
+  - Las demás sesiones se revocan con `POST /logout?scope=others` y el token de la sesión que abrió
+    Configuración (`auth.admin.signOut(token, 'others')`). Este dispositivo sigue conectado.
+  - Al final se revoca siempre la sesión verificada.
+  - Si la revocación falla, la contraseña ya cambió y la pantalla lo dice: «no pudimos cerrar tus
+    otras sesiones». Ya no aparece el mensaje de éxito completo.
+- **«Cerrar las demás sesiones»:** se revocan con el token de la sesión que abrió Configuración. Un
+  fallo se muestra.
+- **«Cerrar sesión en todos los dispositivos»:**
+  - Primero `scope=global` con ese mismo token.
+  - Solo si tiene éxito se borra la copia guardada en el navegador, y solo si sigue siendo de esa
+    persona: la lectura y el borrado son un único paso síncrono.
+  - Después la aplicación se recarga.
+  - No se llama a `signOut` del cliente compartido, que podría revocar la sesión de otra identidad
+    abierta mientras tanto.
+- **Mi cuenta:**
+  - La RPC `update_my_profile_v1` y la copia en los metadatos (`PUT /auth/v1/user`) usan el token
+    de la misma sesión.
+  - Si la RPC responde por otra persona no se copia nada.
+  - Si Auth rechaza la copia o responde por otro usuario, el guardado se marca como parcial.
+  - Después se refresca la sesión compartida para que la barra superior y el idioma lean los
+    metadatos nuevos. Un refresco no escribe nada de esta persona.
+  - La lectura del perfil también va con el token de la sesión y comprueba que la fila sea suya.
+- **Sin cambios:** migraciones, RPC, políticas, la autenticación del resto de la aplicación,
+  `requestEmailChange` y la recuperación por correo. La clave de almacenamiento de la sesión se
+  declara de forma explícita con el mismo valor que supabase-js ya derivaba, así que nadie pierde
+  su sesión.
+
+Pruebas de regresión:
+
+- `apps/web/src/lib/account-identity-binding.test.ts`, 13 pruebas. Simulan que el cliente
+  compartido ya tiene la sesión de otra identidad y exigen que ningún flujo lo lea, escriba ni
+  cierre.
+  - Contraseña: discrepancia de identidad, contraseña incorrecta, contraseña rechazada, revocación
+    fallida y fallo al cerrar la sesión verificada.
+  - «Cerrar las demás sesiones» y «Cerrar sesión en todos los dispositivos», con éxito y con fallo.
+  - Mi cuenta: guardado completo, RPC que responde por otra persona y copia parcial.
+- `apps/web/src/supabase-identity-helpers.test.ts`, 7 pruebas:
+  - el cliente desechable no persiste ni comparte almacenamiento;
+  - el cliente ligado a la sesión usa su token;
+  - la escritura de metadatos lleva ese token;
+  - el borrado local respeta la sesión de otra identidad;
+  - la clave de almacenamiento no cambia.
+- `apps/web/src/release-e-settings.dom.test.tsx`: los recorridos de la página cubren revocación
+  parcial, discrepancia de identidad y fallo al cerrar las demás sesiones.
+- Al reintroducir el patrón anterior (revocar o escribir con el cliente compartido) fallan 10 de
+  estas pruebas.
+
+### Compatibilidad del retorno de Stripe (rollback solo de la Web App)
+
+066ffdc7 cambió la URL de retorno y de refresco del onboarding de Stripe a `tab=cobros`. Esa URL
+la fija el Worker al crear el enlace. Si se revierte solo la Web App a 634d6af4, esa versión no
+conoce `cobros`: abre la sección predeterminada y el panel de proveedores no vuelve a sincronizar
+la cuenta.
+
+El Worker vuelve a dar `tab=facturacion&providerReturn=1|providerRefresh=1&condominium=…`,
+idéntico a `main`:
+
+- la Web App 634d6af4 abre en `facturacion` su panel de proveedores, que lee esos parámetros;
+- la Web App de Release E lo lleva a Métodos de cobro y conserva los parámetros.
+
+Lo prueban `apps/api/src/payment-provider-onboarding-url.test.ts` y el recorrido de enlaces
+anteriores de `release-c1-journeys.dom.test.tsx`. Stripe sigue apagado: no se activa ningún
+proveedor ni se cambia ninguna credencial.
+
 ## 4. Lo que no cambió
 
 - Reglas financieras, conciliaciones, saldos, ledger, recibos, aprobaciones de pago y cálculos.
 - RLS existente, aislamiento entre condominios y auditoría.
 - El motor de documentos y las capacidades de Release D.
-- Los endpoints del API, salvo la URL de retorno del onboarding de proveedores (`tab=cobros`).
+- Los endpoints del API. La URL de retorno del onboarding de proveedores sigue siendo
+  `tab=facturacion`, igual que en `main`; solo se movió a `stripeOnboardingSettingsPath` para
+  probarla.
 
 ## 5. Verificación
 
@@ -196,8 +291,8 @@ metadatos de Auth se conserva.
 | `tsc --noEmit` (e2e)                                | OK                                              |
 | ESLint web y api                                    | OK                                              |
 | Prettier en los archivos cambiados                  | OK                                              |
-| Vitest web                                          | 233 archivos, 1291 pruebas, todas OK            |
-| Vitest api                                          | 769/770; ver nota 1 (el API no cambió en el ajuste bilingüe) |
+| Vitest web                                          | 236 archivos, 1315 pruebas, todas OK            |
+| Vitest api                                          | 771/772; ver nota 1                             |
 | `vite build`                                        | OK                                              |
 | `node --test check-release-e-settings.test.mjs`     | 3/3 OK                                          |
 | `playwright test --list --project=release-e-settings` | 4 pruebas asignadas al proyecto               |
@@ -270,15 +365,18 @@ Pruebas nuevas:
 
 ## 6. Vista previa con datos sintéticos
 
-El entorno aislado no puede publicar servidores. Para revisar localmente con el laboratorio
-sintético:
+La aceptación visual usa la vista previa aislada (`scripts/preview/LEEME.md`) sobre el commit
+candidato exacto. Monta una base Supabase local nueva con las migraciones del candidato y datos
+sintéticos (`@example.invalid`), sin correo saliente y con Stripe apagado. Se ejecuta fuera del
+entorno aislado del agente:
 
 ```bash
-pnpm --filter @habitta/web dev   # http://localhost:5173/app/settings
+PREVIEW_REF=<sha del candidato> HABITTA_REPO=/home/aratechadmin/workspaces/habitta \
+  bash scripts/preview/preview.sh up
 ```
 
-Las capturas de la aceptación visual se generan en local, nunca en CI, con la pila local de
-Supabase y el fixture sintético (`habitta-e2e-admin@example.invalid`):
+Las capturas de la aceptación visual se pueden generar también en local, nunca en CI, con la
+pila local de Supabase y el fixture sintético:
 
 ```bash
 supabase start
@@ -338,4 +436,5 @@ Guardar Mi cuenta copia nombre e idioma en los metadatos de Auth. Supabase respo
 espacio de trabajo: la pantalla de carga sustituía Configuración y la confirmación de guardado
 desaparecía, aunque el dato sí se guardaba. Lo mismo ocurría con cada `TOKEN_REFRESHED`. Ahora
 el espacio de trabajo solo se recarga cuando cambia la persona
-(`app-session-refresh.dom.test.tsx`).
+(`app-session-refresh.dom.test.tsx`). Desde la corrección de identidad, la copia de metadatos va por
+`PUT /auth/v1/user` y la app recibe un `TOKEN_REFRESHED`, que esta misma regla cubre.

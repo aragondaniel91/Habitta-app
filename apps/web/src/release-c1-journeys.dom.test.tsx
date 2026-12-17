@@ -361,6 +361,22 @@ describe('Release C1 journeys', () => {
     expect(navItem('Métodos de cobro')?.getAttribute('aria-current')).toBe('page');
     await unmount();
 
+    // The exact URL the Worker gives Stripe (stripeOnboardingSettingsPath): it stays on
+    // `facturacion` so a rolled-back Web App also opens the provider panel. Here it lands on
+    // Métodos de cobro and keeps the flags the panel reads to re-sync the account.
+    window.history.replaceState(
+      {},
+      '',
+      '/app/settings?tab=facturacion&providerRefresh=1&condominium=22222222-2222-4222-8222-222222222222',
+    );
+    await render(settings(['condominium_admin']));
+    const params = new URLSearchParams(window.location.search);
+    expect(params.get('tab')).toBe('cobros');
+    expect(params.get('providerRefresh')).toBe('1');
+    expect(params.get('condominium')).toBe('22222222-2222-4222-8222-222222222222');
+    expect(navItem('Métodos de cobro')?.getAttribute('aria-current')).toBe('page');
+    await unmount();
+
     window.history.replaceState({}, '', '/app/settings?tab=condominio#soporte');
     await render(settings(['condominium_admin']));
     expect(window.location.search).toBe('?tab=soporte');

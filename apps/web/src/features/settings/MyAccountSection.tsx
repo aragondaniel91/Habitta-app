@@ -56,12 +56,15 @@ export function MyAccountSection({
   const userId = session.user.id;
   const ownsRequest = useRef(userId);
   ownsRequest.current = userId;
+  // A token refresh hands a new session object for the same person; it must not reload the form.
+  const latestSession = useRef(session);
+  latestSession.current = session;
 
   const load = useCallback(async () => {
     const requestedFor = userId;
     setLoadError(false);
     try {
-      const value = await loadMyProfile();
+      const value = await loadMyProfile(latestSession.current);
       if (ownsRequest.current !== requestedFor) return;
       setProfile(value);
       setSaved(profileDraftFrom(value));
@@ -99,7 +102,7 @@ export function MyAccountSection({
     setNotice('');
     setError('');
     try {
-      const result = await saveMyProfile(draft);
+      const result = await saveMyProfile(session, draft);
       setProfile(result.profile);
       const next = profileDraftFrom(result.profile);
       setSaved(next);
