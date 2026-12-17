@@ -202,18 +202,21 @@ fin. Ninguna lee la sesión actual del cliente compartido, así que no queda una
 comprobación y la siguiente llamada.
 
 - **Cambio de contraseña:**
-  - La contraseña actual se comprueba en un cliente desechable (`createReauthClient`). Vive en
-    memoria, no refresca tokens y usa su propia clave de almacenamiento. Abre una sesión
-    verificada aparte sin tocar la de la aplicación.
+  - El cliente desechable (`createReauthClient`) solo verifica la contraseña actual y la
+    identidad. Vive en memoria, no refresca tokens y usa su propia clave de almacenamiento. Su
+    sesión se revoca antes de cambiar nada.
   - Si esa sesión es de otra identidad, el flujo se detiene sin cambiar nada y sin cerrar ninguna
     otra sesión.
-  - La nueva contraseña se fija con esa sesión verificada, así que solo alcanza a la identidad que
-    acaba de demostrar su contraseña.
-  - Las demás sesiones se revocan con `POST /logout?scope=others` y el token de la sesión que abrió
-    Configuración (`auth.admin.signOut(token, 'others')`). Este dispositivo sigue conectado.
-  - Al final se revoca siempre la sesión verificada.
-  - Si la revocación falla, la contraseña ya cambió y la pantalla lo dice: «no pudimos cerrar tus
-    otras sesiones». Ya no aparece el mensaje de éxito completo.
+  - La nueva contraseña se fija con el token fijo de la sesión que abrió Configuración
+    (`PUT /auth/v1/user`, `updateAuthUserAs`), nunca con la sesión mutable del navegador. GoTrue
+    conserva la sesión que cambia la contraseña y revoca todas las demás en la misma transacción
+    (`UpdatePassword` → `LogoutAllExceptMe`), así que este dispositivo sigue conectado.
+  - La contraseña actual viaja como `current_password`. Los controles del servidor (política de
+    contraseñas, `current_password`, reautenticación con nonce si el proyecto la exige) deciden. Si
+    piden reautenticación, la pantalla dice que hay que volver a entrar; no se esquivan.
+  - Las demás sesiones se revocan otra vez con ese mismo token (`/logout?scope=others`), para no
+    depender de la configuración del servidor. Si esa llamada falla, la pantalla lo dice: «no
+    pudimos cerrar tus otras sesiones».
 - **«Cerrar las demás sesiones»:** se revocan con el token de la sesión que abrió Configuración. Un
   fallo se muestra.
 - **«Cerrar sesión en todos los dispositivos»:**
@@ -256,6 +259,35 @@ Pruebas de regresión:
 - Al reintroducir el patrón anterior (revocar o escribir con el cliente compartido) fallan 10 de
   estas pruebas.
 
+#### Segundo hallazgo de Codex sobre 2f8f2122: la sesión del dispositivo
+
+En 2f8f2122 la nueva contraseña se fijaba con la sesión desechable. En GoTrue v2.188.1 (la imagen
+del laboratorio; `internal/api/user.go` y `internal/models/user.go`), el cambio de contraseña
+conserva solo la sesión que lo hace y revoca las demás en la misma transacción. Así se revocaba la
+sesión original del dispositivo, en contra de lo prometido, y los mocks no lo modelaban. Ahora el
+cambio se hace con el token de la sesión original (ver arriba).
+
+**Prueba de integración contra Supabase Auth real** (sin mocks), en
+`e2e/tests/settings-release-e.spec.ts`: «Seguridad: cambio de contraseña con la sesión original y
+otra identidad en el navegador». Es la quinta prueba obligatoria de Release E
+(`check-release-e-settings.mjs`).
+
+- Usa dos propietarios sintéticos del fixture, U y V.
+- U inicia sesión en otro «dispositivo» (por API) y en el navegador, y abre Seguridad.
+- Antes de enviar el formulario, el almacenamiento de Auth del navegador pasa a la sesión de V, como
+  haría un inicio de sesión en otra pestaña.
+
+La prueba exige:
+
+- `PUT /auth/v1/user` responde 200 con un token cuyo `sub` es U;
+- la contraseña anterior de U deja de funcionar y la nueva funciona;
+- la sesión original del dispositivo se renueva (`refresh_token`) y la otra sesión de U queda
+  revocada;
+- la sesión de V sigue válida y se renueva, y su contraseña no cambia.
+
+Al terminar, la contraseña de U se restaura con la API de administración local. La clave de
+servicio solo se envía a `127.0.0.1:54321` o `localhost:54321`.
+
 ### Compatibilidad del retorno de Stripe (rollback solo de la Web App)
 
 066ffdc7 cambió la URL de retorno y de refresco del onboarding de Stripe a `tab=cobros`. Esa URL
@@ -291,11 +323,11 @@ proveedor ni se cambia ninguna credencial.
 | `tsc --noEmit` (e2e)                                | OK                                              |
 | ESLint web y api                                    | OK                                              |
 | Prettier en los archivos cambiados                  | OK                                              |
-| Vitest web                                          | 236 archivos, 1315 pruebas, todas OK            |
+| Vitest web                                          | 236 archivos, 1318 pruebas, todas OK            |
 | Vitest api                                          | 771/772; ver nota 1                             |
 | `vite build`                                        | OK                                              |
 | `node --test check-release-e-settings.test.mjs`     | 3/3 OK                                          |
-| `playwright test --list --project=release-e-settings` | 4 pruebas asignadas al proyecto               |
+| `playwright test --list --project=release-e-settings` | 5 pruebas asignadas al proyecto               |
 | pgTAP `re_personal_account_profile.sql` (17) y registro SD | No ejecutado localmente; ver nota 2      |
 | Playwright `settings-release-e.spec.ts`             | No ejecutado localmente; ver nota 3             |
 
@@ -322,7 +354,7 @@ aceptación.
   - Se ejecuta después de las pruebas de Release A, sobre los mismos datos sintéticos locales y
     con el administrador `habitta-e2e-admin@example.invalid`.
   - El paso «Require every Release E settings test to have passed»
-    (`scripts/check-release-e-settings.mjs`) exige que las 4 pruebas se hayan ejecutado y
+    (`scripts/check-release-e-settings.mjs`) exige que las 5 pruebas se hayan ejecutado y
     aprobado a la primera. Una omitida, ausente, renombrada o con reintento falla el job.
   - Cada prueba y cada reintento empiezan con el idioma español guardado y comprobado tras
     recargar. La prueba en inglés lo restaura al terminar, también si falla.

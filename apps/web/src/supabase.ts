@@ -117,14 +117,24 @@ export function createReauthClient() {
   });
 }
 
+export type AuthUserUpdate = {
+  ok: boolean;
+  status: number;
+  /** The user Auth answered for, when it answered with one. */
+  userId: string | null;
+  /** Auth's error code and message when it refused (`reauthentication_needed`, `same_password`…). */
+  error: string | null;
+};
+
 /**
- * Writes Auth metadata for the user that owns this session's token (`PUT /auth/v1/user`). Returns
- * the user Auth answered for, or null when it refused; the caller compares the id.
+ * Updates the Auth user that owns this session's token (`PUT /auth/v1/user`) with that token only,
+ * never with whatever session the browser holds now. Auth applies its own rules to the request:
+ * password policy, `current_password` and reauthentication when the project requires them.
  */
-export async function updateAuthMetadataAs(
+export async function updateAuthUserAs(
   session: Session,
-  data: Record<string, unknown>,
-): Promise<{ id: string } | null> {
+  body: Record<string, unknown>,
+): Promise<AuthUserUpdate> {
   const config = requireConfig();
   const response = await fetch(`${config.url}/auth/v1/user`, {
     method: 'PUT',
@@ -133,11 +143,38 @@ export async function updateAuthMetadataAs(
       Authorization: `Bearer ${session.access_token}`,
       'Content-Type': 'application/json',
     },
-    body: JSON.stringify({ data }),
+    body: JSON.stringify(body),
   });
-  if (!response.ok) return null;
-  const user = (await response.json().catch(() => null)) as { id?: unknown } | null;
-  return user && typeof user.id === 'string' ? { id: user.id } : null;
+  const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+  if (!response.ok) {
+    const code = typeof payload?.error_code === 'string' ? payload.error_code : '';
+    const message =
+      typeof payload?.msg === 'string'
+        ? payload.msg
+        : typeof payload?.message === 'string'
+          ? payload.message
+          : '';
+    return {
+      ok: false,
+      status: response.status,
+      userId: null,
+      error: `${code} ${message}`.trim() || `status ${response.status}`,
+    };
+  }
+  const userId = typeof payload?.id === 'string' ? payload.id : null;
+  return { ok: true, status: response.status, userId, error: null };
+}
+
+/**
+ * Writes Auth metadata for the user that owns this session's token. Returns the user Auth answered
+ * for, or null when it refused; the caller compares the id.
+ */
+export async function updateAuthMetadataAs(
+  session: Session,
+  data: Record<string, unknown>,
+): Promise<{ id: string } | null> {
+  const result = await updateAuthUserAs(session, { data });
+  return result.ok && result.userId ? { id: result.userId } : null;
 }
 
 /**

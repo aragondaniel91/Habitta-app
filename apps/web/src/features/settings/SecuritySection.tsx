@@ -104,6 +104,8 @@ function authFailureKey(error: unknown): SettingsMessageKey {
   const message = (error instanceof Error ? error.message : String(error ?? '')).toLowerCase();
   if (message === 'current_password_invalid') return 'security.error.currentInvalid';
   if (message === 'identity_mismatch') return 'security.error.identity';
+  if (message.includes('current_password')) return 'security.error.currentInvalid';
+  if (message.includes('reauthentication')) return 'security.error.reauth';
   if (message.includes('same password') || message.includes('different from the old'))
     return 'security.error.same';
   if (message.includes('rate limit') || message.includes('too many')) return 'security.error.rate';

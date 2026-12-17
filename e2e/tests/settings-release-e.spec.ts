@@ -5,7 +5,8 @@ import { join } from 'node:path';
 /*
  * Release E — Configuración. Runs against the isolated local stack of the Financial E2E workflow
  * (project release-e-settings), signed in as its synthetic administrator. It changes nothing but
- * the administrator's own phone and preferred language, and puts both back.
+ * the administrator's own phone and preferred language, and puts both back. The last journey
+ * changes one synthetic owner's password against the real local Auth and restores it.
  */
 
 const evidence = async (page: Page, name: string) => {
@@ -214,6 +215,178 @@ test.describe('Configuración reorganizada (Release E)', () => {
       await expect(reviewer).toBeVisible();
     } finally {
       await useLanguage(page, 'es');
+    }
+  });
+});
+
+/*
+ * Release E — the password change against the real Supabase Auth of the local stack (no mocks).
+ * Two synthetic fixture owners: U changes its password while the browser's shared Auth storage is
+ * switched to V, as a sign-in in another tab would do. U's original password is restored at the
+ * end through the local Admin API.
+ */
+const localAuth = () => {
+  const url = process.env.E2E_SUPABASE_URL ?? '';
+  const anonKey = process.env.E2E_SUPABASE_ANON_KEY ?? '';
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY ?? '';
+  const password = process.env.E2E_FIXTURE_PASSWORD ?? '';
+  // The service-role key is only ever sent to the local stack.
+  expect(url).toMatch(/^http:\/\/(127\.0\.0\.1|localhost):54321\/?$/);
+  expect(anonKey, 'E2E_SUPABASE_ANON_KEY').not.toBe('');
+  expect(serviceKey, 'SUPABASE_SERVICE_ROLE_KEY').not.toBe('');
+  expect(password.length, 'E2E_FIXTURE_PASSWORD').toBeGreaterThanOrEqual(12);
+  const base = url.replace(/\/$/, '');
+  const call = async (path: string, init: RequestInit, key = anonKey) => {
+    const response = await fetch(`${base}/auth/v1${path}`, {
+      ...init,
+      headers: {
+        apikey: key,
+        'Content-Type': 'application/json',
+        ...(init.headers as Record<string, string> | undefined),
+      },
+    });
+    const body = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+    return { status: response.status, body };
+  };
+  return {
+    password,
+    signIn: (email: string, secret: string) =>
+      call('/token?grant_type=password', {
+        method: 'POST',
+        body: JSON.stringify({ email, password: secret }),
+      }),
+    refresh: (refreshToken: string) =>
+      call('/token?grant_type=refresh_token', {
+        method: 'POST',
+        body: JSON.stringify({ refresh_token: refreshToken }),
+      }),
+    user: (accessToken: string) =>
+      call('/user', { method: 'GET', headers: { Authorization: `Bearer ${accessToken}` } }),
+    restorePassword: (userId: string, secret: string) =>
+      call(
+        `/admin/users/${userId}`,
+        {
+          method: 'PUT',
+          headers: { Authorization: `Bearer ${serviceKey}` },
+          body: JSON.stringify({ password: secret }),
+        },
+        serviceKey,
+      ),
+  };
+};
+
+type StoredSession = {
+  access_token: string;
+  refresh_token: string;
+  user: { id: string; email?: string };
+};
+
+const jwtSubject = (token: string) =>
+  (
+    JSON.parse(Buffer.from(token.split('.')[1] ?? '', 'base64url').toString('utf8')) as {
+      sub?: string;
+    }
+  ).sub;
+
+test.describe('Seguridad contra Supabase Auth real (Release E)', () => {
+  test.skip(
+    !process.env.E2E_ADMIN_EMAIL || !process.env.E2E_ADMIN_PASSWORD,
+    'Solo laboratorio aislado',
+  );
+
+  test('Seguridad: cambio de contraseña con la sesión original y otra identidad en el navegador', async ({
+    page,
+  }) => {
+    const auth = localAuth();
+    const U = 'habitta-e2e-unrelated@example.invalid';
+    const V = 'habitta-e2e-additional@example.invalid';
+    const original = auth.password;
+    const next = `Habitta-Nueva-${Date.now()}`;
+
+    // U is also signed in on another device.
+    const otherDevice = await auth.signIn(U, original);
+    expect(otherDevice.status).toBe(200);
+    const uId = (otherDevice.body.user as { id: string }).id;
+
+    try {
+      await page.goto('/');
+      await page.getByLabel('Correo electrónico').fill(U);
+      await page.locator('input[type="password"][autocomplete="current-password"]').fill(original);
+      await page.getByRole('button', { name: 'Iniciar sesión' }).click();
+      await page.waitForURL(/\/app\//);
+      await page.goto('/app/settings?tab=seguridad');
+      await expect(page.getByRole('heading', { name: 'Cambiar contraseña' })).toBeVisible();
+
+      // The session this device opened Settings with.
+      const stored = await page.evaluate(() => {
+        for (const storage of [window.localStorage, window.sessionStorage]) {
+          for (let index = 0; index < storage.length; index += 1) {
+            const key = storage.key(index) ?? '';
+            if (/^sb-.+-auth-token$/.test(key)) {
+              return {
+                key,
+                local: storage === window.localStorage,
+                value: storage.getItem(key) ?? '',
+              };
+            }
+          }
+        }
+        return null;
+      });
+      expect(stored, 'the browser keeps an Auth session').not.toBeNull();
+      const deviceSession = JSON.parse(stored!.value) as StoredSession;
+      expect(deviceSession.user.id).toBe(uId);
+
+      // Another identity signs in "in another tab": the shared Auth storage now holds V.
+      const vSignIn = await auth.signIn(V, original);
+      expect(vSignIn.status).toBe(200);
+      const vSession = vSignIn.body as unknown as StoredSession;
+      expect(vSession.user.id).not.toBe(uId);
+      await page.evaluate(
+        ({ key, local, value }) =>
+          (local ? window.localStorage : window.sessionStorage).setItem(key, value),
+        { key: stored!.key, local: stored!.local, value: JSON.stringify(vSession) },
+      );
+
+      const passwordUpdate = page.waitForResponse(
+        (response) =>
+          response.url().endsWith('/auth/v1/user') && response.request().method() === 'PUT',
+      );
+      await page.locator('input[autocomplete="current-password"]').fill(original);
+      await page.locator('input[autocomplete="new-password"]').nth(0).fill(next);
+      await page.locator('input[autocomplete="new-password"]').nth(1).fill(next);
+      await page.getByRole('button', { name: 'Actualizar contraseña' }).click();
+
+      const update = await passwordUpdate;
+      expect(update.status()).toBe(200);
+      // Sent with the fixed token of U's original session, not with V's shared session.
+      const bearer = (await update.request().allHeaders()).authorization ?? '';
+      expect(jwtSubject(bearer.replace(/^Bearer /, ''))).toBe(uId);
+      await expect(
+        page.getByText('Tu contraseña se actualizó y cerramos tus sesiones en otros dispositivos.'),
+      ).toBeVisible();
+
+      // The old password stops working and the new one works.
+      expect((await auth.signIn(U, original)).status).toBe(400);
+      expect((await auth.signIn(U, next)).status).toBe(200);
+      // This device's original session can still be renewed.
+      const renewed = await auth.refresh(deviceSession.refresh_token);
+      expect(renewed.status).toBe(200);
+      expect((renewed.body.user as { id: string }).id).toBe(uId);
+      // U's other previous session is revoked.
+      const revoked = await auth.refresh(otherDevice.body.refresh_token as string);
+      expect(revoked.status).toBeGreaterThanOrEqual(400);
+
+      // V was neither changed nor signed out.
+      expect((await auth.user(vSession.access_token)).status).toBe(200);
+      const vRenewed = await auth.refresh(vSession.refresh_token);
+      expect(vRenewed.status).toBe(200);
+      expect((vRenewed.body.user as { id: string }).id).toBe(vSession.user.id);
+      expect((await auth.signIn(V, original)).status).toBe(200);
+    } finally {
+      // Puts the synthetic fixture back for the suites that follow.
+      const restored = await auth.restorePassword(uId, original);
+      expect(restored.status).toBe(200);
     }
   });
 });

@@ -39,6 +39,7 @@ const mocks = vi.hoisted(() => {
     createReauthClient: vi.fn(() => verifier),
     createSessionBoundClient: vi.fn(() => bound),
     updateAuthMetadataAs: vi.fn(),
+    updateAuthUserAs: vi.fn(),
     forgetStoredSessionOf: vi.fn(),
   };
 });
@@ -48,6 +49,7 @@ vi.mock('../supabase', () => ({
   createReauthClient: mocks.createReauthClient,
   createSessionBoundClient: mocks.createSessionBoundClient,
   updateAuthMetadataAs: mocks.updateAuthMetadataAs,
+  updateAuthUserAs: mocks.updateAuthUserAs,
   forgetStoredSessionOf: mocks.forgetStoredSessionOf,
 }));
 
@@ -91,6 +93,7 @@ beforeEach(() => {
   verifier.auth.updateUser.mockResolvedValue({ data: { user: { id: ANA } }, error: null });
   verifier.auth.signOut.mockResolvedValue({ error: null });
   verifier.auth.admin.signOut.mockResolvedValue({ data: null, error: null });
+  mocks.updateAuthUserAs.mockResolvedValue({ ok: true, status: 200, userId: ANA, error: null });
   vi.spyOn(appNavigation, 'reload').mockImplementation(() => undefined);
 });
 
@@ -100,24 +103,31 @@ afterEach(() => {
 });
 
 describe('changePassword', () => {
-  it('verifies, changes and revokes as the same identity, never through the shared client', async () => {
+  it('verifies on the throw-away client, then changes and revokes with the original token', async () => {
     const result = await changePassword(anaSession, 'Clave-Actual-2025', 'Clave-Nueva-2026');
 
     expect(result).toEqual({ otherSessionsClosed: true });
+    // The throw-away client only verifies the current password and the identity…
     expect(verifier.auth.signInWithPassword).toHaveBeenCalledWith({
       email: 'ana@example.test',
       password: 'Clave-Actual-2025',
     });
-    // The new password goes through the session that just proved the current one.
-    expect(verifier.auth.updateUser).toHaveBeenCalledWith({ password: 'Clave-Nueva-2026' });
-    // Other sessions are revoked with the token of the session that opened Settings, so this
-    // device stays signed in and no other identity can be reached.
-    expect(verifier.auth.admin.signOut).toHaveBeenCalledWith('ana-token', 'others');
-    expect(verifier.auth.admin.signOut).not.toHaveBeenCalledWith('other-token', expect.anything());
-    // The verification session is always revoked at the end.
+    expect(verifier.auth.updateUser).not.toHaveBeenCalled();
+    expect(verifier.auth.admin.signOut).not.toHaveBeenCalled();
+    // …and its session is closed before the password changes.
     expect(verifier.auth.signOut).toHaveBeenCalledWith({ scope: 'local' });
+    expect(verifier.auth.signOut.mock.invocationCallOrder[0]!).toBeLessThan(
+      mocks.updateAuthUserAs.mock.invocationCallOrder[0]!,
+    );
+    // The password changes with the session that opened Settings, so Auth keeps this device.
+    expect(mocks.updateAuthUserAs).toHaveBeenCalledWith(anaSession, {
+      password: 'Clave-Nueva-2026',
+      current_password: 'Clave-Actual-2025',
+    });
+    // The other sessions are revoked with that same token, never with the shared session.
+    expect(shared.auth.admin.signOut).toHaveBeenCalledWith('ana-token', 'others');
+    expect(shared.auth.admin.signOut).not.toHaveBeenCalledWith('other-token', expect.anything());
     expectSharedClientUntouched();
-    expect(shared.auth.admin.signOut).not.toHaveBeenCalled();
   });
 
   it('stops before changing anything when the password opens another identity', async () => {
@@ -129,8 +139,8 @@ describe('changePassword', () => {
     await expect(
       changePassword(anaSession, 'Clave-Actual-2025', 'Clave-Nueva-2026'),
     ).rejects.toThrow('identity_mismatch');
-    expect(verifier.auth.updateUser).not.toHaveBeenCalled();
-    expect(verifier.auth.admin.signOut).not.toHaveBeenCalled();
+    expect(mocks.updateAuthUserAs).not.toHaveBeenCalled();
+    expect(shared.auth.admin.signOut).not.toHaveBeenCalled();
     // Only the throw-away verification session is closed; the app's session is never signed out.
     expect(verifier.auth.signOut).toHaveBeenCalledWith({ scope: 'local' });
     expectSharedClientUntouched();
@@ -145,27 +155,36 @@ describe('changePassword', () => {
     await expect(
       changePassword(anaSession, 'Clave-Errada-2025', 'Clave-Nueva-2026'),
     ).rejects.toThrow('current_password_invalid');
-    expect(verifier.auth.updateUser).not.toHaveBeenCalled();
-    expect(verifier.auth.admin.signOut).not.toHaveBeenCalled();
+    expect(mocks.updateAuthUserAs).not.toHaveBeenCalled();
+    expect(shared.auth.admin.signOut).not.toHaveBeenCalled();
     expectSharedClientUntouched();
   });
 
-  it('revokes nothing when Auth rejects the new password', async () => {
-    verifier.auth.updateUser.mockResolvedValue({
-      data: { user: null },
-      error: new Error('New password should be different from the old password.'),
-    });
+  it('passes on Auth’s refusals, reauthentication included, and revokes nothing', async () => {
+    for (const error of [
+      'same_password New password should be different from the old password.',
+      'reauthentication_needed Password update requires reauthentication',
+      'current_password_mismatch Current password required when setting new password.',
+    ]) {
+      mocks.updateAuthUserAs.mockResolvedValueOnce({ ok: false, status: 400, userId: null, error });
+      await expect(
+        changePassword(anaSession, 'Clave-Actual-2025', 'Clave-Nueva-2026'),
+      ).rejects.toThrow(error);
+    }
+    expect(shared.auth.admin.signOut).not.toHaveBeenCalled();
+    expectSharedClientUntouched();
+  });
 
+  it('refuses an answer for another user', async () => {
+    mocks.updateAuthUserAs.mockResolvedValue({ ok: true, status: 200, userId: OTHER, error: null });
     await expect(
-      changePassword(anaSession, 'Clave-Actual-2025', 'Clave-Actual-2025'),
-    ).rejects.toThrow('different from the old');
-    expect(verifier.auth.admin.signOut).not.toHaveBeenCalled();
-    expect(verifier.auth.signOut).toHaveBeenCalledWith({ scope: 'local' });
-    expectSharedClientUntouched();
+      changePassword(anaSession, 'Clave-Actual-2025', 'Clave-Nueva-2026'),
+    ).rejects.toThrow('identity_mismatch');
+    expect(shared.auth.admin.signOut).not.toHaveBeenCalled();
   });
 
-  it('reports a failed revocation instead of hiding it, and still closes the verification session', async () => {
-    verifier.auth.admin.signOut.mockResolvedValue({
+  it('reports a failed revocation instead of hiding it', async () => {
+    shared.auth.admin.signOut.mockResolvedValue({
       data: null,
       error: { status: 401, message: 'JWT expired' },
     });
@@ -173,7 +192,6 @@ describe('changePassword', () => {
     const result = await changePassword(anaSession, 'Clave-Actual-2025', 'Clave-Nueva-2026');
 
     expect(result).toEqual({ otherSessionsClosed: false });
-    expect(verifier.auth.signOut).toHaveBeenCalledWith({ scope: 'local' });
     expectSharedClientUntouched();
   });
 

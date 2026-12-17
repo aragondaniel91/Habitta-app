@@ -97,6 +97,40 @@ describe('updateAuthMetadataAs', () => {
   });
 });
 
+describe('updateAuthUserAs', () => {
+  it('changes the password with that session’s token and passes on Auth’s refusal', async () => {
+    const fetch = vi.fn(() =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify({
+            code: 400,
+            error_code: 'reauthentication_needed',
+            msg: 'Password update requires reauthentication',
+          }),
+          { status: 400 },
+        ),
+      ),
+    );
+    vi.stubGlobal('fetch', fetch);
+    const module = await load();
+
+    await expect(
+      module.updateAuthUserAs(session, { password: 'Nueva-Clave-2026', current_password: 'x' }),
+    ).resolves.toEqual({
+      ok: false,
+      status: 400,
+      userId: null,
+      error: 'reauthentication_needed Password update requires reauthentication',
+    });
+    const [, init] = fetch.mock.calls[0] as unknown as [string, RequestInit];
+    expect((init.headers as Record<string, string>).Authorization).toBe('Bearer ana-token');
+    expect(JSON.parse(String(init.body))).toEqual({
+      password: 'Nueva-Clave-2026',
+      current_password: 'x',
+    });
+  });
+});
+
 describe('forgetStoredSessionOf', () => {
   it('forgets the stored session only while it still belongs to that person', async () => {
     const module = await load();

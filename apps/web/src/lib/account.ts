@@ -5,6 +5,7 @@ import {
   forgetStoredSessionOf,
   supabase,
   updateAuthMetadataAs,
+  updateAuthUserAs,
 } from '../supabase';
 
 /**
@@ -152,14 +153,33 @@ export async function requestEmailChange(newEmail: string) {
 export type PasswordChangeResult = { otherSessionsClosed: boolean };
 
 /**
+ * Proves the current password belongs to the identity of `session`, on a throw-away client
+ * (`createReauthClient`): memory only, no refresh, its own storage key. It never touches the
+ * session the app uses, and its own session is revoked before this returns.
+ */
+async function verifyCurrentPassword(session: Session, email: string, currentPassword: string) {
+  const verifier = createReauthClient();
+  try {
+    const check = await verifier.auth.signInWithPassword({ email, password: currentPassword });
+    if (check.error || !check.data.session) throw new Error('current_password_invalid');
+    if (check.data.user?.id !== session.user.id) throw new Error('identity_mismatch');
+  } finally {
+    await verifier.auth.signOut({ scope: 'local' }).catch(() => undefined);
+  }
+}
+
+/**
  * Changing the password from a signed-in session asks for the current one first: confirming it
  * proves the person at the keyboard owns the account, not only the open session.
  *
- * The check runs on a throw-away client (`createReauthClient`): it opens a separate, verified
- * session for this person without touching the one the app uses. The new password is set through
- * that verified session, so it can only reach the identity that just proved its password. The
- * other sessions are then revoked with the token of the session that opened Settings, which keeps
- * this device signed in. The verified session is always revoked at the end.
+ * 1. The throw-away client only verifies the current password and the identity.
+ * 2. The new password is set with the fixed token of the session that opened Settings
+ *    (`PUT /auth/v1/user`), never with whatever session the browser holds now. Auth keeps the
+ *    session that changes the password and revokes every other one in the same transaction, so
+ *    this device stays signed in. The current password travels along, and Auth's own checks
+ *    (password policy, `current_password`, reauthentication) decide.
+ * 3. The other sessions are revoked again with that same token (`/logout?scope=others`), so the
+ *    result never depends on a server setting.
  */
 export async function changePassword(
   session: Session,
@@ -168,20 +188,15 @@ export async function changePassword(
 ): Promise<PasswordChangeResult> {
   const email = session.user.email;
   if (!email) throw new Error('email_missing');
-  const verifier = createReauthClient();
-  try {
-    const check = await verifier.auth.signInWithPassword({ email, password: currentPassword });
-    if (check.error || !check.data.session) throw new Error('current_password_invalid');
-    if (check.data.user?.id !== session.user.id) throw new Error('identity_mismatch');
-    const update = await verifier.auth.updateUser({ password: next });
-    if (update.error) throw update.error;
-    const revoke = await verifier.auth.admin.signOut(session.access_token, 'others');
-    return { otherSessionsClosed: !revoke.error };
-  } finally {
-    // Revokes the verification session only; errors are ignored because 'others' may have
-    // revoked it already.
-    await verifier.auth.signOut({ scope: 'local' }).catch(() => undefined);
-  }
+  await verifyCurrentPassword(session, email, currentPassword);
+  const update = await updateAuthUserAs(session, {
+    password: next,
+    current_password: currentPassword,
+  });
+  if (!update.ok) throw new Error(update.error ?? 'password_update_failed');
+  if (update.userId !== session.user.id) throw new Error('identity_mismatch');
+  const revoke = await requireClient().auth.admin.signOut(session.access_token, 'others');
+  return { otherSessionsClosed: !revoke.error };
 }
 
 export async function sendPasswordRecovery(email: string) {

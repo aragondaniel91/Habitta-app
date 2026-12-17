@@ -133,6 +133,8 @@ const es = {
   'security.error.rate':
     'Se realizaron demasiados intentos. Espera unos minutos e inténtalo de nuevo.',
   'security.error.generic': 'No pudimos actualizar la contraseña. Inténtalo nuevamente.',
+  'security.error.reauth':
+    'Por seguridad, cierra sesión y vuelve a entrar antes de cambiar la contraseña.',
   'security.error.identity':
     'No pudimos confirmar que la contraseña sea de esta misma cuenta. No cambiamos nada; vuelve a iniciar sesión.',
   'security.successSessionsOpen':
@@ -490,6 +492,8 @@ const en: Record<SettingsMessageKey, string> = {
   'security.error.same': 'The new password must be different from the current one.',
   'security.error.rate': 'Too many attempts. Wait a few minutes and try again.',
   'security.error.generic': 'We could not update the password. Try again.',
+  'security.error.reauth':
+    'For security, sign out and sign in again before changing your password.',
   'security.error.identity':
     'We could not confirm the password belongs to this same account. Nothing was changed; sign in again.',
   'security.successSessionsOpen':

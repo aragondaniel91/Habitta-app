@@ -15,6 +15,7 @@ export const RELEASE_E_REQUIRED = [
   'móvil: menú de secciones plegable y sin desplazamiento horizontal',
   'Mi cuenta: guarda solo los datos propios y confirma',
   'inglés: las secciones de administración se muestran completas en inglés',
+  'Seguridad: cambio de contraseña con la sesión original y otra identidad en el navegador',
 ];
 
 export function checkReleaseE(report) {

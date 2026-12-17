@@ -34,11 +34,13 @@ const verifier = vi.hoisted(() => ({
   },
 }));
 const updateAuthMetadataAs = vi.hoisted(() => vi.fn());
+const updateAuthUserAs = vi.hoisted(() => vi.fn());
 vi.mock('./supabase', () => ({
   supabase: client,
   createSessionBoundClient: () => client,
   createReauthClient: () => verifier,
   updateAuthMetadataAs,
+  updateAuthUserAs,
   forgetStoredSessionOf: vi.fn(),
 }));
 
@@ -161,6 +163,7 @@ beforeEach(() => {
   client.auth.refreshSession.mockResolvedValue({ data: {}, error: null });
   client.auth.admin.signOut.mockResolvedValue({ data: null, error: null });
   updateAuthMetadataAs.mockResolvedValue({ id: USER });
+  updateAuthUserAs.mockResolvedValue({ ok: true, status: 200, userId: USER, error: null });
   verifier.auth.updateUser.mockResolvedValue({ data: { user: { id: USER } }, error: null });
   verifier.auth.signOut.mockResolvedValue({ error: null });
   verifier.auth.admin.signOut.mockResolvedValue({ data: null, error: null });
@@ -271,9 +274,13 @@ describe('Release E — Seguridad', () => {
       email: 'ana@example.test',
       password: 'Clave-Actual-2025',
     });
-    expect(verifier.auth.updateUser).toHaveBeenCalledWith({ password: 'Clave-Nueva-2026' });
-    // Revoked with the token of the session that opened Settings; this device stays signed in.
-    expect(verifier.auth.admin.signOut).toHaveBeenCalledWith('token', 'others');
+    // Changed and revoked with the session that opened Settings; this device stays signed in.
+    expect(updateAuthUserAs).toHaveBeenCalledWith(session, {
+      password: 'Clave-Nueva-2026',
+      current_password: 'Clave-Actual-2025',
+    });
+    expect(verifier.auth.updateUser).not.toHaveBeenCalled();
+    expect(client.auth.admin.signOut).toHaveBeenCalledWith('token', 'others');
     // The app's own session is never re-authenticated, changed or signed out.
     expect(client.auth.signInWithPassword).not.toHaveBeenCalled();
     expect(client.auth.updateUser).not.toHaveBeenCalled();
@@ -285,7 +292,7 @@ describe('Release E — Seguridad', () => {
 
   it('says so when the password changed but the other sessions could not be closed', async () => {
     verifier.auth.signInWithPassword.mockResolvedValue(verified);
-    verifier.auth.admin.signOut.mockResolvedValue({ data: null, error: { status: 401 } });
+    client.auth.admin.signOut.mockResolvedValue({ data: null, error: { status: 401 } });
     const host = await render(['owner'], '/app/settings?tab=seguridad');
     await submit(await fill(host, 'Clave-Actual-2025', 'Clave-Nueva-2026'));
     expect(host.querySelector('[role="alert"]')?.textContent).toContain(
@@ -302,8 +309,8 @@ describe('Release E — Seguridad', () => {
     const host = await render(['owner'], '/app/settings?tab=seguridad');
     await submit(await fill(host, 'Clave-Actual-2025', 'Clave-Nueva-2026'));
     expect(host.textContent).toContain('No pudimos confirmar que la contraseña sea de esta misma');
-    expect(verifier.auth.updateUser).not.toHaveBeenCalled();
-    expect(verifier.auth.admin.signOut).not.toHaveBeenCalled();
+    expect(updateAuthUserAs).not.toHaveBeenCalled();
+    expect(client.auth.admin.signOut).not.toHaveBeenCalled();
     expect(client.auth.signOut).not.toHaveBeenCalled();
   });
 
@@ -315,7 +322,21 @@ describe('Release E — Seguridad', () => {
     const host = await render(['owner'], '/app/settings?tab=seguridad');
     await submit(await fill(host, 'Clave-Errada-2025', 'Clave-Nueva-2026'));
     expect(host.textContent).toContain('La contraseña actual no es correcta.');
-    expect(verifier.auth.updateUser).not.toHaveBeenCalled();
+    expect(updateAuthUserAs).not.toHaveBeenCalled();
+  });
+
+  it('respects Auth’s reauthentication requirement and says what to do', async () => {
+    verifier.auth.signInWithPassword.mockResolvedValue(verified);
+    updateAuthUserAs.mockResolvedValue({
+      ok: false,
+      status: 400,
+      userId: null,
+      error: 'reauthentication_needed Password update requires reauthentication',
+    });
+    const host = await render(['owner'], '/app/settings?tab=seguridad');
+    await submit(await fill(host, 'Clave-Actual-2025', 'Clave-Nueva-2026'));
+    expect(host.textContent).toContain('vuelve a entrar antes de cambiar la contraseña');
+    expect(client.auth.admin.signOut).not.toHaveBeenCalled();
   });
 
   it('refuses a mismatched confirmation before contacting the server', async () => {
