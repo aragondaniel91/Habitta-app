@@ -195,6 +195,25 @@ jobs:
         if: ${{ !cancelled() && steps.scope.outputs.relevant == 'true' }}
         run: npm --prefix e2e run release-a:check -- baseline "$RUNNER_TEMP/financial-e2e.json"
 
+      # Release F (Codex NO-GO on 465128c9): the free pilot journey on the real stack. A skipped test
+      # is not a passed test: both must have run and passed.
+      - name: Require the Release F free pilot journey
+        if: ${{ !cancelled() && steps.scope.outputs.relevant == 'true' }}
+        run: |
+          node --input-type=module - "$RUNNER_TEMP/financial-e2e.json" <<'JS'
+          import { readFileSync } from 'node:fs';
+          import { collectTests } from './e2e/scripts/check-release-a-coverage.mjs';
+          const report = JSON.parse(readFileSync(process.argv[2], 'utf8'));
+          const cases = collectTests(report).filter(
+            ({ file }) => file === 'financial-release-f-pilot.spec.ts',
+          );
+          if (cases.length !== 2 || cases.some(({ status, last }) => status !== 'expected' || last !== 'passed')) {
+            for (const test of cases) console.error(`${test.title}: ${test.status}/${test.last}`);
+            throw new Error('Release F piloto: se requieren 2/2 aprobadas.');
+          }
+          console.log('Release F piloto: 2/2 aprobadas.');
+          JS
+
       - name: Require the five HTTP isolation cases from the general run
         if: ${{ !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.number == 645 && steps.scope.outputs.relevant == 'true' }}
         run: |

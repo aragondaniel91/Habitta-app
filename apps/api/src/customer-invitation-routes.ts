@@ -41,6 +41,10 @@ type CustomerInvitationListItem = {
   commercial_condition: 'standard' | 'free_pilot';
   pilot_months: number | null;
   subscription_status: string | null;
+  /** Release F: active, decision_pending (free months over, no decision), converted or closed. */
+  pilot_status: 'active' | 'decision_pending' | 'converted' | 'closed' | null;
+  pilot_ends_on: string | null;
+  pilot_billable_from: string | null;
 };
 
 const issueInputSchema = z.object({

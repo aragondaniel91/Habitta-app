@@ -144,8 +144,12 @@ export function AdminOnboardingWizard({ organizations, onComplete, onSignOut }: 
     let cancelled = false;
     void supabase.auth.getUser().then(({ data }) => {
       if (cancelled) return;
-      setSelfServiceIntent(selfServiceTrialIntentFromMetadata(data.user?.user_metadata));
-      setPilotMonths(freePilotMonthsFromMetadata(data.user?.user_metadata));
+      const months = freePilotMonthsFromMetadata(data.user?.user_metadata);
+      // A free pilot never takes the self-service trial, even with a plan intent left over.
+      setSelfServiceIntent(
+        months ? null : selfServiceTrialIntentFromMetadata(data.user?.user_metadata),
+      );
+      setPilotMonths(months);
     });
     return () => {
       cancelled = true;

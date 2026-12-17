@@ -173,6 +173,25 @@ jobs:
             exit 1
           fi
 
+      # Release F (Codex NO-GO on 465128c9, point 3): concurrent activation and conversion of a free
+      # pilot with two real sessions, on synthetic data of its own.
+      - name: Run Release F free pilot concurrency with two real sessions
+        if: ${{ !cancelled() && steps.scope.outputs.relevant == 'true' }}
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: '54322'
+          PGUSER: postgres
+          PGPASSWORD: postgres
+          PGDATABASE: postgres
+        run: |
+          set -o pipefail
+          if bash supabase/tests/rf_pilot_concurrency.sh 2>&1 | tee rf-pilot-concurrency.log; then
+            echo "::notice title=rf-pilot-concurrency.log::$(grep -E '^ok|RF ' rf-pilot-concurrency.log | sed ':a;N;$!ba;s/\n/%0A/g')"
+          else
+            echo "::error title=rf-pilot-concurrency.log::$(tail -n 60 rf-pilot-concurrency.log | sed ':a;N;$!ba;s/\n/%0A/g')"
+            exit 1
+          fi
+
       - name: Upload Supabase logs
         if: always() && steps.scope.outputs.relevant == 'true'
         uses: actions/upload-artifact@v4
@@ -189,6 +208,7 @@ jobs:
             c3-rollback-refusal.log
             reset-rehearsal.log
             cr-reconciliation-concurrency.log
+            rf-pilot-concurrency.log
           if-no-files-found: ignore
 
       - name: Stop local Supabase services

@@ -51,6 +51,22 @@ let invitations = [];
 let plans = [];
 let revokeTarget = null;
 let pilotTarget = null;
+let decisionTarget = null;
+let decisionMode = null;
+const decisionDialog = document.querySelector('#pilot-decision-dialog');
+const decisionForm = document.querySelector('#pilot-decision-form');
+const decisionTitle = document.querySelector('#pilot-decision-title');
+const decisionEffects = document.querySelector('#pilot-decision-effects');
+const decisionNote = document.querySelector('#pilot-decision-note');
+const decisionNoteLabel = document.querySelector('#pilot-decision-note-label');
+const decisionStatus = document.querySelector('#pilot-decision-status');
+const decisionCancel = document.querySelector('#pilot-decision-cancel');
+const decisionSubmit = document.querySelector('#pilot-decision-submit');
+const extendMonths = document.querySelector('#pilot-extend-months');
+const convertEffective = document.querySelector('#pilot-convert-effective');
+const convertAcceptedAt = document.querySelector('#pilot-convert-accepted-at');
+const convertReference = document.querySelector('#pilot-convert-reference');
+const closeOn = document.querySelector('#pilot-close-on');
 
 // Release F: a free pilot is monthly, 1-12 months, onboarded on the guided path and activated by
 // platform_start_free_pilot, which never bills. The database enforces every one of these rules.
@@ -236,6 +252,7 @@ function blockerLabel(value) {
       awaiting_customer_acceptance: 'Esperando cliente',
       awaiting_workspace_completion: 'Workspace pendiente',
       pending_platform_activation: 'Activación pendiente',
+      pilot_decision_pending: 'Decisión comercial pendiente',
       invitation_expired: 'Invitación vencida',
       invitation_revoked: 'Invitación revocada',
       not_verified: 'Estado no verificado',
@@ -250,6 +267,7 @@ function blockerTone(value) {
   if (
     value === 'awaiting_customer_acceptance' ||
     value === 'pending_platform_activation' ||
+    value === 'pilot_decision_pending' ||
     value === 'not_verified'
   ) {
     return 'warning';
@@ -271,6 +289,7 @@ function nextStep(invitation) {
     customer_complete_workspace: 'Cliente debe completar su condominio',
     complete_commercial_activation: 'Completar activación comercial',
     start_free_pilot: 'Iniciar piloto gratuito',
+    decide_free_pilot: 'Extender, convertir o cerrar el piloto',
     open_customer_360: 'Abrir Customer 360',
     issue_new_invitation: 'Emitir una invitación nueva',
     none: 'Sin acción pendiente',
@@ -367,6 +386,8 @@ function render() {
     planCell.append(plan, period);
     if (isPilot(invitation)) {
       planCell.append(badge(`Piloto gratuito · ${monthsLabel(invitation.pilot_months)}`, 'info'));
+      const pilotState = pilotStateLabel(invitation);
+      if (pilotState) planCell.append(badge(pilotState.text, pilotState.tone));
     }
 
     const stateCell = document.createElement('td');
@@ -428,6 +449,17 @@ function render() {
       const start = button('Iniciar piloto', 'secondary', () => openPilot(invitation));
       start.className = 'primary-button';
       actions.append(start);
+    }
+    if (pilotIsOpen(invitation) && invitation.onboarding_condominium_id) {
+      for (const [mode, label] of [
+        ['extend', 'Extender'],
+        ['convert', 'Convertir'],
+        ['close', 'Cerrar piloto'],
+      ]) {
+        const action = button(label, 'secondary', () => openDecision(invitation, mode));
+        action.dataset.pilotDecision = mode;
+        actions.append(action);
+      }
     }
     if (state === 'completed' && invitation.onboarding_organization_id) {
       const link = document.createElement('a');
@@ -624,6 +656,194 @@ function openPilot(invitation) {
   pilotDialog.showModal();
 }
 
+// Release F: the pilot is a persistent condition. It never ends by itself: once its free months are
+// over Super Admin sees «Decisión comercial pendiente» and extends, converts or closes it. Each
+// decision is checked again by PostgreSQL, which also refuses a decision built on a stale view.
+function pilotIsOpen(invitation) {
+  return invitation.pilot_status === 'active' || invitation.pilot_status === 'decision_pending';
+}
+
+function pilotStateLabel(invitation) {
+  if (invitation.pilot_status === 'active') {
+    return { text: `Gratis hasta el ${formatDate(invitation.pilot_ends_on)}`, tone: 'success' };
+  }
+  if (invitation.pilot_status === 'decision_pending') {
+    return { text: 'Decisión comercial pendiente', tone: 'warning' };
+  }
+  if (invitation.pilot_status === 'converted') {
+    return {
+      text: `Cliente de pago desde el ${formatDate(invitation.pilot_billable_from)}`,
+      tone: 'info',
+    };
+  }
+  if (invitation.pilot_status === 'closed') return { text: 'Piloto cerrado', tone: 'neutral' };
+  return null;
+}
+
+function isoDate(date) {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
+
+function localDateTime(date) {
+  return `${isoDate(date)}T${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+}
+
+function laterDate(a, b) {
+  return a > b ? a : b;
+}
+
+const DECISIONS = {
+  extend: {
+    title: 'Extender el piloto',
+    submit: 'Extender',
+    note: 'Motivo de la extensión',
+    effects: (invitation) => [
+      `Los meses adicionales se suman desde el ${formatDate(laterDate(invitation.pilot_ends_on, isoDate(new Date())))}; ninguno se factura.`,
+      'Sigue sin cobro automático ni documentos de cobro.',
+      'Queda registrado en el historial de Super Admin.',
+    ],
+  },
+  convert: {
+    title: 'Convertir en cliente de pago',
+    submit: 'Convertir',
+    note: 'Decisión (quién decidió y por qué)',
+    effects: () => [
+      'Solo se facturan los períodos que empiezan en la fecha efectiva o después. Los meses gratuitos nunca se facturan.',
+      'La fecha efectiva no puede ser anterior a hoy ni caer dentro de los meses gratuitos.',
+      'El cobro automático sigue apagado: se emiten documentos de cobro manual desde Facturación.',
+      'Se registran la aceptación comercial del cliente, su referencia y la decisión.',
+    ],
+  },
+  close: {
+    title: 'Cerrar el piloto',
+    submit: 'Cerrar piloto',
+    note: 'Motivo del cierre',
+    effects: () => [
+      'Nunca se factura nada por este piloto.',
+      'La suscripción termina en la fecha de cierre, por el proceso habitual de cancelación. Hasta entonces el acceso se mantiene.',
+      'No se elimina ningún dato del condominio.',
+    ],
+  },
+};
+
+function openDecision(invitation, mode) {
+  decisionTarget = invitation;
+  decisionMode = mode;
+  const decision = DECISIONS[mode];
+  decisionTitle.textContent = decision.title;
+  decisionSubmit.textContent = decision.submit;
+  decisionNoteLabel.textContent = decision.note;
+  decisionNote.value = '';
+  decisionEffects.replaceChildren(
+    ...decision.effects(invitation).map((text) => {
+      const item = document.createElement('li');
+      item.textContent = text;
+      return item;
+    }),
+  );
+  for (const section of decisionForm.querySelectorAll('[data-mode]')) {
+    section.hidden = section.dataset.mode !== mode;
+  }
+  const today = isoDate(new Date());
+  const firstBillable = laterDate(invitation.pilot_ends_on ?? today, today);
+  convertEffective.min = firstBillable;
+  convertEffective.value = firstBillable;
+  convertAcceptedAt.max = localDateTime(new Date());
+  convertAcceptedAt.value = '';
+  convertReference.value = '';
+  closeOn.min = today;
+  closeOn.value = today;
+  extendMonths.value = '3';
+  decisionStatus.textContent = '';
+  decisionStatus.removeAttribute('data-tone');
+  decisionDialog.showModal();
+}
+
+const DECISION_ERRORS = [
+  ['platform administrator required', 'Solo el equipo de Habitta puede decidir sobre un piloto.'],
+  [
+    'changed since it was read',
+    'El piloto cambió mientras lo revisabas. Recarga la lista y decide de nuevo.',
+  ],
+  ['already converted or closed', 'Este piloto ya fue convertido o cerrado.'],
+  [
+    'inside the free pilot months',
+    'La fecha efectiva no puede caer dentro de los meses gratuitos.',
+  ],
+  ['cannot be in the past', 'La fecha no puede ser anterior a hoy.'],
+  [
+    'commercial acceptance',
+    'Indica cuándo aceptó el cliente las condiciones; no puede ser una fecha futura.',
+  ],
+  ['acceptance reference', 'Indica la referencia de la aceptación (3 a 300 caracteres).'],
+  ['decision note', 'Escribe la decisión (3 a 500 caracteres).'],
+  ['a reason of', 'Escribe el motivo (3 a 500 caracteres).'],
+  ['conflicting key value', 'Ya hay un regalo o una oferta vigente en esas fechas.'],
+  ['cancelled subscription', 'La suscripción está cancelada.'],
+];
+
+async function pilotRpc(name, body, fallback, errors) {
+  const session = sessionOrRedirect();
+  if (!session) return null;
+  const response = await fetch(`${config.supabaseUrl}/rest/v1/rpc/${name}`, {
+    method: 'POST',
+    headers: {
+      apikey: config.supabaseAnonKey,
+      Authorization: `Bearer ${session.access_token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(body),
+  });
+  if (response.status === 401) throw new Error('unauthorized');
+  const data = await response.json().catch(() => null);
+  if (!response.ok) {
+    const raw = String(data?.message ?? '').toLowerCase();
+    const known = errors.find(([needle]) => raw.includes(needle));
+    throw new Error(known ? known[1] : fallback);
+  }
+  return data;
+}
+
+function decisionRequest(invitation, mode) {
+  const base = {
+    p_condominium_id: invitation.onboarding_condominium_id,
+    p_expected_ends_on: invitation.pilot_ends_on,
+  };
+  const note = decisionNote.value.trim();
+  if (mode === 'extend') {
+    return [
+      'platform_extend_free_pilot',
+      { ...base, p_months: Number(extendMonths.value), p_note: note },
+    ];
+  }
+  if (mode === 'convert') {
+    const acceptedAt = convertAcceptedAt.value ? new Date(convertAcceptedAt.value) : null;
+    return [
+      'platform_convert_free_pilot',
+      {
+        ...base,
+        p_effective_on: convertEffective.value || null,
+        p_commercial_acceptance_at:
+          acceptedAt && !Number.isNaN(acceptedAt.getTime()) ? acceptedAt.toISOString() : null,
+        p_acceptance_reference: convertReference.value.trim(),
+        p_decision_note: note,
+      },
+    ];
+  }
+  return [
+    'platform_close_free_pilot',
+    { ...base, p_closes_on: closeOn.value || null, p_reason: note },
+  ];
+}
+
+function decisionResultMessage(mode, result) {
+  if (mode === 'extend') return `Piloto extendido hasta el ${formatDate(result.pilot_ends_on)}.`;
+  if (mode === 'convert') {
+    return `Piloto convertido: se factura desde el ${formatDate(result.billable_from)}, sin cobro automático.`;
+  }
+  return `Piloto cerrado: la suscripción termina el ${formatDate(result.closes_on)}, sin cobros.`;
+}
+
 const PILOT_ERRORS = [
   ['platform administrator required', 'Solo el equipo de Habitta puede iniciar un piloto.'],
   ['overlapping', 'Esta suscripción ya tiene un regalo o una oferta vigente en esas fechas.'],
@@ -632,35 +852,29 @@ const PILOT_ERRORS = [
     'Esta suscripción ya tiene un regalo o una oferta vigente en esas fechas.',
   ],
   ['does not match customer invitation', 'El plan no coincide con el de la invitación.'],
+  ['plan does not match the invitation', 'El plan no coincide con el de la invitación.'],
+  ['pilot months do not match', 'La duración no coincide con la autorizada en la invitación.'],
+  [
+    'did not authorize a free pilot',
+    'La invitación de este cliente no autoriza un piloto gratuito.',
+  ],
+  ['already started', 'Este condominio ya tiene un piloto iniciado.'],
   ['monthly commercial term', 'El piloto requiere un plan con facturación mensual.'],
   ['cancelled subscription', 'La suscripción está cancelada.'],
   ['only for customer accounts', 'El piloto solo aplica a cuentas de cliente.'],
 ];
 
 async function startPilot(invitation, note) {
-  const session = sessionOrRedirect();
-  if (!session) return null;
-  const response = await fetch(`${config.supabaseUrl}/rest/v1/rpc/platform_start_free_pilot`, {
-    method: 'POST',
-    headers: {
-      apikey: config.supabaseAnonKey,
-      Authorization: `Bearer ${session.access_token}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
+  return pilotRpc(
+    'platform_start_free_pilot',
+    {
       p_condominium_id: invitation.onboarding_condominium_id,
       p_months: Number(invitation.pilot_months),
       p_note: note || null,
-    }),
-  });
-  if (response.status === 401) throw new Error('unauthorized');
-  const data = await response.json().catch(() => null);
-  if (!response.ok) {
-    const raw = String(data?.message ?? '').toLowerCase();
-    const known = PILOT_ERRORS.find(([needle]) => raw.includes(needle));
-    throw new Error(known ? known[1] : 'No se pudo iniciar el piloto.');
-  }
-  return data;
+    },
+    'No se pudo iniciar el piloto.',
+    PILOT_ERRORS,
+  );
 }
 
 async function load() {
@@ -801,3 +1015,33 @@ logoutButton.addEventListener('click', () => {
 });
 
 void load();
+
+decisionCancel.addEventListener('click', () => decisionDialog.close());
+decisionForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  if (!decisionTarget || !decisionMode) return;
+  const [name, body] = decisionRequest(decisionTarget, decisionMode);
+  decisionSubmit.disabled = true;
+  decisionStatus.dataset.tone = 'neutral';
+  decisionStatus.textContent = 'Guardando la decisión…';
+  try {
+    const result = await pilotRpc(name, body, 'No se pudo guardar la decisión.', DECISION_ERRORS);
+    if (!result) return;
+    decisionDialog.close();
+    status.textContent = decisionResultMessage(decisionMode, result);
+    decisionTarget = null;
+    decisionMode = null;
+    await load();
+  } catch (error) {
+    if (error instanceof Error && error.message === 'unauthorized') {
+      clearSession();
+      window.location.replace('/');
+      return;
+    }
+    decisionStatus.dataset.tone = 'error';
+    decisionStatus.textContent =
+      error instanceof Error ? error.message : 'No se pudo guardar la decisión.';
+  } finally {
+    decisionSubmit.disabled = false;
+  }
+});

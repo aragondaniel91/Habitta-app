@@ -275,6 +275,75 @@
       </form>
     </dialog>
 
+    <dialog
+      aria-describedby="pilot-decision-description"
+      aria-labelledby="pilot-decision-title"
+      id="pilot-decision-dialog"
+    >
+      <form
+        class="onboarding-dialog onboarding-dialog--small"
+        id="pilot-decision-form"
+        method="dialog"
+      >
+        <header>
+          <div>
+            <div class="eyebrow">Decisión comercial</div>
+            <h2 id="pilot-decision-title">Decidir sobre el piloto</h2>
+            <p id="pilot-decision-description">Revisa el efecto antes de confirmar.</p>
+          </div>
+        </header>
+        <ul class="onboarding-pilot-effects" id="pilot-decision-effects"></ul>
+        <div data-mode="extend" hidden>
+          <label class="field-label">
+            <span>Meses adicionales</span>
+            <select id="pilot-extend-months">
+              <option value="1">1 mes</option>
+              <option value="2">2 meses</option>
+              <option selected value="3">3 meses</option>
+              <option value="6">6 meses</option>
+              <option value="12">12 meses</option>
+            </select>
+          </label>
+        </div>
+        <div data-mode="convert" hidden>
+          <label class="field-label">
+            <span>Fecha efectiva del cobro</span>
+            <input id="pilot-convert-effective" type="date" />
+          </label>
+          <label class="field-label">
+            <span>Aceptación comercial del cliente (fecha y hora)</span>
+            <input id="pilot-convert-accepted-at" type="datetime-local" />
+          </label>
+          <label class="field-label">
+            <span>Referencia de la aceptación</span>
+            <input
+              id="pilot-convert-reference"
+              maxlength="300"
+              placeholder="Ej. correo del 10 de marzo de la administradora"
+              type="text"
+            />
+          </label>
+        </div>
+        <div data-mode="close" hidden>
+          <label class="field-label">
+            <span>Fecha de cierre</span>
+            <input id="pilot-close-on" type="date" />
+          </label>
+        </div>
+        <label class="field-label">
+          <span id="pilot-decision-note-label">Motivo</span>
+          <textarea id="pilot-decision-note" maxlength="500" rows="2"></textarea>
+        </label>
+        <p class="dialog-status" id="pilot-decision-status" aria-live="polite"></p>
+        <footer>
+          <button class="secondary-button" id="pilot-decision-cancel" type="button">
+            Cancelar
+          </button>
+          <button class="primary-button" id="pilot-decision-submit" type="submit">Confirmar</button>
+        </footer>
+      </form>
+    </dialog>
+
     <dialog aria-describedby="revoke-description" aria-labelledby="revoke-title" id="revoke-dialog">
       <form class="onboarding-dialog onboarding-dialog--small" id="revoke-form" method="dialog">
         <header>
