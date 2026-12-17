@@ -1,6 +1,11 @@
 import { useRef, useState } from 'react';
 import type { ComponentProps, FormEvent, ReactNode } from 'react';
 import { DocumentExport } from '../components/DocumentExport';
+import {
+  PaymentReceiptDocument,
+  printReceipt,
+  useReceiptPaper,
+} from '../features/payments/PaymentReceiptDocument';
 import { ConfirmDialog, Dialog, DialogBody } from '../components/Dialog';
 import { useDialogBehavior } from '../components/Drawer';
 import { CheckCircleIcon } from '../components/icons';
@@ -12,7 +17,6 @@ import {
   type PaymentMethod,
   type PaymentReceipt,
 } from '../features/payments/types';
-import { formatDashboardAmount, formatDashboardDate } from '../lib/dashboard';
 import { canManage, useCondominiumRoles } from '../lib/roles';
 import {
   PaymentsDrawerHost as CorePaymentsDrawerHost,
@@ -587,6 +591,7 @@ function ReceiptView({
   const [reason, setReason] = useState('');
   const [reversing, setReversing] = useState(false);
   const [message, setMessage] = useState('');
+  const [paper, setPaper] = useReceiptPaper();
 
   const closeReverse = () => {
     if (reversing) return;
@@ -620,96 +625,46 @@ function ReceiptView({
 
   return (
     <>
-      <article className="payments-receipt-card">
-        {payment.status === 'reversed' ? (
-          <div className="payments-receipt-card__reversed">PAGO REVERSADO</div>
+      <PaymentReceiptDocument
+        approvedBy={
+          payment.approved_by ? paymentActorLabel(payment.approved_by, payment, session.user) : null
+        }
+        onPaperChange={setPaper}
+        paper={paper}
+        receipt={receipt}
+        registeredBy={paymentActorLabel(payment.submitted_by_user_id, payment, session.user)}
+        status={payment.status}
+      />
+      {message ? <div className="payments-form__message">{message}</div> : null}
+      <div className="payments-review__actions receipt-document__actions">
+        <Button onClick={() => printReceipt(paper)} variant="secondary">
+          Imprimir o guardar PDF
+        </Button>
+        <DocumentExport
+          fallbackName={`recibo-${receipt.receipt_number}`}
+          formats={['pdf', 'xlsx', 'csv']}
+          label="Descargar recibo"
+          path={(format) =>
+            `/v1/condominiums/${condominiumId}/payments/${payment.id}/receipt/export?format=${format}${
+              format === 'pdf' ? `&paper=${paper}` : ''
+            }`
+          }
+          session={session}
+          size="md"
+        />
+        {payment.status === 'approved' && manage ? (
+          <Button
+            onClick={() => {
+              setMessage('');
+              setReason('');
+              setReverseOpen(true);
+            }}
+            variant="danger"
+          >
+            Reversar pago aprobado
+          </Button>
         ) : null}
-        <div className="payments-receipt-card__brand">
-          <span>
-            <CheckCircleIcon size={22} />
-          </span>
-          <div>
-            <strong>Habitta</strong>
-            <small>Recibo de pago</small>
-          </div>
-        </div>
-        <div className="payments-receipt-card__number">
-          <span>Número de recibo</span>
-          <strong>{receipt.receipt_number}</strong>
-        </div>
-        <div className="payments-receipt-card__amount">
-          <span>Monto confirmado</span>
-          <strong>
-            {formatDashboardAmount(
-              receipt.snapshot.payment.amount,
-              receipt.snapshot.payment.currency_code,
-            )}
-          </strong>
-        </div>
-        <div className="payments-receipt-card__details">
-          <div>
-            <span>Condominio</span>
-            <strong>{receipt.snapshot.condominium.name}</strong>
-          </div>
-          <div>
-            <span>Unidad</span>
-            <strong>{receipt.snapshot.unit.code}</strong>
-          </div>
-          <div>
-            <span>Pagador</span>
-            <strong>{receipt.snapshot.payment.payer}</strong>
-          </div>
-          <div>
-            <span>Registrado por</span>
-            <strong>
-              {paymentActorLabel(payment.submitted_by_user_id, payment, session.user)}
-            </strong>
-          </div>
-          {payment.approved_by ? (
-            <div>
-              <span>Aprobado por</span>
-              <strong>{paymentActorLabel(payment.approved_by, payment, session.user)}</strong>
-            </div>
-          ) : null}
-          <div>
-            <span>Fecha</span>
-            <strong>{formatDashboardDate(receipt.snapshot.payment.date)}</strong>
-          </div>
-          <div>
-            <span>Método</span>
-            <strong>{receipt.snapshot.method.display_name}</strong>
-          </div>
-          <div>
-            <span>Emitido</span>
-            <strong>{formatDashboardDate(receipt.issued_at)}</strong>
-          </div>
-        </div>
-        {message ? <div className="payments-form__message">{message}</div> : null}
-        <div className="payments-review__actions">
-          <DocumentExport
-            fallbackName={`recibo-${receipt.receipt_number}`}
-            formats={['pdf', 'xlsx', 'csv']}
-            label="Descargar recibo"
-            path={(format) =>
-              `/v1/condominiums/${condominiumId}/payments/${payment.id}/receipt/export?format=${format}`
-            }
-            session={session}
-            size="md"
-          />
-          {payment.status === 'approved' && manage ? (
-            <Button
-              onClick={() => {
-                setMessage('');
-                setReason('');
-                setReverseOpen(true);
-              }}
-              variant="danger"
-            >
-              Reversar pago aprobado
-            </Button>
-          ) : null}
-        </div>
-      </article>
+      </div>
 
       {reverseOpen ? (
         <ConfirmDialog

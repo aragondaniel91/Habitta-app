@@ -1,0 +1,282 @@
+/*
+ * Release F (#639): the payment receipt as a document. Same layout on screen and on paper; on
+ * paper (body.habitta-printing-receipt, set only while printing a receipt) nothing else is shown.
+ */
+.receipt-document {
+  display: grid;
+  gap: 18px;
+  padding: 26px 28px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.receipt-document__void {
+  margin: 0;
+  padding: 10px 14px;
+  border: 1px solid #c2410c;
+  border-radius: var(--radius-sm);
+  background: #fff7ed;
+  color: #9a3412;
+  font-weight: 600;
+  text-align: center;
+}
+
+.receipt-document__header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  align-items: flex-start;
+  justify-content: space-between;
+  padding-bottom: 16px;
+  border-bottom: 2px solid var(--navy);
+}
+
+.receipt-document__issuer {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  min-width: 0;
+}
+
+.receipt-document__monogram {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 12px;
+  background: var(--navy);
+  color: #fff;
+  font-family: var(--font-heading);
+  font-size: 1.05rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.receipt-document__issuer small,
+.receipt-document__fields span,
+.receipt-document__summary span,
+.receipt-document__amount span,
+.receipt-document__paper span {
+  display: block;
+  color: var(--muted);
+  font-size: 0.74rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.receipt-document__issuer strong {
+  display: block;
+  color: var(--text-strong);
+  font-family: var(--font-heading);
+  font-size: 1.15rem;
+  overflow-wrap: anywhere;
+}
+
+.receipt-document__title {
+  display: grid;
+  gap: 4px;
+  justify-items: end;
+  text-align: right;
+}
+
+.receipt-document__title h3 {
+  margin: 0;
+  color: var(--text-strong);
+  font-family: var(--font-heading);
+  font-size: 1.25rem;
+}
+
+.receipt-document__title dl,
+.receipt-document__title dd {
+  margin: 0;
+}
+
+.receipt-document__title dl div {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+}
+
+.receipt-document__title dt {
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.receipt-document__title dd {
+  color: var(--text-strong);
+  font-weight: 700;
+}
+
+.receipt-document__state {
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: #e8f5ee;
+  color: #166534;
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.receipt-document[data-status='reversed'] .receipt-document__state {
+  background: #fff7ed;
+  color: #9a3412;
+}
+
+.receipt-document__amount {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 16px 18px;
+  border-radius: var(--radius-md);
+  background: var(--surface-subtle);
+}
+
+.receipt-document__amount strong {
+  color: var(--text-strong);
+  font-family: var(--font-heading);
+  font-size: 1.7rem;
+}
+
+.receipt-document[data-status='reversed'] .receipt-document__amount strong {
+  text-decoration: line-through;
+  text-decoration-thickness: 2px;
+}
+
+.receipt-document__fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 24px;
+}
+
+.receipt-document__fields > div,
+.receipt-document__summary > div {
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.receipt-document__fields strong,
+.receipt-document__summary strong {
+  color: var(--text-strong);
+  font-weight: 600;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.receipt-document__summary {
+  display: grid;
+  gap: 0;
+}
+
+.receipt-document__summary p,
+.receipt-document__footer p {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 0.8rem;
+  line-height: 1.45;
+}
+
+.receipt-document__footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 20px;
+  align-items: flex-end;
+  justify-content: space-between;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.receipt-document__footer p {
+  flex: 1 1 260px;
+  margin: 0;
+}
+
+.receipt-document__paper label {
+  display: grid;
+  gap: 4px;
+}
+
+.receipt-document__paper select {
+  min-height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+}
+
+.receipt-document__actions {
+  flex-wrap: wrap;
+  margin-top: 14px;
+}
+
+@media (max-width: 640px) {
+  .receipt-document {
+    padding: 18px 16px;
+  }
+
+  .receipt-document__title {
+    justify-items: start;
+    text-align: left;
+  }
+
+  .receipt-document__fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .receipt-document__amount strong {
+    font-size: 1.4rem;
+  }
+
+  .receipt-document__actions > * {
+    flex: 1 1 100%;
+  }
+}
+
+@media print {
+  /* Only the receipt reaches the paper: hide everything, then show the document itself. */
+  body.habitta-printing-receipt * {
+    visibility: hidden !important;
+  }
+
+  body.habitta-printing-receipt .receipt-document,
+  body.habitta-printing-receipt .receipt-document * {
+    visibility: visible !important;
+  }
+
+  body.habitta-printing-receipt .receipt-document {
+    position: absolute;
+    inset: 0 0 auto;
+    width: 100%;
+    max-width: none;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: #fff;
+    color: #000;
+    break-inside: avoid;
+  }
+
+  body.habitta-printing-receipt .receipt-document__paper {
+    display: none !important;
+  }
+
+  body.habitta-printing-receipt .receipt-document__amount {
+    border: 1px solid #c8d0d9;
+    background: #fff;
+  }
+
+  body.habitta-printing-receipt .receipt-document__monogram {
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+}
