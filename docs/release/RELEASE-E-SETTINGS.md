@@ -272,7 +272,15 @@ cambio se hace con el token de la sesión original (ver arriba).
 otra identidad en el navegador». Es la quinta prueba obligatoria de Release E
 (`check-release-e-settings.mjs`).
 
-- Usa dos propietarios sintéticos del fixture, U y V.
+- Usa dos propietarios sintéticos del fixture, U y V, ambos de la unidad E2E-A101: U es
+  `habitta-e2e-payer` (otras specs ya entran con él en el navegador) y V es
+  `habitta-e2e-additional`, que solo se usa por la API de Auth. En c6bf8add, U era
+  `habitta-e2e-unrelated` (run 50086779200, job 154421912799): tiene la membresía `owner`, pero
+  ninguna unidad. `can_read_condominium` exige al `owner` una relación de propietario activa, así
+  que su espacio de trabajo no tenía condominio y la app mostraba el asistente de alta en lugar de
+  Configuración. No cambió la autenticación, los permisos ni el laboratorio.
+- La prueba exige además llegar al panel, que la URL siga en `?tab=seguridad` y que Seguridad sea
+  la sección activa antes de cambiar nada.
 - U inicia sesión en otro «dispositivo» (por API) y en el navegador, y abre Seguridad.
 - Antes de enviar el formulario, el almacenamiento de Auth del navegador pasa a la sesión de V, como
   haría un inicio de sesión en otra pestaña.

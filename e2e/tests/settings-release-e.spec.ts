@@ -224,6 +224,13 @@ test.describe('Configuración reorganizada (Release E)', () => {
  * Two synthetic fixture owners: U changes its password while the browser's shared Auth storage is
  * switched to V, as a sign-in in another tab would do. U's original password is restored at the
  * end through the local Admin API.
+ *
+ * U must be able to open the condominium: an `owner` membership alone is not enough, because
+ * can_read_condominium also requires an active owner relationship with a unit. The fixture's
+ * unrelatedRecipient has no unit, so its workspace has no condominium and the app shows the
+ * onboarding wizard instead of Configuración. U is the payer (owner of E2E-A101, already signed in
+ * through the browser by the resident specs); V is the additional owner of E2E-A101, used through
+ * the Auth API only.
  */
 const localAuth = () => {
   const url = process.env.E2E_SUPABASE_URL ?? '';
@@ -298,7 +305,7 @@ test.describe('Seguridad contra Supabase Auth real (Release E)', () => {
     page,
   }) => {
     const auth = localAuth();
-    const U = 'habitta-e2e-unrelated@example.invalid';
+    const U = 'habitta-e2e-payer@example.invalid';
     const V = 'habitta-e2e-additional@example.invalid';
     const original = auth.password;
     const next = `Habitta-Nueva-${Date.now()}`;
@@ -313,8 +320,15 @@ test.describe('Seguridad contra Supabase Auth real (Release E)', () => {
       await page.getByLabel('Correo electrónico').fill(U);
       await page.locator('input[type="password"][autocomplete="current-password"]').fill(original);
       await page.getByRole('button', { name: 'Iniciar sesión' }).click();
-      await page.waitForURL(/\/app\//);
+      // A workspace with the condominium lands on the dashboard, never on onboarding.
+      await page.waitForURL(/\/app\/dashboard/);
       await page.goto('/app/settings?tab=seguridad');
+      await expect(page).toHaveURL(/\/app\/settings\?tab=seguridad$/);
+      await expect(
+        page
+          .getByRole('navigation', { name: 'Secciones de configuración' })
+          .getByRole('button', { name: /Seguridad/ }),
+      ).toHaveAttribute('aria-current', 'page');
       await expect(page.getByRole('heading', { name: 'Cambiar contraseña' })).toBeVisible();
 
       // The session this device opened Settings with.
