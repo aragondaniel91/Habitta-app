@@ -37,7 +37,10 @@ describe('invitation delivery diagnostics', () => {
 
 describe('team lifecycle controls', () => {
   it('exposes role changes, guarded suspension, reactivation and guarded access removal', async () => {
-    const source = await readFile(pageSourceUrl, 'utf8');
+    // Release E: the screen's copy lives in the Settings panels dictionary (ES/EN).
+    const source =
+      (await readFile(pageSourceUrl, 'utf8')) +
+      (await readFile(new URL('../features/settings/panels-i18n.ts', import.meta.url), 'utf8'));
 
     expect(source).toContain("runMemberAction(member, 'change_role')");
     expect(source).toContain("setPendingMemberAction({ member, action: 'suspend' })");

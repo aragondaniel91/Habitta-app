@@ -9,6 +9,7 @@ import {
   startBillingSetup,
 } from '../../lib/billing';
 import type { CommercialSummary } from '../../lib/commercial';
+import { usePanelI18n } from './panels-i18n';
 import './billing-method-setup.css';
 
 type Props = {
@@ -38,6 +39,7 @@ export function BillingMethodSetupCard({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const { t, requestError } = usePanelI18n();
 
   useEffect(() => {
     const returnState = new URLSearchParams(window.location.search).get('billingSetup');
@@ -45,7 +47,7 @@ export function BillingMethodSetupCard({
 
     if (returnState === 'cancelled') {
       clearBillingSetupIntent(condominiumId);
-      setNotice('No se guardó ningún método de pago y no se realizó ningún cobro.');
+      setNotice(t('billing.method.cancelled'));
       clearReturnState();
       return;
     }
@@ -54,7 +56,7 @@ export function BillingMethodSetupCard({
     let cancelled = false;
     let timer: number | undefined;
     let attempt = 0;
-    setNotice('Stripe completó el paso seguro. Habitta está confirmando el método de pago…');
+    setNotice(t('billing.method.confirming'));
 
     const poll = async () => {
       attempt += 1;
@@ -63,7 +65,7 @@ export function BillingMethodSetupCard({
         if (cancelled) return;
         if (value.billing_method_ready) {
           clearBillingSetupIntent(condominiumId);
-          setNotice('Método de pago confirmado.');
+          setNotice(t('billing.method.confirmed'));
           clearReturnState();
           return;
         }
@@ -72,9 +74,7 @@ export function BillingMethodSetupCard({
       }
       if (!cancelled && attempt < 6) timer = window.setTimeout(() => void poll(), 1500);
       if (!cancelled && attempt >= 6) {
-        setNotice(
-          'La confirmación está tardando más de lo normal. No repitas el pago: puedes actualizar esta sección en unos segundos.',
-        );
+        setNotice(t('billing.method.slow'));
       }
     };
 
@@ -83,7 +83,7 @@ export function BillingMethodSetupCard({
       cancelled = true;
       if (timer !== undefined) window.clearTimeout(timer);
     };
-  }, [condominiumId, refresh]);
+  }, [condominiumId, refresh, t]);
 
   if (
     !summary?.found ||
@@ -105,22 +105,16 @@ export function BillingMethodSetupCard({
       const result = await startBillingSetup(condominiumId, session);
       if (result.billingMethodReady || result.status === 'ready') {
         await refresh();
-        setNotice('El método de pago ya está confirmado.');
+        setNotice(t('billing.method.alreadyConfirmed'));
         return;
       }
-      if (!result.action?.url) throw new Error('Habitta no recibió la sesión segura de pago.');
+      if (!result.action?.url) throw new Error(t('billing.method.noSession'));
       window.location.assign(safeBillingRedirectUrl(result.action.url));
-    } catch (requestError) {
-      if (requestError instanceof ApiRequestError && requestError.status === 403) {
-        setError(
-          'Solo el propietario de la organización puede configurar el método de pago de Habitta.',
-        );
+    } catch (failure) {
+      if (failure instanceof ApiRequestError && failure.status === 403) {
+        setError(t('billing.method.ownerOnlyError'));
       } else {
-        setError(
-          requestError instanceof Error
-            ? requestError.message
-            : 'No pudimos iniciar la configuración segura del método de pago.',
-        );
+        setError(requestError(failure, 'billing.method.error'));
       }
     } finally {
       setLoading(false);
@@ -131,15 +125,15 @@ export function BillingMethodSetupCard({
     <Surface className="settings-panel settings-billing-method">
       <div className="settings-section-heading">
         <div>
-          <span className="settings-kicker">Facturación Habitta</span>
-          <h2>Método de pago</h2>
+          <span className="settings-kicker">{t('billing.method.kicker')}</span>
+          <h2>{t('billing.method.title')}</h2>
           <p>
-            {ready
-              ? 'Tu método de pago está preparado para la suscripción de Habitta.'
-              : 'Configura el método que Habitta podrá usar después de tu prueba y bajo las condiciones comerciales aceptadas.'}
+            {ready ? t('billing.method.readyDescription') : t('billing.method.pendingDescription')}
           </p>
         </div>
-        <Badge tone={ready ? 'success' : 'warning'}>{ready ? 'Configurado' : 'Pendiente'}</Badge>
+        <Badge tone={ready ? 'success' : 'warning'}>
+          {ready ? t('billing.method.configured') : t('billing.method.pending')}
+        </Badge>
       </div>
 
       <div className="settings-billing-method__security">
@@ -147,25 +141,20 @@ export function BillingMethodSetupCard({
           <PaymentsIcon size={20} />
         </span>
         <div>
-          <strong>
-            {ready ? 'Método protegido por Stripe' : 'Configuración segura alojada por Stripe'}
-          </strong>
-          <p>
-            Habitta guarda únicamente referencias técnicas del proveedor. Los datos completos de tu
-            tarjeta no se almacenan en Habitta.
-          </p>
+          <strong>{ready ? t('billing.method.protected') : t('billing.method.hosted')}</strong>
+          <p>{t('billing.method.security')}</p>
         </div>
       </div>
 
       {ready ? (
         <dl className="settings-account-details settings-billing-method__status">
           <div>
-            <dt>Método de pago</dt>
-            <dd>Listo</dd>
+            <dt>{t('billing.method.title')}</dt>
+            <dd>{t('billing.method.ready')}</dd>
           </div>
           <div>
-            <dt>Cobro automático</dt>
-            <dd>{summary.auto_bill_enabled ? 'Habilitado' : 'Deshabilitado'}</dd>
+            <dt>{t('billing.autoBill')}</dt>
+            <dd>{summary.auto_bill_enabled ? t('billing.enabled') : t('billing.disabled')}</dd>
           </div>
         </dl>
       ) : (
@@ -173,15 +162,13 @@ export function BillingMethodSetupCard({
           <div>
             <strong>
               {!canManageBilling
-                ? 'La gestión de facturación requiere al propietario de la organización'
+                ? t('billing.method.ownerRequiredTitle')
                 : trialing
-                  ? 'Hoy no se realiza ningún cobro'
-                  : 'Este paso no realiza un cargo inmediato'}
+                  ? t('billing.method.noChargeToday')
+                  : t('billing.method.noImmediateCharge')}
             </strong>
             <p>
-              {canManageBilling
-                ? 'Stripe te pedirá el método de pago. Habitta sólo lo considerará listo después de validar el webhook firmado del proveedor.'
-                : 'Puedes consultar el plan y el estado del método de pago, pero sólo el propietario de la organización puede cambiar la forma de pago de Habitta.'}
+              {canManageBilling ? t('billing.method.stripeNote') : t('billing.method.readOnlyNote')}
             </p>
           </div>
           <Button
@@ -190,10 +177,10 @@ export function BillingMethodSetupCard({
             type="button"
           >
             {loading
-              ? 'Abriendo Stripe…'
+              ? t('billing.method.opening')
               : canManageBilling
-                ? 'Configurar método de pago seguro'
-                : 'Requiere propietario'}
+                ? t('billing.method.configure')
+                : t('billing.method.requiresOwner')}
           </Button>
         </div>
       )}

@@ -14,7 +14,7 @@ type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
 };
 
 const busyButtonLabel =
-  /^(Guardando|Creando|Procesando|Aprobando|Enviando|Actualizando|Eliminando|Reversando|Marcando|Previsualizando|Subiendo|Importando|Publicando|Archivando|Cancelando|Reintentando|Cargando)…$/i;
+  /^(Guardando|Creando|Procesando|Aprobando|Enviando|Actualizando|Eliminando|Reversando|Marcando|Previsualizando|Subiendo|Importando|Publicando|Archivando|Cancelando|Reintentando|Cargando|Saving|Creating|Processing|Approving|Sending|Updating|Deleting|Reversing|Marking|Previewing|Uploading|Importing|Publishing|Archiving|Cancelling|Canceling|Retrying|Loading)…$/i;
 
 export function Button({
   className,

@@ -254,59 +254,133 @@ describe('Release C1 journeys', () => {
     expect(document.body.textContent).toContain('Planes configurados');
   });
 
+  // Release E: Settings uses grouped navigation (links with aria-current) instead of tabs.
+  const navItems = () =>
+    [...document.querySelectorAll<HTMLButtonElement>('[data-settings-section]')].map(
+      (item) => item.querySelector('strong')?.textContent,
+    );
+  const navItem = (label: string) =>
+    [...document.querySelectorAll<HTMLButtonElement>('[data-settings-section]')].find(
+      (item) => item.querySelector('strong')?.textContent === label,
+    );
+
   it('Configuración: a resident only sees personal sections and resident events', async () => {
     window.history.replaceState({}, '', '/app/settings');
     await render(settings(['owner']));
-    const tabs = [...document.querySelectorAll('[role="tab"]')].map((item) => item.textContent);
-    expect(tabs).toEqual(['Notificaciones', 'Cuenta y accesos']);
+    expect(navItems()).toEqual(['Mi cuenta', 'Seguridad', 'Notificaciones']);
+    expect(document.body.textContent).toContain('Cuenta personal');
+    expect(document.body.textContent).not.toContain('Administración del condominio');
+    expect(navItem('Mi cuenta')?.getAttribute('aria-current')).toBe('page');
+    expect(document.body.textContent).toContain('Propietario');
+    expect(document.body.textContent).toContain('Desde tu cuenta no se pueden ampliar permisos');
+
+    await click(navItem('Notificaciones'));
+    expect(window.location.search).toBe('?tab=notificaciones');
     expect(document.body.textContent).not.toContain('Automatización de recordatorios');
     expect(document.body.textContent).not.toContain('Pago enviado');
     expect(document.body.textContent).toContain('Pago aprobado');
     // The admin-only rules endpoint is never called for a resident.
     expect(requests.some((request) => request.includes('/notification-settings'))).toBe(false);
-
-    await click(tab('Cuenta y accesos'));
-    expect(window.location.search).toBe('?tab=cuenta');
-    expect(document.body.textContent).toContain('Propietario');
-    expect(document.body.textContent).toContain('Desde aquí no se pueden ampliar permisos');
   });
 
   it('Configuración: a resident cannot open an admin section through the URL', async () => {
-    window.history.replaceState({}, '', '/app/settings?tab=seguridad');
-    await render(settings(['tenant']));
-    expect(tab('Notificaciones')?.getAttribute('aria-selected')).toBe('true');
-    expect(document.body.textContent).not.toContain('Seguridad');
-    expect(document.body.textContent).not.toContain('Pago aprobado');
+    for (const blocked of ['usuarios', 'cobros', 'plan', 'respaldo', 'condominio', 'soporte']) {
+      window.history.replaceState({}, '', `/app/settings?tab=${blocked}`);
+      await render(settings(['tenant']));
+      expect(navItem('Mi cuenta')?.getAttribute('aria-current'), blocked).toBe('page');
+      expect(document.body.textContent, blocked).not.toContain('Usuarios y accesos');
+      expect(document.body.textContent, blocked).not.toContain('Métodos de cobro');
+      expect(document.body.textContent, blocked).not.toContain('Plan y facturación');
+      await unmount();
+    }
+    expect(requests.some((request) => request.includes('/payment-methods'))).toBe(false);
+    expect(requests.some((request) => request.includes('/team'))).toBe(false);
   });
 
-  it('tab bars follow the keyboard pattern: one tab stop, arrows move and select', async () => {
+  it('settings navigation follows the keyboard: arrows, Home and End move between sections', async () => {
     window.history.replaceState({}, '', '/app/settings');
     await render(settings(['owner']));
-    const first = tab('Notificaciones')!;
-    expect(first.tabIndex).toBe(0);
-    expect(tab('Cuenta y accesos')!.tabIndex).toBe(-1);
+    const first = navItem('Mi cuenta')!;
     first.focus();
     await act(async () => {
-      first.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+      first.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
     });
-    await settle();
-    expect(tab('Cuenta y accesos')?.getAttribute('aria-selected')).toBe('true');
-    expect(document.activeElement).toBe(tab('Cuenta y accesos'));
-    expect(window.location.search).toBe('?tab=cuenta');
+    expect(document.activeElement).toBe(navItem('Seguridad'));
+    await act(async () => {
+      document.activeElement!.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'End', bubbles: true }),
+      );
+    });
+    expect(document.activeElement).toBe(navItem('Notificaciones'));
+    await act(async () => {
+      document.activeElement!.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }),
+      );
+    });
+    expect(document.activeElement).toBe(navItem('Mi cuenta'));
+    await click(navItem('Seguridad'));
+    expect(window.location.search).toBe('?tab=seguridad');
+    expect(navItem('Seguridad')?.getAttribute('aria-current')).toBe('page');
   });
 
-  it('Configuración: the administrator keeps every section', async () => {
+  it('Configuración: the administrator keeps every section, grouped', async () => {
     window.history.replaceState({}, '', '/app/settings');
     await render(settings(['condominium_admin']));
-    const tabs = [...document.querySelectorAll('[role="tab"]')].map((item) => item.textContent);
-    expect(tabs).toEqual([
-      'Notificaciones',
-      'Cuenta y accesos',
-      'Perfil del condominio',
-      'Plan y cobros',
-      'Respaldo y exportación de datos',
+    expect(navItems()).toEqual([
+      'Mi cuenta',
       'Seguridad',
+      'Notificaciones',
+      'Perfil del condominio',
+      'Usuarios y accesos',
+      'Métodos de cobro',
+      'Respaldo y exportación de datos',
+      'Plan y facturación',
+      'Ayuda y soporte',
     ]);
+    for (const group of [
+      'Cuenta personal',
+      'Administración del condominio',
+      'Servicios de Habitta',
+    ]) {
+      expect(document.body.textContent).toContain(group);
+    }
+    await click(navItem('Notificaciones'));
     expect(document.body.textContent).toContain('Pago enviado');
+  });
+
+  it('Configuración: links written before Release E land on their new section', async () => {
+    window.history.replaceState({}, '', '/app/settings?tab=facturacion');
+    await render(settings(['condominium_admin']));
+    expect(window.location.search).toBe('?tab=plan');
+    expect(navItem('Plan y facturación')?.getAttribute('aria-current')).toBe('page');
+    await unmount();
+
+    window.history.replaceState({}, '', '/app/settings?tab=facturacion&providerReturn=1');
+    await render(settings(['condominium_admin']));
+    expect(new URLSearchParams(window.location.search).get('tab')).toBe('cobros');
+    expect(navItem('Métodos de cobro')?.getAttribute('aria-current')).toBe('page');
+    await unmount();
+
+    // The exact URL the Worker gives Stripe (stripeOnboardingSettingsPath): it stays on
+    // `facturacion` so a rolled-back Web App also opens the provider panel. Here it lands on
+    // Métodos de cobro and keeps the flags the panel reads to re-sync the account.
+    window.history.replaceState(
+      {},
+      '',
+      '/app/settings?tab=facturacion&providerRefresh=1&condominium=22222222-2222-4222-8222-222222222222',
+    );
+    await render(settings(['condominium_admin']));
+    const params = new URLSearchParams(window.location.search);
+    expect(params.get('tab')).toBe('cobros');
+    expect(params.get('providerRefresh')).toBe('1');
+    expect(params.get('condominium')).toBe('22222222-2222-4222-8222-222222222222');
+    expect(navItem('Métodos de cobro')?.getAttribute('aria-current')).toBe('page');
+    await unmount();
+
+    window.history.replaceState({}, '', '/app/settings?tab=condominio#soporte');
+    await render(settings(['condominium_admin']));
+    expect(window.location.search).toBe('?tab=soporte');
+    expect(window.location.hash).toBe('');
+    expect(navItem('Ayuda y soporte')?.getAttribute('aria-current')).toBe('page');
   });
 });

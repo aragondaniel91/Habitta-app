@@ -202,6 +202,27 @@ const integrations = {
   legalAcceptanceMode: 'off',
 };
 
+const providerCatalog = [
+  {
+    provider_key: 'mercado_pago',
+    country_code: 'MX',
+    display_name: 'Mercado Pago',
+    capabilities: ['card', 'wallet', 'bank_transfer'],
+    lifecycle_status: 'pending',
+    source_url: 'https://www.mercadopago.com/',
+    reviewed_at: '2026-10-14',
+  },
+  {
+    provider_key: 'stripe_connect',
+    country_code: 'US',
+    display_name: 'Stripe Connect',
+    capabilities: ['card', 'ach'],
+    lifecycle_status: 'pending',
+    source_url: 'https://stripe.com/connect',
+    reviewed_at: '2026-10-14',
+  },
+];
+
 const calls: string[] = [];
 const bodies: Record<string, unknown> = {};
 let workerDown = false;
@@ -249,6 +270,8 @@ beforeEach(() => {
         );
       if (String(url).endsWith('/v1/platform/integrations'))
         return new Response(JSON.stringify(integrations));
+      if (String(url).includes('/rest/v1/collection_provider_catalog'))
+        return new Response(JSON.stringify(providerCatalog));
       return new Response(JSON.stringify(responses[name] ?? []), { status: 200 });
     }),
   );
@@ -284,6 +307,7 @@ describe('Super Admin console V2', () => {
       '/communications.html',
       '/health.html',
       '/backups.html',
+      '/payment-integrations.html',
       '/settings.html',
     ]);
     expect(links.every((a) => a.querySelector('svg'))).toBe(true);
@@ -347,6 +371,35 @@ describe('Super Admin console V2', () => {
     workerDown = true;
     await loadPage('health.js');
     expect(text()).toContain('El Worker no respondió en https://api.test');
+  });
+
+  it('payment integrations: read-only catalog, pending status and no credential fields', async () => {
+    for (const key of Object.keys(bodies)) delete bodies[key];
+    await loadPage('payment-integrations.js');
+    expect(calls.some((call) => call.includes('/rest/v1/collection_provider_catalog'))).toBe(true);
+    expect(calls).toContain('https://api.test/v1/platform/integrations');
+    expect(text()).toContain('Integraciones de pago');
+    expect(text()).toContain('Mercado Pago');
+    expect(text()).toContain('Stripe Connect');
+    expect(text()).toContain('Pendiente de integración');
+    expect(text()).toContain('Modo de prueba');
+    expect(text()).toContain('autorización expresa del fundador');
+    // Nothing to activate and nowhere to type a key.
+    expect(document.querySelector('input[type="password"]')).toBeNull();
+    expect(document.querySelector('#page-content input:not([type="hidden"])')).toBeNull();
+    expect(
+      [...document.querySelectorAll('#page-content button')].map((button) => button.textContent),
+    ).not.toContain('Activar');
+    // No RPC (and so no write) is sent by this page.
+    expect(Object.keys(bodies)).toEqual([]);
+    expect(document.querySelector('.state-block--error')).toBeNull();
+  });
+
+  it('payment integrations: the catalog still renders when the Worker does not answer', async () => {
+    workerDown = true;
+    await loadPage('payment-integrations.js');
+    expect(text()).toContain('Mercado Pago');
+    expect(text()).toContain('El Worker no devolvió su configuración.');
   });
 
   it('support: customer requests and website demos are separate tabs', async () => {

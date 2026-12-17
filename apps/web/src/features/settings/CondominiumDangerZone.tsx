@@ -9,6 +9,7 @@ import {
   retryCondominiumStorageCleanup,
 } from './condominium-deletion';
 import type { CondominiumDeletionCapability } from './condominium-deletion';
+import { usePanelI18n } from './panels-i18n';
 import './danger-zone.css';
 
 type Props = {
@@ -26,6 +27,7 @@ export function CondominiumDangerZone({ condominiumId, condominiumName, session 
   const [error, setError] = useState('');
   const [databaseDeleted, setDatabaseDeleted] = useState(false);
   const [cleanupPending, setCleanupPending] = useState(false);
+  const { t, requestError } = usePanelI18n();
 
   useEffect(() => {
     let cancelled = false;
@@ -77,11 +79,9 @@ export function CondominiumDangerZone({ condominiumId, condominiumName, session 
         }
       }
       window.location.assign('/app');
-    } catch (requestError) {
+    } catch (failure) {
       setShowFinalConfirmation(false);
-      setError(
-        requestError instanceof Error ? requestError.message : 'No se pudo eliminar la residencia.',
-      );
+      setError(requestError(failure, 'danger.error'));
     } finally {
       setDeleting(false);
     }
@@ -92,14 +92,11 @@ export function CondominiumDangerZone({ condominiumId, condominiumName, session 
       <Surface className="settings-panel danger-zone">
         <div className="settings-section-heading danger-zone__heading">
           <div>
-            <span className="settings-kicker">Zona de peligro</span>
-            <h2>Eliminar residencia</h2>
-            <p>
-              Borra este condominio y sus datos para comenzar de cero. Tu correo, sesión y cuenta de
-              Habitta no se eliminan.
-            </p>
+            <span className="settings-kicker">{t('danger.kicker')}</span>
+            <h2>{t('danger.title')}</h2>
+            <p>{t('danger.description')}</p>
           </div>
-          <Badge tone="warning">Irreversible</Badge>
+          <Badge tone="warning">{t('danger.irreversible')}</Badge>
         </div>
 
         <div className="danger-zone__warning">
@@ -107,36 +104,29 @@ export function CondominiumDangerZone({ condominiumId, condominiumName, session 
             <SettingsIcon size={20} />
           </span>
           <div>
-            <strong>Se eliminará todo lo que pertenece a {condominiumName}</strong>
-            <p>
-              Unidades, personas, cuotas, pagos, recibos, tesorería, gastos, presupuestos,
-              mantenimiento, documentos, solicitudes, anuncios, votaciones, auditoría y archivos
-              privados asociados a esta residencia.
-            </p>
+            <strong>{t('danger.scopeTitle', { name: condominiumName })}</strong>
+            <p>{t('danger.scope')}</p>
           </div>
           {capability?.canDelete && !armed ? (
             <div className="danger-zone__warning-action">
               <Button onClick={() => setArmed(true)} size="sm" variant="danger">
-                Quiero eliminar esta residencia
+                {t('danger.arm')}
               </Button>
             </div>
           ) : null}
         </div>
 
-        {!capability ? <p className="danger-zone__muted">Verificando autorización…</p> : null}
+        {!capability ? <p className="danger-zone__muted">{t('danger.checking')}</p> : null}
 
         {capability && !capability.canDelete ? (
-          <p className="danger-zone__muted">
-            Solo el propietario de la organización puede eliminar una residencia completa. Los
-            administradores del condominio no tienen este permiso.
-          </p>
+          <p className="danger-zone__muted">{t('danger.ownerOnly')}</p>
         ) : null}
 
         {capability?.canDelete && armed && !databaseDeleted ? (
           <div className="danger-zone__confirm">
             <Field
-              hint="La frase debe coincidir exactamente. Esto evita eliminaciones accidentales."
-              label={`Escribe: ${expected}`}
+              hint={t('danger.phraseHint')}
+              label={t('danger.phraseLabel', { phrase: expected })}
             >
               <input
                 autoComplete="off"
@@ -157,7 +147,7 @@ export function CondominiumDangerZone({ condominiumId, condominiumName, session 
                 size="sm"
                 variant="secondary"
               >
-                Cancelar
+                {t('shared.cancel')}
               </Button>
               <Button
                 disabled={!confirmationMatches || deleting}
@@ -165,7 +155,7 @@ export function CondominiumDangerZone({ condominiumId, condominiumName, session 
                 size="sm"
                 variant="danger"
               >
-                Revisar eliminación
+                {t('danger.review')}
               </Button>
             </div>
           </div>
@@ -179,13 +169,10 @@ export function CondominiumDangerZone({ condominiumId, condominiumName, session 
 
         {databaseDeleted && cleanupPending ? (
           <div className="danger-zone__cleanup" role="status">
-            <strong>La residencia ya fue eliminada.</strong>
-            <p>
-              Quedó pendiente una limpieza técnica de archivos privados. Puedes continuar y crear la
-              residencia de nuevo; el registro de limpieza quedó retenido para reintento seguro.
-            </p>
+            <strong>{t('danger.deletedTitle')}</strong>
+            <p>{t('danger.deletedCleanup')}</p>
             <Button onClick={() => window.location.assign('/app')} size="sm">
-              Continuar y empezar de cero
+              {t('danger.continue')}
             </Button>
           </div>
         ) : null}
@@ -194,18 +181,16 @@ export function CondominiumDangerZone({ condominiumId, condominiumName, session 
       {showFinalConfirmation ? (
         <ConfirmDialog
           busy={deleting}
-          busyLabel="Eliminando residencia…"
-          confirmLabel="Sí, eliminar residencia"
-          description={`Vas a eliminar permanentemente ${condominiumName} y todos los datos que pertenecen a esta residencia. Tu cuenta de Habitta y tu acceso se conservarán.`}
+          busyLabel={t('danger.deleting')}
+          cancelLabel={t('shared.cancel')}
+          confirmLabel={t('danger.confirm')}
+          description={t('danger.confirmDescription', { name: condominiumName })}
           destructive
           onCancel={() => setShowFinalConfirmation(false)}
           onConfirm={() => void removeResidence()}
-          title="Eliminar residencia permanentemente"
+          title={t('danger.confirmTitle')}
         >
-          <p>
-            Ya verificaste la frase de seguridad. Habitta eliminará los datos del condominio y luego
-            limpiará sus archivos privados antes de devolverte al onboarding.
-          </p>
+          <p>{t('danger.confirmBody')}</p>
         </ConfirmDialog>
       ) : null}
     </>

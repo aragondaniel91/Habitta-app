@@ -8,6 +8,7 @@ import { useCondominiumRoles } from '../../lib/roles';
 import { BillingMethodSetupCard } from './BillingMethodSetupCard';
 import { CommercialSummaryCard } from './CommercialSummaryCard';
 import { getBillingManagementCapability } from './billing-capability';
+import { usePanelI18n } from './panels-i18n';
 import './condominium-billing-panel.css';
 
 type Props = {
@@ -23,6 +24,7 @@ export function CondominiumBillingPanel({ condominiumId, condominiumName, sessio
   const [canManageBilling, setCanManageBilling] = useState(false);
   const [loading, setLoading] = useState(canViewCommercial);
   const [error, setError] = useState('');
+  const { t } = usePanelI18n();
 
   const refreshCommercialSummary = useCallback(async () => {
     const value = await loadCommercialSummary(condominiumId);
@@ -49,7 +51,7 @@ export function CondominiumBillingPanel({ condominiumId, condominiumName, sessio
       if (cancelled) return;
       if (summaryResult.status === 'rejected') {
         setSummary(null);
-        setError('No pudimos cargar la suscripción de Habitta en este momento.');
+        setError(t('billing.loadError'));
       }
       if (capabilityResult.status === 'fulfilled') {
         setCanManageBilling(capabilityResult.value.canManageBilling);
@@ -62,7 +64,7 @@ export function CondominiumBillingPanel({ condominiumId, condominiumName, sessio
     return () => {
       cancelled = true;
     };
-  }, [canViewCommercial, condominiumId, refreshCommercialSummary, session]);
+  }, [canViewCommercial, condominiumId, refreshCommercialSummary, session, t]);
 
   if (!canViewCommercial) return null;
 
@@ -74,15 +76,12 @@ export function CondominiumBillingPanel({ condominiumId, condominiumName, sessio
     >
       <div className="settings-commercial-section__header">
         <div>
-          <span className="settings-kicker">Plan y facturación</span>
-          <h2 id="settings-billing-title">Suscripción de Habitta</h2>
-          <p>
-            Consulta el plan contratado por {condominiumName}, su próximo cobro y el método
-            utilizado para pagar Habitta.
-          </p>
+          <span className="settings-kicker">{t('billing.kicker')}</span>
+          <h2 id="settings-billing-title">{t('billing.title')}</h2>
+          <p>{t('billing.description', { condominium: condominiumName })}</p>
         </div>
         <Badge tone={canManageBilling ? 'success' : 'neutral'}>
-          {canManageBilling ? 'Administrable' : 'Solo lectura'}
+          {canManageBilling ? t('billing.manageable') : t('billing.readOnly')}
         </Badge>
       </div>
 
@@ -91,17 +90,14 @@ export function CondominiumBillingPanel({ condominiumId, condominiumName, sessio
           <PaymentsIcon size={18} />
         </span>
         <div>
-          <strong>Facturación de Habitta</strong>
-          <span>
-            Esta sección corresponde únicamente a la suscripción de la plataforma. No modifica
-            cuotas, pagos, cuentas bancarias ni movimientos financieros del condominio.
-          </span>
+          <strong>{t('billing.scopeTitle')}</strong>
+          <span>{t('billing.scope')}</span>
         </div>
       </div>
 
       {loading ? (
         <Surface className="settings-panel settings-commercial-section__loading">
-          Cargando plan y facturación…
+          {t('billing.loading')}
         </Surface>
       ) : null}
 

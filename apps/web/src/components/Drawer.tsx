@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Button } from './ui';
+import { useUiChrome } from './ui-language';
 
 const FOCUSABLE =
   'a[href],button:not([disabled]),textarea:not([disabled]),input:not([disabled]),select:not([disabled]),[tabindex]:not([tabindex="-1"])';
@@ -161,6 +162,7 @@ export function Drawer({
   centered = true,
 }: Props) {
   const panel = useRef<HTMLElement>(null);
+  const chrome = useUiChrome();
   const [descendantBusy, setDescendantBusy] = useState(false);
   const workspace = presentation === 'workspace';
   const effectiveCloseDisabled = closeDisabled || descendantBusy;
@@ -195,7 +197,7 @@ export function Drawer({
       role="presentation"
     >
       <button
-        aria-label="Cerrar panel"
+        aria-label={chrome('closePanel')}
         className={[
           `${prefix}-drawer-backdrop`,
           workspace ? 'ux-drawer-backdrop' : '',
@@ -237,7 +239,7 @@ export function Drawer({
           <div className="drawer-header-actions">
             {headerActions}
             <Button
-              aria-label="Cerrar"
+              aria-label={chrome('close')}
               disabled={effectiveCloseDisabled}
               onClick={onClose}
               size="sm"

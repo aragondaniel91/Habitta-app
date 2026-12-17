@@ -2,6 +2,10 @@ import { readFile } from 'node:fs/promises';
 import { describe, expect, it } from 'vitest';
 
 const read = (relative: string) => readFile(new URL(relative, import.meta.url), 'utf8');
+// Release E: the card's copy lives in the Settings panels dictionary (ES/EN).
+const readCard = async () =>
+  (await read('./features/settings/CommercialSummaryCard.tsx')) +
+  (await read('./features/settings/panels-i18n.ts'));
 
 describe('HAB-435 commercial checkout contract', () => {
   it('uses customer-scoped preview and consent RPCs without exposing Platform Admin promotion writes', async () => {
@@ -14,7 +18,7 @@ describe('HAB-435 commercial checkout contract', () => {
   });
 
   it('shows the entire price timeline before consent', async () => {
-    const card = await read('./features/settings/CommercialSummaryCard.tsx');
+    const card = await readCard();
 
     expect(card).toContain('Precio de lista');
     expect(card).toContain('Precio contratado');
@@ -29,7 +33,7 @@ describe('HAB-435 commercial checkout contract', () => {
   });
 
   it('keeps promotion entry as server-side preview until explicit consent', async () => {
-    const card = await read('./features/settings/CommercialSummaryCard.tsx');
+    const card = await readCard();
 
     expect(card).toContain('Código promocional (opcional)');
     expect(card).toContain('Aplicar código');
@@ -41,7 +45,7 @@ describe('HAB-435 commercial checkout contract', () => {
   });
 
   it('requires a separate affirmative consent action and states the no-charge boundary', async () => {
-    const card = await read('./features/settings/CommercialSummaryCard.tsx');
+    const card = await readCard();
 
     expect(card).toContain('type="checkbox"');
     expect(card).toContain('consentAccepted');
@@ -53,12 +57,7 @@ describe('HAB-435 commercial checkout contract', () => {
   });
 
   it('keeps resident finance and automatic billing outside this slice', async () => {
-    const sources = (
-      await Promise.all([
-        read('./lib/commercial.ts'),
-        read('./features/settings/CommercialSummaryCard.tsx'),
-      ])
-    ).join('\n');
+    const sources = (await Promise.all([read('./lib/commercial.ts'), readCard()])).join('\n');
 
     expect(sources).not.toMatch(
       /\.from\(['"](?:payments|receivable_items|ledger_entries|treasury)/i,
@@ -68,7 +67,7 @@ describe('HAB-435 commercial checkout contract', () => {
   });
 
   it('adds a responsive review surface without creating a parallel checkout page', async () => {
-    const card = await read('./features/settings/CommercialSummaryCard.tsx');
+    const card = await readCard();
     const styles = await read('./features/settings/commercial-checkout.css');
 
     expect(card).toContain('settings-commercial-checkout');

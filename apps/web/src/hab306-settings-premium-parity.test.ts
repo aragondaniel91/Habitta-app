@@ -3,11 +3,18 @@ import { describe, expect, it } from 'vitest';
 import { MODULE_HELP } from './features/help/module-help';
 
 const page = readFileSync(new URL('./pages/SettingsPage.tsx', import.meta.url), 'utf8');
-const styles = readFileSync(new URL('./settings.css', import.meta.url), 'utf8');
-const dangerZone = readFileSync(
-  new URL('./features/settings/CondominiumDangerZone.tsx', import.meta.url),
+// Release E: the notification controls live in their own section component and their copy in the
+// bilingual dictionary; the guarantees below follow them there.
+const notifications = readFileSync(
+  new URL('./features/settings/NotificationsSection.tsx', import.meta.url),
   'utf8',
 );
+const copy = readFileSync(new URL('./features/settings/i18n.ts', import.meta.url), 'utf8');
+const styles = readFileSync(new URL('./settings.css', import.meta.url), 'utf8');
+// Release E: the screen's copy lives in the Settings panels dictionary (ES/EN).
+const dangerZone =
+  readFileSync(new URL('./features/settings/CondominiumDangerZone.tsx', import.meta.url), 'utf8') +
+  readFileSync(new URL('./features/settings/panels-i18n.ts', import.meta.url), 'utf8');
 const matrix = readFileSync(
   new URL('../../../docs/frontend/form-parity-matrix.md', import.meta.url),
   'utf8',
@@ -16,22 +23,29 @@ const matrix = readFileSync(
 describe('HAB-306 premium Settings parity', () => {
   it('uses the shared header and keeps global versus personal notification scope explicit', () => {
     expect(page).toContain('<PageHeader');
-    expect(page).toContain('Automatización de recordatorios');
-    expect(page).toContain('Canales por evento');
-    expect(page).toContain("data.settingsAvailable ? 'Administrable' : 'Solo lectura'");
-    expect(page).toContain('Configuración global restringida');
+    expect(copy).toContain("'Automatización de recordatorios'");
+    expect(copy).toContain("'Canales por evento'");
+    expect(copy).toContain("'Administrable'");
+    expect(copy).toContain("'Solo lectura'");
+    expect(copy).toContain("'Configuración global restringida'");
+    expect(notifications).toContain('data.settingsAvailable');
+    expect(notifications).toContain("t('notifications.rules.manageable')");
+    expect(notifications).toContain("t('notifications.rules.readOnly')");
+    expect(notifications).toContain("t('notifications.rules.restricted.title')");
     expect(styles).not.toContain('.settings-overview');
   });
 
   it('keeps notification persistence and switch semantics intact', () => {
-    expect(page).toContain('saveNotificationSettings(session, condominiumId, settingsToSave)');
-    expect(page).toContain('savePreference(session, condominiumId, preference)');
-    expect(page).toContain('hasNotificationSettingsChanges');
-    expect(page).toContain('saveVersion !== latestRequest.current');
-    expect(page).toContain('role="switch"');
-    expect(page).toContain('aria-checked={checked}');
-    expect(page).toContain('aria-checked={preference.in_app_enabled}');
-    expect(page).toContain('aria-checked={preference.email_enabled}');
+    expect(notifications).toContain(
+      'saveNotificationSettings(session, condominiumId, settingsToSave)',
+    );
+    expect(notifications).toContain('savePreference(session, condominiumId, preference)');
+    expect(notifications).toContain('hasNotificationSettingsChanges');
+    expect(notifications).toContain('saveVersion !== latestRequest.current');
+    expect(notifications).toContain('role="switch"');
+    expect(notifications).toContain('aria-checked={checked}');
+    expect(notifications).toContain('aria-checked={preference.in_app_enabled}');
+    expect(notifications).toContain('aria-checked={preference.email_enabled}');
   });
 
   it('provides intentional 44/48px targets and 4 to 2 to 1 responsive behavior', () => {
@@ -47,7 +61,7 @@ describe('HAB-306 premium Settings parity', () => {
   });
 
   it('keeps the reminder controls and timezone metric legible at narrow widths', () => {
-    expect(page).toContain('settings-metric--timezone');
+    expect(notifications).toContain('settings-metric--timezone');
     expect(styles).toContain('.settings-rule-grid .field');
     expect(styles).toContain('grid-template-rows: auto 48px minmax(1.17rem, auto)');
     expect(styles).toContain('.settings-metric--timezone > strong');

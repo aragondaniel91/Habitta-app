@@ -2,7 +2,10 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { MODULE_HELP } from './features/help/module-help';
 
-const page = readFileSync(new URL('./pages/TeamAccessPage.tsx', import.meta.url), 'utf8');
+// Release E: the screen's copy lives in the Settings panels dictionary (ES/EN).
+const page =
+  readFileSync(new URL('./pages/TeamAccessPage.tsx', import.meta.url), 'utf8') +
+  readFileSync(new URL('./features/settings/panels-i18n.ts', import.meta.url), 'utf8');
 const styles = readFileSync(new URL('./team-access.css', import.meta.url), 'utf8');
 const api = readFileSync(new URL('./lib/teamAccess.ts', import.meta.url), 'utf8');
 const matrix = readFileSync(

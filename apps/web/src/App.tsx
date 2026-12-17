@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { AdminInvitationExperience } from './components/AdminInvitationExperience';
 import { AdminOnboardingWizard } from './components/AdminOnboardingWizard';
@@ -273,17 +273,25 @@ function HabittaApp() {
     }
   }, []);
 
+  // The workspace belongs to the signed-in person, not to a token. Supabase hands over a new
+  // session object for the same person on USER_UPDATED (Mi cuenta saving name and language) and on
+  // every TOKEN_REFRESHED; reloading then swapped the open page for the loading screen and lost what
+  // it was showing, such as the "saved" confirmation. Reload only when the person changes.
+  const sessionUserId = session?.user.id ?? null;
+  const latestSession = useRef(session);
+  latestSession.current = session;
   useEffect(() => {
-    if (session && !passwordRecoveryMode && !adminInvitationToken) {
+    const activeSession = latestSession.current;
+    if (sessionUserId && activeSession && !passwordRecoveryMode && !adminInvitationToken) {
       const route = getRouteFromPath(window.location.pathname);
       const requested =
         route.key === 'units' || route.key === 'people'
           ? directoryRequestedCondominium(window.location.search)
           : null;
       // The loader honors this hint only when the user belongs to that condo.
-      void loadWorkspace(session, requested ?? '');
+      void loadWorkspace(activeSession, requested ?? '');
     }
-  }, [session, passwordRecoveryMode, adminInvitationToken, loadWorkspace]);
+  }, [sessionUserId, passwordRecoveryMode, adminInvitationToken, loadWorkspace]);
 
   useEffect(() => {
     const onPopState = () => {
@@ -351,6 +359,20 @@ function HabittaApp() {
     session,
     workspaceLoading,
   ]);
+
+  // Release E: for the condominium's administration, Team lives in Configuración → Usuarios y
+  // accesos. Old links keep working by landing there. The organization owner without a role in the
+  // condominium (HAB-629) keeps /app/team, the only module its ownership opens.
+  useEffect(() => {
+    if (!session || workspaceLoading || !selectedCondominiumId || currentRoute.key !== 'team')
+      return;
+    const activeRoles = rolesForCondominium(memberships, selectedCondominiumId);
+    if (!activeRoles.includes('condominium_admin')) return;
+    const settingsRoute = APP_ROUTES.find((route) => route.key === 'settings');
+    if (!settingsRoute) return;
+    window.history.replaceState(window.history.state, '', `${settingsRoute.path}?tab=usuarios`);
+    setCurrentRoute(settingsRoute);
+  }, [currentRoute, memberships, selectedCondominiumId, session, workspaceLoading]);
 
   const completePasswordRecovery = () => {
     setPasswordRecoveryMode(false);
@@ -438,6 +460,11 @@ function HabittaApp() {
   );
   const residentOnly = roles.length > 0 && roles.every((role) => RESIDENT_ROLES.includes(role));
   const visibleRoutes = allowedRoutes(APP_ROUTES, roles, organizationOwner);
+  // Release E: the administration reaches Team from Configuración, so the menu does not list it
+  // twice. The route itself stays (it redirects there) for links written before.
+  const shellRoutes = roles.includes('condominium_admin')
+    ? visibleRoutes.filter((route) => route.key !== 'team')
+    : visibleRoutes;
   // A deep link to a module this role cannot open lands on the first one it can, so the interface
   // never renders a module the API is going to refuse. The effect above also normalizes the URL.
   const safeFallback =
@@ -734,6 +761,10 @@ function HabittaApp() {
       <SettingsPage
         condominiumId={selectedCondominiumId}
         condominiumName={condominiumName}
+        onOpenModule={(module, search) => {
+          const route = visibleRoutes.find((candidate) => candidate.key === module);
+          if (route) navigateWithFilters(route, search ?? '');
+        }}
         session={session}
       />
     );
@@ -767,7 +798,7 @@ function HabittaApp() {
         organizations={organizations}
         selectedCondominiumId={selectedCondominiumId}
         session={session}
-        visibleRoutes={visibleRoutes}
+        visibleRoutes={shellRoutes}
       >
         {/* Each module is its own chunk, so the shell stays on screen while one arrives. A
             condominium switch must remount that module so local rows, drawers, filters and cursors

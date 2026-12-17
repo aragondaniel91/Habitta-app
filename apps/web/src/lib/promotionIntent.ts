@@ -64,18 +64,42 @@ export function clearPromotionIntent(storage: StorageLike | null) {
   }
 }
 
-const PROMOTION_ERRORS: Array<[string, string]> = [
-  ['promotion code does not apply to this plan', 'Este código promocional no aplica a tu plan.'],
+const PROMOTION_ERRORS: Array<[string, string, string]> = [
+  [
+    'promotion code does not apply to this plan',
+    'Este código promocional no aplica a tu plan.',
+    'This promotional code does not apply to your plan.',
+  ],
   [
     'promotion code does not apply to this billing period',
     'Este código promocional no aplica a tu periodo de facturación.',
+    'This promotional code does not apply to your billing period.',
   ],
-  ['promotion code is invalid', 'El código promocional no existe.'],
-  ['promotion code is not active', 'El código promocional no está vigente.'],
-  ['promotion redemption limit reached', 'El código promocional ya alcanzó su límite de usos.'],
+  [
+    'promotion code is invalid',
+    'El código promocional no existe.',
+    'That promotional code does not exist.',
+  ],
+  [
+    'promotion code is not active',
+    'El código promocional no está vigente.',
+    'The promotional code is not currently valid.',
+  ],
+  [
+    'promotion redemption limit reached',
+    'El código promocional ya alcanzó su límite de usos.',
+    'The promotional code has reached its usage limit.',
+  ],
 ];
 
-/** Spanish wording for the promotion refusals Postgres raises at checkout. */
-export function promotionErrorMessage(message: string) {
-  return PROMOTION_ERRORS.find(([source]) => message.includes(source))?.[1] ?? message;
+/** Wording for the promotion refusals Postgres raises at checkout; other messages pass through. */
+export function promotionErrorMessage(message: string, language: 'es' | 'en' = 'es') {
+  const match = PROMOTION_ERRORS.find(([source]) => message.includes(source));
+  if (!match) return message;
+  return language === 'en' ? match[2] : match[1];
+}
+
+/** Whether a checkout message is one of the known promotion refusals. */
+export function isPromotionError(message: string) {
+  return PROMOTION_ERRORS.some(([source]) => message.includes(source));
 }

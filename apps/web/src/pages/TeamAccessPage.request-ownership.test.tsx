@@ -8,12 +8,14 @@ const { loadTeamAccess, revokeAdminInvitation } = vi.hoisted(() => ({
   revokeAdminInvitation: vi.fn(),
 }));
 
-vi.mock('../lib/teamAccess', () => ({
-  ADMINISTRATIVE_ROLE_OPTIONS: [
+vi.mock('../lib/teamAccess', async (importOriginal) => ({
+  // Release E: error codes and the ES/EN copy come from the real module.
+  ...(await importOriginal<typeof import('../lib/teamAccess')>()),
+  administrativeRoleOptions: () => [
     {
       value: 'assistant',
       label: 'Asistente administrativo',
-      description: 'GestiÃ³n operativa de residentes, unidades y comunicaciones.',
+      description: 'Gestión operativa de residentes, unidades y comunicaciones.',
     },
   ],
   administrativeRoleLabel: (role: string) => role,

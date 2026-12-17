@@ -4,8 +4,10 @@ import { fileURLToPath } from 'node:url';
 
 const read = (path: string) => readFileSync(fileURLToPath(new URL(path, import.meta.url)), 'utf8');
 const billingClient = read('./lib/billing.ts');
-const card = read('./features/settings/BillingMethodSetupCard.tsx');
-const billingPanel = read('./features/settings/CondominiumBillingPanel.tsx');
+// Release E: the copy of both surfaces lives in the Settings panels dictionary (ES/EN).
+const panelCopy = read('./features/settings/panels-i18n.ts');
+const card = read('./features/settings/BillingMethodSetupCard.tsx') + panelCopy;
+const billingPanel = read('./features/settings/CondominiumBillingPanel.tsx') + panelCopy;
 const dangerZone = read('./features/settings/CondominiumDangerZone.tsx');
 const billingStyles = read('./features/settings/billing-method-setup.css');
 

@@ -315,7 +315,7 @@ export function AppShell({
                 className="button topbar-support-link"
                 data-size="sm"
                 data-variant="secondary"
-                href="/app/settings?tab=condominio#soporte"
+                href="/app/settings?tab=soporte"
                 title="Soporte de Habitta: crea una solicitud o revisa tus tickets"
               >
                 Soporte

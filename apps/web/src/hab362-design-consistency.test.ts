@@ -126,7 +126,8 @@ describe('HAB-362 one design standard across every module', () => {
       'pages/ResidentPaymentsView.tsx',
       'pages/TreasuryPage.tsx',
       'pages/DocumentsPage.tsx',
-      'pages/SettingsPage.tsx',
+      // Release E: Settings is split into sections; the notification section carries its hints.
+      'features/settings/NotificationsSection.tsx',
       // PeoplePanel.tsx (the module this entry used to name) was dead code superseded by
       // PeoplePanelV3.tsx and was removed; the live People module has no hint of its own yet, so
       // there is nothing to require here.

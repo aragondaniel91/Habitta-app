@@ -95,6 +95,15 @@ const relay = async (c: ProviderContext, response: Response) => {
 const appUrl = (c: ProviderContext, path: string) =>
   new URL(path, c.env.APP_BASE_URL || 'https://app.mihabitta.com').toString();
 
+/**
+ * Where Stripe sends the administrator back after onboarding. It stays on `tab=facturacion`, the
+ * tab every Web App version understands: before Release E that tab holds the card provider panel,
+ * and from Release E on `providerReturn` / `providerRefresh` route it to Métodos de cobro. Writing
+ * the new `tab=cobros` here would strand a Web App rolled back on its own on the default section.
+ */
+export const stripeOnboardingSettingsPath = (kind: 'return' | 'refresh', condominiumId: string) =>
+  `/app/settings?tab=facturacion&${kind === 'return' ? 'providerReturn' : 'providerRefresh'}=1&condominium=${encodeURIComponent(condominiumId)}`;
+
 export const syncAccount = (
   env: ConnectBindings,
   environment: string,
@@ -177,14 +186,8 @@ paymentProviderRoutes.post('/:id/payment-providers/stripe/onboarding', async (c)
     }
     const link = await stripe.createAccountLink({
       accountId,
-      refreshUrl: appUrl(
-        c,
-        `/app/settings?tab=facturacion&providerRefresh=1&condominium=${condominiumId}`,
-      ),
-      returnUrl: appUrl(
-        c,
-        `/app/settings?tab=facturacion&providerReturn=1&condominium=${condominiumId}`,
-      ),
+      refreshUrl: appUrl(c, stripeOnboardingSettingsPath('refresh', condominiumId)),
+      returnUrl: appUrl(c, stripeOnboardingSettingsPath('return', condominiumId)),
     });
     return c.json({
       connectionId: connection.id,
