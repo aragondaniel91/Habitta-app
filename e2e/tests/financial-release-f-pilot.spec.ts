@@ -122,7 +122,7 @@ test.describe('Release F: piloto gratuito de punta a punta', () => {
     const operatorEmail = `rf-operator-${run}@example.invalid`;
     const customerEmail = `rf-pilot-${run}@example.invalid`;
     const operatorId = await createUser(operatorEmail);
-    await createUser(customerEmail);
+    const customerId = await createUser(customerEmail);
     const admin = await service('/rest/v1/platform_admins', {
       method: 'POST',
       headers: { Prefer: 'return=minimal' },
@@ -333,6 +333,48 @@ test.describe('Release F: piloto gratuito de punta a punta', () => {
     expect(message(early.body)).toContain('free pilot');
     const firstPaid = await invoice(effective);
     expect(firstPaid.status, JSON.stringify(firstPaid.body)).toBe(200);
+
+    // Organization-level invoices (no condominium) follow the same rule, with nothing written when
+    // refused; a mixed organization still invoices its eligible condominium.
+    const organizationInvoices = async () =>
+      (
+        (await service(`/rest/v1/saas_invoices?organization_id=eq.${organizationId}&select=id`))
+          .body as unknown[]
+      ).length;
+    const beforeRefusal = await organizationInvoices();
+    const organizationEarly = await invoice(dayBefore(effective), null);
+    expect(organizationEarly.status, JSON.stringify(organizationEarly.body)).toBe(400);
+    expect(message(organizationEarly.body)).toContain('invoiced per condominium');
+    expect(await organizationInvoices()).toBe(beforeRefusal);
+
+    const mixed = await service('/rest/v1/condominiums', {
+      method: 'POST',
+      headers: { Prefer: 'return=representation' },
+      body: JSON.stringify({
+        organization_id: organizationId,
+        name: `Comercial Mixto ${run}`,
+        created_by: customerId,
+      }),
+    });
+    expect(mixed.status, JSON.stringify(mixed.body)).toBe(201);
+    const mixedCondominiumId = String((mixed.body as { id: string }[])[0]?.id);
+    const mixedSubscription = await service('/rest/v1/subscriptions', {
+      method: 'POST',
+      headers: { Prefer: 'return=minimal' },
+      body: JSON.stringify({
+        condominium_id: mixedCondominiumId,
+        status: 'active',
+        commercial_status: 'confirmed',
+      }),
+    });
+    expect(mixedSubscription.status, JSON.stringify(mixedSubscription.body)).toBe(201);
+    const mixedInvoice = await invoice(today, mixedCondominiumId);
+    expect(mixedInvoice.status, JSON.stringify(mixedInvoice.body)).toBe(200);
+    const organizationFromEffective = await invoice(effective, null);
+    expect(organizationFromEffective.status, JSON.stringify(organizationFromEffective.body)).toBe(
+      200,
+    );
+    expect(await organizationInvoices()).toBe(beforeRefusal + 2);
     const after = await service(
       `/rest/v1/subscriptions?condominium_id=eq.${condominiumId}&select=status,auto_bill_enabled`,
     );

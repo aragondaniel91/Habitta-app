@@ -612,12 +612,16 @@ begin
         message = 'free pilot: this subscription is not invoiced for that period',
         hint = 'Extend, convert or close the pilot from Super Admin; a converted pilot bills from its effective date.';
     end if;
+  -- An organization-level invoice (no condominium) would cover every condominium of the
+  -- organization: refused while any of its pilots blocks that period (active, closed, or converted
+  -- with a later effective date), by the same rule as a condominium invoice. Its other, eligible
+  -- condominiums are still invoiced one by one.
   elsif new.condominium_id is null and exists (
     select 1
       from public.subscription_pilots p
       join public.condominiums c on c.id = p.condominium_id
      where c.organization_id = new.organization_id
-       and p.status = 'active'
+       and habitta_internal.free_pilot_blocks_billing(p.subscription_id, new.period_start)
   ) then
     raise exception using errcode = '23514',
       message = 'free pilot: an organization with a free pilot is invoiced per condominium';

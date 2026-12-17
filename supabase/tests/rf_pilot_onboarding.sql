@@ -5,7 +5,7 @@
 -- an explicit effective date, never retroactively) or closes it. An earlier web app cannot turn a
 -- pilot into a trial. Ordinary subscriptions and other tenants keep billing as before.
 begin;
-select plan(95);
+select plan(101);
 
 -- ============================================================ structure
 select has_column('public','customer_invitations','commercial_condition','commercial condition is persisted');
@@ -403,6 +403,67 @@ select is(
   (select status::text || ':' || cancel_at::text from public.subscriptions where condominium_id=current_setting('rf.condo2')::uuid),
   'active:' || (current_date + interval '3 months')::date::text,
   'closing schedules the end of the subscription; access is not cut today and nothing is deleted');
+
+-- ============================================================ organization-level invoices
+-- An invoice without a condominium covers the whole organization: refused while any of its pilots
+-- blocks that period (closed, or converted before its effective date), with nothing written; its
+-- eligible condominiums (a mixed organization) and later periods are still invoiced.
+select set_config('rf.org2', (select organization_id::text from public.condominiums
+  where id = current_setting('rf.condo2')::uuid), true);
+with c as (
+  insert into public.condominiums(organization_id, name, created_by)
+  values (current_setting('rf.org2')::uuid, 'Comercial Mixto', 'f1000000-0000-4000-8000-000000000004')
+  returning id
+)
+select set_config('rf.condo7', c.id::text, true) from c;
+insert into public.subscriptions(condominium_id, status, commercial_status)
+values (current_setting('rf.condo7')::uuid, 'active', 'confirmed');
+select set_config('rf.writes', (
+  (select count(*) from public.saas_invoices)
+  + (select count(*) from public.platform_admin_audit_events where action = 'billing.invoice_issued')
+  + (select coalesce(sum(last_number), 0) from habitta_internal.saas_invoice_sequences))::text, true);
+
+set local role authenticated;
+select set_config('request.jwt.claim.role','authenticated',true);
+select set_config('request.jwt.claim.sub','f1000000-0000-4000-8000-000000000001',true);
+select throws_ok(
+  format($q$select public.platform_issue_saas_invoice('%s'::uuid,null,'Servicio de la organización',
+    current_date + 400, current_date + 430,'USD',15)$q$, current_setting('rf.org2')),
+  '23514','free pilot: an organization with a free pilot is invoiced per condominium',
+  'a closed pilot cannot be billed through an organization-level invoice (mixed organization)');
+select throws_ok(
+  format($q$select public.platform_issue_saas_invoice('%s'::uuid,null,'Servicio de la organización',
+    (date '%s' - 1),(date '%s' + 29),'USD',15)$q$,
+    current_setting('rf.org'), current_setting('rf.from'), current_setting('rf.from')),
+  '23514','free pilot: an organization with a free pilot is invoiced per condominium',
+  'a converted pilot cannot be billed at organization level before its effective date');
+reset role;
+select is(
+  ((select count(*) from public.saas_invoices)
+   + (select count(*) from public.platform_admin_audit_events where action = 'billing.invoice_issued')
+   + (select coalesce(sum(last_number), 0) from habitta_internal.saas_invoice_sequences))::text,
+  current_setting('rf.writes'),
+  'a refused organization invoice writes nothing: no invoice, no number used, no audit record');
+
+set local role authenticated;
+select set_config('request.jwt.claim.role','authenticated',true);
+select set_config('request.jwt.claim.sub','f1000000-0000-4000-8000-000000000001',true);
+select lives_ok(
+  format($q$select public.platform_issue_saas_invoice('%s'::uuid,'%s'::uuid,'Cuota del condominio comercial',
+    current_date,(current_date + 30),'USD',29)$q$, current_setting('rf.org2'), current_setting('rf.condo7')),
+  'the eligible condominium of a mixed organization is still invoiced');
+select lives_ok(
+  format($q$select public.platform_issue_saas_invoice('%s'::uuid,null,'Servicio de la organización',
+    '%s'::date,(date '%s' + 29),'USD',15)$q$,
+    current_setting('rf.org'), current_setting('rf.from'), current_setting('rf.from')),
+  'a converted pilot''s organization is invoiced at organization level from the effective date');
+reset role;
+select is(
+  (select count(*)::int from public.saas_invoices
+    where (organization_id = current_setting('rf.org2')::uuid and condominium_id = current_setting('rf.condo7')::uuid)
+       or (organization_id = current_setting('rf.org')::uuid and condominium_id is null
+           and period_start = current_setting('rf.from')::date)),
+  2,'both legitimate invoices were written');
 
 -- ============================================================ rollback: an earlier web app
 -- The earlier app reads a pending or accepted pilot as a plan intent and calls the trial. It stops

@@ -79,8 +79,10 @@ producción. La limpieza HAB-418 no se ejecutó. El cliente real no se incorpor�
   disparadores lo aplican a toda escritura:
   - `saas_invoices`: rechaza cualquier factura individual, colectiva o directa del condominio
     mientras el piloto está activo o cerrado, o, si se convirtió, para períodos que empiezan antes
-    de la fecha efectiva. Una factura de organización sin condominio también se rechaza si la
-    organización tiene un piloto activo.
+    de la fecha efectiva. Una factura de organización sin condominio se rechaza con la misma
+    regla (`free_pilot_blocks_billing`) si cualquier piloto de la organización bloquea ese período
+    (activo, cerrado o convertido antes de su fecha efectiva), sin escribir nada; los demás
+    condominios elegibles de una organización mixta se facturan uno a uno.
   - `saas_billing_attempts`: rechaza los intentos de cobro automático de esos períodos.
   - `subscriptions`: impide activar el cobro automático y pasar a `trialing` un condominio de
     piloto.
@@ -142,7 +144,7 @@ producción. La limpieza HAB-418 no se ejecutó. El cliente real no se incorpor�
 
 | Prueba | Cubre | Resultado |
 | --- | --- | --- |
-| pgTAP `rf_pilot_onboarding.sql` | Reglas de la invitación; onboarding real con identidades sintéticas; activación con autorización, meses y plan, idempotencia y auditoría única; bloqueo del generador (mes en curso, +1, +9), de la factura individual y de la de organización, de la inserción directa, del intento de cobro y del cobro automático; vencimiento sin decisión (sin suspensión ni borrado, «Decisión comercial pendiente»); extensión con vista desactualizada; conversión (validaciones, sin retroactividad, mes parcialmente regalado omitido, primera factura desde la fecha efectiva); cierre; rollback (prueba rechazada con invitación pendiente y aceptada, nada escrito, camino guiado, `trialing` directo rechazado); aislamiento y suscripciones ordinarias (prueba de 30 días, factura individual y de organización, cupón) | 94/94 |
+| pgTAP `rf_pilot_onboarding.sql` | Reglas de la invitación; onboarding real con identidades sintéticas; activación con autorización, meses y plan, idempotencia y auditoría única; bloqueo del generador (mes en curso, +1, +9), de la factura individual y de la de organización, de la inserción directa, del intento de cobro y del cobro automático; vencimiento sin decisión (sin suspensión ni borrado, «Decisión comercial pendiente»); extensión con vista desactualizada; conversión (validaciones, sin retroactividad, mes parcialmente regalado omitido, primera factura desde la fecha efectiva); cierre; rollback (prueba rechazada con invitación pendiente y aceptada, nada escrito, camino guiado, `trialing` directo rechazado); aislamiento y suscripciones ordinarias (prueba de 30 días, factura individual y de organización, cupón) | 101/101 |
 | `rf_pilot_concurrency.sh` (CI, dos sesiones PostgreSQL reales) | Dos activaciones simultáneas: una inicia y la otra espera el bloqueo y recibe el mismo piloto (1 piloto, 1 suscripción, 1 regalo, 1 auditoría). Dos conversiones simultáneas: una decide y la otra se rechaza | Ensayado localmente con dos conexiones: correcto. Se ejecuta en `supabase-tests` |
 | E2E `financial-release-f-pilot.spec.ts` (Financial E2E, sin mocks) | Invitación real; aceptación y asistente en la Web App sin llamar a la prueba; activación (meses erróneos rechazados, dos solicitudes simultáneas idempotentes); generador y facturas individual y de organización bloqueados; el cliente no lee ni decide; extensión con vista desactualizada rechazada; conversión explícita; primera factura solo desde la fecha efectiva; auditoría; una prueba ordinaria intacta | En CI; el workflow exige 2/2 aprobadas (una omitida falla) |
 | E2E de rollback `e2e/rollback/release-f-pilot-base-web.spec.ts` | Web App y Worker **base** sobre el esquema nuevo, con una invitación de piloto pendiente: la app anterior completa el onboarding guiado sin prueba y el piloto se inicia. Con una intención de prueba residual se detiene sin escribir nada y se recupera | En CI, dentro de `run-base-financial-suite.sh`, después de la suite base; exige que todas pasen |
@@ -160,6 +162,13 @@ producción. La limpieza HAB-418 no se ejecutó. El cliente real no se incorpor�
 - PostgREST v14.7 (la que fija Supabase CLI 2.84.2) reintenta sin fin toda transacción que termina con `40001` (PostgREST #3673, corregido en #4222 después de esa versión). Como el rechazo es determinista, cada reintento volvía a fallar hasta que Kong cortaba con «The upstream server is timing out». pgTAP no lo veía porque llama directo a PostgreSQL.
 - El rechazo usa ahora `PT409`: HTTP 409 Conflict, sin reintentos. El mensaje, el bloqueo y la comprobación de la fecha no cambian.
 - pgTAP comprueba que ninguna RPC del piloto use `40001`, y el E2E exige HTTP 409.
+
+**Bloqueante residual de Codex en 778a5e69.**
+
+- **Defecto:** la factura de organización sin condominio solo comprobaba pilotos activos. Un piloto cerrado, o convertido antes de su fecha efectiva, podía facturarse a nivel de organización.
+- **Corrección:** el guard reutiliza `free_pilot_blocks_billing` para cada piloto de la organización.
+- **pgTAP:** cubre una organización mixta con piloto cerrado (rechazo), un piloto convertido antes de su fecha (rechazo), la ausencia de escrituras (factura, numeración y auditoría), la factura del condominio comercial de la organización mixta y la factura de organización desde la fecha efectiva. Las tres pruebas de rechazo fallan con el guard anterior.
+- **E2E HTTP:** el recorrido existente añade el rechazo antes de la fecha efectiva sin escrituras, el condominio comercial de una organización mixta y la factura de organización desde la fecha efectiva.
 
 ## 3. F2 — Recibos (#639)
 
