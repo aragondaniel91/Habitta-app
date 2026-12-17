@@ -42,14 +42,14 @@ describe('team lifecycle controls', () => {
       (await readFile(pageSourceUrl, 'utf8')) +
       (await readFile(new URL('../features/settings/panels-i18n.ts', import.meta.url), 'utf8'));
 
-    expect(source).toContain("runMemberAction(member, 'change_role')");
+    // Release F (#640): a role change is confirmed like suspension and removal.
+    expect(source).toContain("setPendingMemberAction({ member, action: 'change_role' })");
     expect(source).toContain("setPendingMemberAction({ member, action: 'suspend' })");
     expect(source).toContain("runMemberAction(member, 'reactivate')");
     expect(source).toContain("setPendingMemberAction({ member, action: 'remove' })");
     expect(source).toContain('<ConfirmDialog');
-    expect(source).toContain(
-      'runMemberAction(pendingMemberAction.member, pendingMemberAction.action)',
-    );
+    expect(source).toContain('onConfirm={confirmPendingMember}');
+    expect(source).toContain('void runMemberAction(member, action);');
     expect(source).toContain('Su cuenta global y el historial de acciones se conservarán.');
   });
 
