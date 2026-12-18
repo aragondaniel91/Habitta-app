@@ -243,19 +243,45 @@
 }
 
 @media print {
-  /* Only the receipt reaches the paper: hide everything, then show the document itself. */
-  body.habitta-printing-receipt * {
-    visibility: hidden !important;
+  /*
+   * Only the receipt reaches the paper, in normal flow. On screen it lives in a centered dialog: a
+   * fixed layer, a panel capped at the viewport height with overflow hidden and a scrolling body.
+   * Printed as is, Chromium repeats that fixed layer on every sheet and clips the receipt after the
+   * amount. So, while printing a receipt: whatever does not contain it is removed from the layout,
+   * and every element that contains it (app shell, dialog layer, panel, body) becomes a plain
+   * static block with no height limit, offset or clipping.
+   */
+  body.habitta-printing-receipt
+    *:not(:has(.receipt-document)):not(.receipt-document):not(.receipt-document *) {
+    display: none !important;
   }
 
-  body.habitta-printing-receipt .receipt-document,
-  body.habitta-printing-receipt .receipt-document * {
-    visibility: visible !important;
+  html:has(body.habitta-printing-receipt),
+  body.habitta-printing-receipt,
+  body.habitta-printing-receipt *:has(.receipt-document) {
+    position: static !important;
+    inset: auto !important;
+    display: block !important;
+    width: auto !important;
+    min-width: 0 !important;
+    max-width: none !important;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    background: #fff !important;
+    box-shadow: none !important;
+    transform: none !important;
+    filter: none !important;
+    backdrop-filter: none !important;
   }
 
   body.habitta-printing-receipt .receipt-document {
-    position: absolute;
-    inset: 0 0 auto;
+    position: static;
     width: 100%;
     max-width: none;
     padding: 0;
@@ -263,6 +289,25 @@
     border-radius: 0;
     background: #fff;
     color: #000;
+  }
+
+  /* The same two-column layout on Letter and A4, whatever the device that prints it. */
+  body.habitta-printing-receipt .receipt-document__fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  body.habitta-printing-receipt .receipt-document__title {
+    justify-items: end;
+    text-align: right;
+  }
+
+  /* A long receipt may continue on a second sheet, but never splits a row or a block. */
+  body.habitta-printing-receipt .receipt-document__void,
+  body.habitta-printing-receipt .receipt-document__header,
+  body.habitta-printing-receipt .receipt-document__amount,
+  body.habitta-printing-receipt .receipt-document__fields > div,
+  body.habitta-printing-receipt .receipt-document__summary > div,
+  body.habitta-printing-receipt .receipt-document__footer {
     break-inside: avoid;
   }
 
@@ -275,7 +320,9 @@
     background: #fff;
   }
 
-  body.habitta-printing-receipt .receipt-document__monogram {
+  body.habitta-printing-receipt .receipt-document__monogram,
+  body.habitta-printing-receipt .receipt-document__state,
+  body.habitta-printing-receipt .receipt-document__void {
     print-color-adjust: exact;
     -webkit-print-color-adjust: exact;
   }

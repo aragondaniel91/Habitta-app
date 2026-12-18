@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import { expect, test, type APIRequestContext, type Locator, type Page } from '@playwright/test';
 
 // #631 / HAB-629: a condominium with a SOLE condominium_admin and no payment_reviewer. The
 // administrator registers and submits a payment in the portal, sees the approval action enabled
@@ -88,6 +88,91 @@ async function openMovements(page: Page, reference: string) {
   const row = page.locator('.payments-table tbody tr').filter({ hasText: reference });
   await expect(row).toHaveCount(1);
   return row;
+}
+
+const paperMediaBox = { letter: [612, 792], a4: [594.96, 841.92] } as const;
+
+/**
+ * Presses the receipt's own print button and renders, with Chromium, the PDF its print dialog
+ * would save. The native dialog keeps the page in print mode until it closes; the stub stands in
+ * for it, holding that state until `afterprint`, which the test then fires like the browser does.
+ */
+async function printReceiptToPdf(page: Page, receipt: Locator, paper: 'letter' | 'a4') {
+  await receipt.getByLabel('Papel').selectOption(paper);
+  await page.evaluate(() => {
+    const state = window as unknown as {
+      receiptPrints?: number;
+      setTimer?: typeof window.setTimeout;
+    };
+    state.receiptPrints = 0;
+    window.print = () => {
+      state.receiptPrints = (state.receiptPrints ?? 0) + 1;
+    };
+    const setTimer = window.setTimeout;
+    state.setTimer = setTimer;
+    window.setTimeout = ((handler: TimerHandler, delay?: number, ...rest: unknown[]) =>
+      delay === 1000 ? 0 : setTimer(handler, delay, ...rest)) as typeof window.setTimeout;
+  });
+  await receipt.getByRole('button', { name: 'Imprimir o guardar PDF' }).click();
+  await page.evaluate(() => {
+    const state = window as unknown as { setTimer?: typeof window.setTimeout };
+    if (state.setTimer) window.setTimeout = state.setTimer;
+  });
+  expect(await page.evaluate(() => (window as { receiptPrints?: number }).receiptPrints)).toBe(1);
+  await expect(page.locator('body')).toHaveClass(/habitta-printing-receipt/);
+
+  // On paper: every field and the payment's application are laid out, nothing of the app is.
+  await page.emulateMedia({ media: 'print' });
+  const printed = page.locator('.receipt-document');
+  for (const label of [
+    'Unidad',
+    'Pagador',
+    'Fecha del pago',
+    'Método',
+    'Emitido',
+    'Registrado por',
+    'Aprobado por',
+    'Aplicado a cuotas',
+  ]) {
+    await expect(
+      printed.locator(`xpath=.//span[normalize-space()="${label}"]/following-sibling::strong`),
+    ).toBeVisible();
+  }
+  await expect(printed.locator('.receipt-document__amount strong')).toBeVisible();
+  await expect(printed.locator('.receipt-document__footer p')).toBeVisible();
+  await expect(receipt.getByRole('button', { name: 'Imprimir o guardar PDF' })).toBeHidden();
+  await expect(receipt.getByLabel('Papel')).toBeHidden();
+  // No container of the receipt clips it, scrolls it or repeats it on every sheet.
+  expect(
+    await printed.evaluate((element) => {
+      const clipping: string[] = [];
+      for (let node = element.parentElement; node; node = node.parentElement) {
+        const style = getComputedStyle(node);
+        if (
+          style.overflow !== 'visible' ||
+          style.position !== 'static' ||
+          style.maxHeight !== 'none'
+        )
+          clipping.push(`${node.tagName}.${node.className}`);
+      }
+      return clipping;
+    }),
+  ).toEqual([]);
+
+  const pdf = (await page.pdf({ preferCSSPageSize: true, printBackground: true })).toString(
+    'latin1',
+  );
+  expect(pdf.match(/\/Type\s*\/Page(?!s)/g) ?? []).toHaveLength(1);
+  const mediaBox = /\/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)\s*\]/.exec(pdf);
+  expect(Number(mediaBox?.[1])).toBeCloseTo(paperMediaBox[paper][0], 0);
+  expect(Number(mediaBox?.[2])).toBeCloseTo(paperMediaBox[paper][1], 0);
+
+  // Closing the print dialog returns the application exactly as it was.
+  await page.emulateMedia({ media: null });
+  await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
+  await expect(page.locator('body')).not.toHaveClass(/habitta-printing-receipt/);
+  await expect(page.locator('style[data-receipt-page]')).toHaveCount(0);
+  await expect(receipt.getByRole('button', { name: 'Imprimir o guardar PDF' })).toBeVisible();
 }
 
 test.describe('Pagos — administrador único sin revisor de pagos', () => {
@@ -222,6 +307,14 @@ test.describe('Pagos — administrador único sin revisor de pagos', () => {
       receipt.locator(`xpath=.//span[normalize-space()="${label}"]/following-sibling::strong`);
     await expect(receiptField('Registrado por')).toHaveText(soleAdmin.name);
     await expect(receiptField('Aprobado por')).toHaveText(soleAdmin.name);
+
+    // Direct printing (Release F, #639): Chromium's own PDF of "Imprimir o guardar PDF" is the
+    // whole receipt on one sheet of the chosen paper, on a desktop and on a phone viewport.
+    const desktopViewport = page.viewportSize();
+    await printReceiptToPdf(page, receipt, 'letter');
+    await page.setViewportSize({ width: 390, height: 844 });
+    await printReceiptToPdf(page, receipt, 'a4');
+    if (desktopViewport) await page.setViewportSize(desktopViewport);
 
     // Persisted facts: the same user registered and approved, with one ledger credit and receipt.
     const [payment] = await readRows<{

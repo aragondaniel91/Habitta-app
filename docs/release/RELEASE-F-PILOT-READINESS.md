@@ -188,6 +188,21 @@ Si el condominio cambia su razón social, los PDF de recibos antiguos la mostrar
 **Pruebas:** documentos del Worker 21/21 (identidad, actores, tamaño carta 612×792, A4 por
 defecto); `release-f-payment-receipt.dom.test.tsx` 5/5; contratos HAB-317 y HAB-417.
 
+**Corrección de la impresión directa (aceptación visual).**
+
+- **Defecto:** «Imprimir o guardar PDF» cortaba el recibo tras el importe y repetía ese fragmento en cada hoja. El diálogo centrado es una capa fija con altura máxima de la ventana y `overflow: hidden`, y las reglas de `print.css` no lo alcanzaban (sus clases terminan en `--centered`).
+- **Corrección (solo `payment-receipt.css`, modo `habitta-printing-receipt`):** lo que no contiene el recibo sale del flujo, y cada contenedor del recibo pasa a ser un bloque estático, sin límite de altura ni recorte. Las filas y los bloques no se parten entre hojas.
+- **Sin cambios:** la descarga PDF, la numeración, los datos financieros y el ledger.
+- **Verificación con el PDF real de Chromium**, sobre el diálogo real:
+  - antes: 3 hojas con el mismo fragmento y sin campos;
+  - después: 1 hoja con todos los campos y la aplicación del pago, en Carta (612×792) y A4 (595×842), en escritorio, en móvil y en ventana baja, aprobado y reversado.
+- **Regresión E2E** (`financial-sole-admin-self-approval.spec.ts`), sobre el recibo real tras la aprobación:
+  - el botón real imprime los campos visibles, sin contenedores que recorten;
+  - el PDF de Chromium tiene una hoja del papel elegido;
+  - al cerrar, la aplicación queda restaurada.
+
+  La regresión falla con el CSS anterior.
+
 ## 4. F3 — Equipo y accesos (#640)
 
 - Cada miembro se lee en orden: identidad, estado, rol, aprobación de pagos, acciones de riesgo.
