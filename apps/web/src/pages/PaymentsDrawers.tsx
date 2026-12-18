@@ -1,11 +1,7 @@
 import { useRef, useState } from 'react';
 import type { ComponentProps, FormEvent, ReactNode } from 'react';
 import { DocumentExport } from '../components/DocumentExport';
-import {
-  PaymentReceiptDocument,
-  printReceipt,
-  useReceiptPaper,
-} from '../features/payments/PaymentReceiptDocument';
+import { PaymentReceiptDocument } from '../features/payments/PaymentReceiptDocument';
 import { ConfirmDialog, Dialog, DialogBody } from '../components/Dialog';
 import { useDialogBehavior } from '../components/Drawer';
 import { CheckCircleIcon } from '../components/icons';
@@ -591,7 +587,6 @@ function ReceiptView({
   const [reason, setReason] = useState('');
   const [reversing, setReversing] = useState(false);
   const [message, setMessage] = useState('');
-  const [paper, setPaper] = useReceiptPaper();
 
   const closeReverse = () => {
     if (reversing) return;
@@ -629,25 +624,20 @@ function ReceiptView({
         approvedBy={
           payment.approved_by ? paymentActorLabel(payment.approved_by, payment, session.user) : null
         }
-        onPaperChange={setPaper}
-        paper={paper}
         receipt={receipt}
         registeredBy={paymentActorLabel(payment.submitted_by_user_id, payment, session.user)}
         status={payment.status}
       />
       {message ? <div className="payments-form__message">{message}</div> : null}
       <div className="payments-review__actions receipt-document__actions">
-        <Button onClick={() => printReceipt(paper)} variant="secondary">
-          Imprimir o guardar PDF
-        </Button>
+        {/* The paper copy is the API's PDF (Carta), through the shared download control. */}
         <DocumentExport
+          buttonLabel="Guardar PDF"
           fallbackName={`recibo-${receipt.receipt_number}`}
-          formats={['pdf', 'xlsx', 'csv']}
-          label="Descargar recibo"
-          path={(format) =>
-            `/v1/condominiums/${condominiumId}/payments/${payment.id}/receipt/export?format=${format}${
-              format === 'pdf' ? `&paper=${paper}` : ''
-            }`
+          formats={['pdf']}
+          label="Guardar PDF"
+          path={() =>
+            `/v1/condominiums/${condominiumId}/payments/${payment.id}/receipt/export?format=pdf&paper=letter`
           }
           session={session}
           size="md"

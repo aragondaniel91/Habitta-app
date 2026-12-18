@@ -2,18 +2,18 @@
 
 /*
  * Release F (#639): the payment receipt document. It shows only the approval snapshot and the
- * actors' names, keeps the "label / value" pairs the E2E suites read, and prints alone on the
- * chosen paper.
+ * actors' names and keeps the "label / value" pairs the E2E suites read. Its paper copy is the
+ * API's PDF through «Guardar PDF»; direct printing and the paper selector were removed.
  */
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import type { Session } from '@supabase/supabase-js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import {
-  PaymentReceiptDocument,
-  printReceipt,
-  type ReceiptPaper,
-} from './features/payments/PaymentReceiptDocument';
-import type { PaymentReceipt } from './features/payments/types';
+import { PaymentReceiptDocument } from './features/payments/PaymentReceiptDocument';
+import type { Payment, PaymentReceipt } from './features/payments/types';
+
+vi.mock('./supabase', () => ({ supabase: null }));
+const { PaymentsDrawerHost } = await import('./pages/PaymentsDrawers');
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -44,13 +44,11 @@ const receipt: PaymentReceipt = {
 let root: Root;
 let host: HTMLDivElement;
 
-const render = (status = 'approved', paper: ReceiptPaper = 'letter', onPaperChange = vi.fn()) =>
+const render = (status = 'approved') =>
   act(() =>
     root.render(
       <PaymentReceiptDocument
         approvedBy="Carlos Revisor"
-        onPaperChange={onPaperChange}
-        paper={paper}
         receipt={receipt}
         registeredBy="Ana Pérez"
         status={status}
@@ -109,35 +107,77 @@ describe('Release F: payment receipt document', () => {
     expect(host.textContent).toContain('Reversado');
   });
 
-  it('lets the reader choose letter or A4 and remembers it', () => {
-    const onPaperChange = vi.fn();
-    render('approved', 'letter', onPaperChange);
-    const select = host.querySelector('select') as HTMLSelectElement;
-    expect([...select.options].map((option) => option.textContent)).toEqual(['Carta', 'A4']);
-    act(() => {
-      select.value = 'a4';
-      select.dispatchEvent(new Event('change', { bubbles: true }));
-    });
-    expect(onPaperChange).toHaveBeenCalledWith('a4');
-    expect(localStorage.getItem('habitta.receipt.paper')).toBe('a4');
+  it('offers no paper selector on the receipt', () => {
+    render();
+    expect(host.querySelector('select')).toBeNull();
+    expect(host.textContent).not.toContain('Papel');
   });
 
-  it('prints the receipt alone on the chosen paper and restores the page afterwards', () => {
-    vi.useFakeTimers();
-    const print = vi.fn(() => {
-      expect(document.body.classList.contains('habitta-printing-receipt')).toBe(true);
-      expect(document.head.querySelector('style[data-receipt-page]')?.textContent).toContain(
-        'size: A4 portrait',
-      );
+  it('saves the receipt as the API PDF from a single «Guardar PDF» button, never printing', async () => {
+    vi.stubGlobal('URL', { ...URL, createObjectURL: () => 'blob:x', revokeObjectURL: () => {} });
+    const saved: string[] = [];
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+      this: HTMLAnchorElement,
+    ) {
+      saved.push(this.download);
     });
-    vi.stubGlobal('print', print);
+    const fetch = vi.fn(
+      async () =>
+        new Response('%PDF-1.4', {
+          headers: {
+            'Content-Type': 'application/pdf',
+            'Content-Disposition': 'attachment; filename="recibo-REC-2026-000042.pdf"',
+          },
+        }),
+    );
+    vi.stubGlobal('fetch', fetch);
+    const print = vi.fn();
     window.print = print;
-    printReceipt('a4');
-    expect(print).toHaveBeenCalledOnce();
-    window.dispatchEvent(new Event('afterprint'));
-    expect(document.body.classList.contains('habitta-printing-receipt')).toBe(false);
-    expect(document.head.querySelector('style[data-receipt-page]')).toBeNull();
-    vi.runAllTimers();
-    vi.useRealTimers();
+    const payment = {
+      id: 'p-1',
+      status: 'approved',
+      submitted_by_user_id: 'u-1',
+      approved_by: 'u-2',
+    } as unknown as Payment;
+    act(() =>
+      root.render(
+        <PaymentsDrawerHost
+          buildingNameById={{}}
+          condominiumId="c-1"
+          drawer={{ type: 'receipt', payment, receipt }}
+          methods={[]}
+          onChanged={async () => {}}
+          onClose={() => {}}
+          receivables={[]}
+          session={{ access_token: 'session-1', user: { id: 'u-9' } } as unknown as Session}
+          units={[]}
+        />,
+      ),
+    );
+    const buttons = [...document.querySelectorAll('[role="dialog"] button')].map(
+      (button) => button.textContent,
+    );
+    expect(buttons).toContain('Guardar PDF');
+    expect(buttons.filter((name) => /PDF|Excel|CSV|Imprimir/.test(name ?? ''))).toEqual([
+      'Guardar PDF',
+    ]);
+    expect(document.querySelector('[role="dialog"] select')).toBeNull();
+
+    const save = [...document.querySelectorAll('[role="dialog"] button')].find(
+      (button) => button.textContent === 'Guardar PDF',
+    ) as HTMLButtonElement;
+    await act(async () => {
+      save.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(fetch).toHaveBeenCalledOnce();
+    const [url, init] = fetch.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toMatch(
+      /\/v1\/condominiums\/c-1\/payments\/p-1\/receipt\/export\?format=pdf&paper=letter$/,
+    );
+    expect(new Headers(init.headers).get('Authorization')).toBe('Bearer session-1');
+    expect(saved).toEqual(['recibo-REC-2026-000042.pdf']);
+    expect(print).not.toHaveBeenCalled();
+    expect(document.body.className).toBe('');
   });
 });

@@ -175,8 +175,9 @@ producción. La limpieza HAB-418 no se ejecutó. El cliente real no se incorpor�
 - El recibo en pantalla es un documento con el monograma y nombre del condominio, número, estado,
   monto confirmado, unidad, pagador, fecha, método, referencia, emisión, **Registrado por** y
   **Aprobado por**, y el resumen de lo aplicado a cuotas y del saldo a favor.
-- «Imprimir o guardar PDF» imprime solo el recibo, sin navegación ni controles, en **Carta o A4**
-  (la elección se recuerda en el navegador). Funciona en escritorio y móvil.
+- **«Guardar PDF»** descarga el PDF del recibo generado por el Worker, en tamaño **Carta**, con el
+  mecanismo de descarga existente. Es la única copia en papel que ofrece el recibo; no hay
+  impresión directa del navegador ni selector de papel (ver la decisión más abajo).
 - El PDF del Worker añade la razón social, la identificación fiscal y la dirección del condominio,
   quién registró y quién aprobó, y admite `paper=letter` (A4 sigue siendo el valor por defecto).
 - **Sin cambios** en numeración, fotos del recibo, ledger, aprobación ni reglas HAB-629. Todo sale
@@ -188,20 +189,24 @@ Si el condominio cambia su razón social, los PDF de recibos antiguos la mostrar
 **Pruebas:** documentos del Worker 21/21 (identidad, actores, tamaño carta 612×792, A4 por
 defecto); `release-f-payment-receipt.dom.test.tsx` 5/5; contratos HAB-317 y HAB-417.
 
-**Corrección de la impresión directa (aceptación visual).**
+**Retirada de la impresión directa (aceptación visual).**
 
-- **Defecto:** «Imprimir o guardar PDF» cortaba el recibo tras el importe y repetía ese fragmento en cada hoja. El diálogo centrado es una capa fija con altura máxima de la ventana y `overflow: hidden`, y las reglas de `print.css` no lo alcanzaban (sus clases terminan en `--centered`).
-- **Corrección (solo `payment-receipt.css`, modo `habitta-printing-receipt`):** lo que no contiene el recibo sale del flujo, y cada contenedor del recibo pasa a ser un bloque estático, sin límite de altura ni recorte. Las filas y los bloques no se parten entre hojas.
-- **Sin cambios:** la descarga PDF, la numeración, los datos financieros y el ledger.
-- **Verificación con el PDF real de Chromium**, sobre el diálogo real:
-  - antes: 3 hojas con el mismo fragmento y sin campos;
-  - después: 1 hoja con todos los campos y la aplicación del pago, en Carta (612×792) y A4 (595×842), en escritorio, en móvil y en ventana baja, aprobado y reversado.
-- **Regresión E2E** (`financial-sole-admin-self-approval.spec.ts`), sobre el recibo real tras la aprobación:
-  - el botón real imprime los campos visibles, sin contenedores que recorten;
-  - el PDF de Chromium tiene una hoja del papel elegido;
-  - al cerrar, la aplicación queda restaurada.
-
-  La regresión falla con el CSS anterior.
+- **Motivo:** en la aceptación visual, «Imprimir o guardar PDF» cortaba el recibo, mientras que el PDF descargado salía completo. Por indicación del fundador, se retira la impresión directa.
+- **Recibo:** queda un único botón, «Guardar PDF», que descarga el PDF del Worker con `paper=letter`, el tamaño que el recibo ofrecía por defecto. Se retiran del recibo:
+  - el selector de papel y la preferencia guardada en el navegador;
+  - la función de impresión y los estilos de impresión exclusivos del recibo;
+  - los botones Excel y CSV del recibo, aunque el Worker sigue sirviéndolos sin cambios.
+- **`DocumentExport`:** admite una etiqueta opcional para un único botón (`buttonLabel`). Sin ella, el resto de las exportaciones no cambia.
+- **Sin cambios:**
+  - el diseño del recibo en pantalla;
+  - el PDF y sus datos;
+  - la numeración;
+  - los permisos;
+  - el ledger;
+  - las exportaciones de otros módulos.
+- **Pruebas:**
+  - `release-f-payment-receipt.dom.test.tsx` comprueba que no hay selector de papel y que hay un solo botón «Guardar PDF». Ese botón descarga `…/receipt/export?format=pdf&paper=letter` con la sesión y nunca llama a `window.print`.
+  - E2E `financial-sole-admin-self-approval.spec.ts` descarga el PDF real del recibo aprobado, que tiene tamaño Carta (612×792), y comprueba que no hay botón de impresión ni selector.
 
 ## 4. F3 — Equipo y accesos (#640)
 
@@ -326,8 +331,8 @@ sintéticos; correo capturado por Mailpit; sin Stripe.
    días dentro de los meses gratuitos (cancelar sin confirmar).
 4. **Web App:** unidades, propietarios y residentes; método de pago manual; generar cuotas;
    registrar un pago con referencia; aprobarlo con otra cuenta administradora autorizada.
-5. **Recibo:** abrir el recibo; ver Registrado por / Aprobado por; «Imprimir o guardar PDF» en
-   Carta y en A4 (vista previa del navegador sin menús); descargar el PDF; repetir en móvil.
+5. **Recibo:** abrir el recibo; ver Registrado por / Aprobado por; «Guardar PDF» descarga el PDF
+   completo en Carta (sin botón de impresión ni selector de papel); repetir en móvil.
 6. Gastos, Cartera y Tesorería: registrar un gasto, revisar la cartera, conciliar el período.
 7. **Configuración → Usuarios y accesos:** autorizar a un administrador para aprobar pagos
    (diálogo), cambiar un rol (diálogo con de/a), revocar una invitación; cambiar a inglés.

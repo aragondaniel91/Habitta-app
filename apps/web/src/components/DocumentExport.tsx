@@ -26,6 +26,11 @@ type Props = {
   fallbackName: string;
   /** Visible label of the group, e.g. "Descargar estado de cuenta". */
   label?: string;
+  /**
+   * Text of the button when a single format is offered (e.g. "Guardar PDF"); the group then shows
+   * no separate label. Without it, nothing changes: one button per format named by its format.
+   */
+  buttonLabel?: string;
   disabled?: boolean;
   size?: 'sm' | 'md';
 };
@@ -41,6 +46,7 @@ export function DocumentExport({
   path,
   fallbackName,
   label = 'Descargar',
+  buttonLabel,
   disabled,
   size = 'sm',
 }: Props) {
@@ -82,9 +88,10 @@ export function DocumentExport({
   };
 
   const working = status.kind === 'working';
+  const singleLabel = formats.length === 1 ? buttonLabel : undefined;
   return (
     <div className="document-export" role="group" aria-label={label} aria-busy={working}>
-      <span className="document-export__label">{label}</span>
+      {singleLabel ? null : <span className="document-export__label">{label}</span>}
       <div className="document-export__buttons">
         {formats.map((format) => (
           <Button
@@ -92,10 +99,12 @@ export function DocumentExport({
             size={size}
             variant="secondary"
             disabled={disabled || working}
-            aria-label={`${label} en ${documentFormatLabels[format]}`}
+            aria-label={singleLabel ?? `${label} en ${documentFormatLabels[format]}`}
             onClick={() => void download(format)}
           >
-            {working && status.format === format ? 'Generando…' : documentFormatLabels[format]}
+            {working && status.format === format
+              ? 'Generando…'
+              : (singleLabel ?? documentFormatLabels[format])}
           </Button>
         ))}
       </div>

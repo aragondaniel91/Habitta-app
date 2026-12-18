@@ -1,56 +1,13 @@
 import '../../payment-receipt.css';
-import { useEffect, useState } from 'react';
 import { formatDashboardAmount, formatDashboardDate } from '../../lib/dashboard';
 import type { PaymentReceipt } from './types';
 
 /**
- * Release F (#639): the payment receipt as a document, on screen and on paper. It renders only the
- * receipt snapshot written when the payment was approved (number, amounts, allocations) plus the
- * actor names the payment API already resolves; it never recomputes or edits financial data.
- * Printing isolates this element (print.css) on the chosen paper, so "Guardar como PDF" in the
- * browser produces the receipt alone, without the application around it.
+ * Release F (#639): the payment receipt as a document on screen. It renders only the receipt
+ * snapshot written when the payment was approved (number, amounts, allocations) plus the actor
+ * names the payment API already resolves; it never recomputes or edits financial data. The paper
+ * copy is the PDF the API generates ("Guardar PDF"); the browser's direct printing is not offered.
  */
-export type ReceiptPaper = 'letter' | 'a4';
-
-const PAPER_KEY = 'habitta.receipt.paper';
-
-export function preferredReceiptPaper(): ReceiptPaper {
-  try {
-    return window.localStorage.getItem(PAPER_KEY) === 'a4' ? 'a4' : 'letter';
-  } catch {
-    return 'letter';
-  }
-}
-
-function rememberReceiptPaper(paper: ReceiptPaper) {
-  try {
-    window.localStorage.setItem(PAPER_KEY, paper);
-  } catch {
-    // Private mode: the choice simply is not remembered.
-  }
-}
-
-/** Prints only the receipt, on the requested paper, and restores the page afterwards. */
-export function printReceipt(paper: ReceiptPaper) {
-  const style = document.createElement('style');
-  style.dataset.receiptPage = paper;
-  style.textContent = `@page { size: ${paper === 'a4' ? 'A4' : 'letter'} portrait; margin: 14mm; }`;
-  document.head.append(style);
-  document.body.classList.add('habitta-printing-receipt');
-  const restore = () => {
-    document.body.classList.remove('habitta-printing-receipt');
-    style.remove();
-    window.removeEventListener('afterprint', restore);
-  };
-  window.addEventListener('afterprint', restore);
-  try {
-    window.print();
-  } finally {
-    // Browsers that print synchronously never fire afterprint after returning.
-    window.setTimeout(restore, 1000);
-  }
-}
-
 function initials(name: string) {
   const words = name
     .replace(/[^\p{L}\p{N}\s]/gu, ' ')
@@ -68,18 +25,9 @@ type Props = {
   status: string;
   registeredBy: string | null;
   approvedBy: string | null;
-  paper: ReceiptPaper;
-  onPaperChange: (paper: ReceiptPaper) => void;
 };
 
-export function PaymentReceiptDocument({
-  receipt,
-  status,
-  registeredBy,
-  approvedBy,
-  paper,
-  onPaperChange,
-}: Props) {
+export function PaymentReceiptDocument({ receipt, status, registeredBy, approvedBy }: Props) {
   const { snapshot } = receipt;
   const reversed = status === 'reversed';
   const allocations = (snapshot.approval?.allocations ?? []) as Array<{
@@ -109,7 +57,6 @@ export function PaymentReceiptDocument({
     <article
       aria-label={`Recibo ${receipt.receipt_number}`}
       className="receipt-document"
-      data-paper={paper}
       data-status={reversed ? 'reversed' : 'approved'}
     >
       {reversed ? (
@@ -183,29 +130,7 @@ export function PaymentReceiptDocument({
           Recibo generado por Habitta con los datos registrados al aprobar el pago. Su número y su
           contenido no cambian.
         </p>
-        <div className="receipt-document__paper">
-          <label>
-            <span>Papel</span>
-            <select
-              onChange={(event) => {
-                const next = event.target.value === 'a4' ? 'a4' : 'letter';
-                rememberReceiptPaper(next);
-                onPaperChange(next);
-              }}
-              value={paper}
-            >
-              <option value="letter">Carta</option>
-              <option value="a4">A4</option>
-            </select>
-          </label>
-        </div>
       </footer>
     </article>
   );
-}
-
-export function useReceiptPaper() {
-  const [paper, setPaper] = useState<ReceiptPaper>('letter');
-  useEffect(() => setPaper(preferredReceiptPaper()), []);
-  return [paper, setPaper] as const;
 }
