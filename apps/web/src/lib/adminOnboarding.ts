@@ -347,6 +347,13 @@ function rpcPayload(input: AdminOnboardingInput) {
   };
 }
 
+/** The trial refusal PostgreSQL returns to a caller holding a free pilot invitation. */
+export function isFreePilotTrialRefusal(message: string | null | undefined) {
+  return Boolean(
+    message?.toLowerCase().includes('free pilot: selected plan requires guided onboarding'),
+  );
+}
+
 async function submitSelfServiceTrial(input: AdminOnboardingInput, intent: SelfServiceTrialIntent) {
   if (!supabase) throw new Error('La configuración de Supabase no está disponible.');
 
@@ -397,18 +404,30 @@ export async function submitAdminOnboarding(
 ): Promise<AdminOnboardingResult | null> {
   if (!supabase) throw new Error('La configuración de Supabase no está disponible.');
 
-  const result = hasOrganization
+  const createGuidedWorkspace = () => {
+    if (!supabase) throw new Error('La configuración de Supabase no está disponible.');
+    return supabase.rpc('create_admin_workspace_v2', {
+      organization_name: input.organizationName.trim(),
+      organization_type: input.organizationType,
+      ...rpcPayload(input),
+    });
+  };
+
+  let result = hasOrganization
     ? await supabase.rpc('create_condominium_with_profile_v2', {
         target_organization_id: input.organizationId,
         ...rpcPayload(input),
       })
     : selfServiceIntent
       ? await submitSelfServiceTrial(input, selfServiceIntent)
-      : await supabase.rpc('create_admin_workspace_v2', {
-          organization_name: input.organizationName.trim(),
-          organization_type: input.organizationType,
-          ...rpcPayload(input),
-        });
+      : await createGuidedWorkspace();
+
+  // Release F: the database refuses the trial to someone holding a free pilot invitation (a plan
+  // intent left in the account by an earlier app version, for instance). Nothing was written, so
+  // the onboarding continues on the guided path, where Super Admin starts the pilot.
+  if (!hasOrganization && selfServiceIntent && isFreePilotTrialRefusal(result.error?.message)) {
+    result = await createGuidedWorkspace();
+  }
 
   if (result.error) {
     const message = result.error.message.toLowerCase();

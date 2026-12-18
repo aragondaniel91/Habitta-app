@@ -245,10 +245,24 @@ export function paymentReceiptSpec(
   context: {
     paymentStatus: string | null;
     items: Map<string, { description: string; due_date?: string | null }>;
+    /** Release F (#639): who registered and who approved, as recorded on the payment. */
+    actors?: { registeredBy?: string | null; approvedBy?: string | null };
+    /** Release F (#639): the condominium's current legal identity, printed under its name. */
+    identity?: { legalName?: string | null; legalId?: string | null; address?: string | null };
+    paper?: 'a4' | 'letter';
   },
   generatedAt: Date,
 ): DocumentSpec {
   const { snapshot } = receipt;
+  const identity = [
+    context.identity?.legalName
+      ? { label: 'Razón social', value: context.identity.legalName }
+      : null,
+    context.identity?.legalId
+      ? { label: 'Identificación fiscal', value: context.identity.legalId }
+      : null,
+    context.identity?.address ? { label: 'Dirección', value: context.identity.address } : null,
+  ].filter((item): item is { label: string; value: string } => item !== null);
   const allocations = snapshot.approval?.allocations ?? [];
   const reversed = context.paymentStatus === 'reversed';
   const unapplied = parseDecimal(snapshot.approval?.unapplied_credit);
@@ -275,9 +289,16 @@ export function paymentReceiptSpec(
         ...(snapshot.approval?.approved_at
           ? [{ label: 'Aprobado', value: formatDateEs(snapshot.approval.approved_at) }]
           : []),
+        ...(context.actors?.registeredBy
+          ? [{ label: 'Registrado por', value: context.actors.registeredBy }]
+          : []),
+        ...(context.actors?.approvedBy
+          ? [{ label: 'Aprobado por', value: context.actors.approvedBy }]
+          : []),
       ],
     },
   ];
+  if (identity.length) sections.unshift({ kind: 'fields', items: identity });
   if (reversed)
     sections.unshift({
       kind: 'note',
@@ -351,6 +372,7 @@ export function paymentReceiptSpec(
     subtitle: `Recibo ${receipt.receipt_number} · Unidad ${snapshot.unit.code}`,
     generatedAt,
     fileBase: `recibo-${receipt.receipt_number}`,
+    paper: context.paper ?? 'a4',
     sections,
     footerNote: `Recibo ${receipt.receipt_number} de ${snapshot.condominium.name}.`,
   };

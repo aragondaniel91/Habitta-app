@@ -269,3 +269,21 @@ dialog::backdrop {
     width: 100%;
   }
 }
+
+/* Release F: effects of starting a free pilot, listed before the operator confirms. */
+.onboarding-pilot-effects {
+  display: grid;
+  gap: 8px;
+  margin: 0 0 14px;
+  padding: 12px 14px 12px 32px;
+  border: 1px solid var(--line, #dde3ea);
+  border-radius: 12px;
+  background: var(--surface-muted, #f6f8fa);
+  font-size: 0.9rem;
+  line-height: 1.45;
+}
+
+.onboarding-table td .status-badge + .status-badge,
+.onboarding-table td .onboarding-email-detail + .status-badge {
+  margin-top: 6px;
+}

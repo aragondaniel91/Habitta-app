@@ -59,6 +59,18 @@ async function flush() {
   });
 }
 
+// Release F (#640): granting or withdrawing the authorization is confirmed in a dialog first.
+const confirmDialog = async (label: string) => {
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"], [role="alertdialog"]');
+  expect(dialog).not.toBeNull();
+  const confirm = [...dialog!.querySelectorAll<HTMLButtonElement>('button')].find(
+    (button) => button.textContent?.trim() === label,
+  );
+  expect(confirm).toBeDefined();
+  await act(async () => confirm!.click());
+  await flush();
+};
+
 const buttons = (host: HTMLElement, label: string) =>
   [...host.querySelectorAll('button')].filter((button) => button.textContent?.trim() === label);
 
@@ -122,6 +134,8 @@ describe('TeamAccessPage payment approvers (HAB-629)', () => {
 
     await act(async () => authorize[1]?.click());
     await flush();
+    expect(setPaymentApprovalDesignation).not.toHaveBeenCalled();
+    await confirmDialog('Autorizar');
 
     expect(setPaymentApprovalDesignation).toHaveBeenCalledWith({
       condominiumId: 'c1',
@@ -151,6 +165,8 @@ describe('TeamAccessPage payment approvers (HAB-629)', () => {
 
     await act(async () => revoke[0]?.click());
     await flush();
+    expect(setPaymentApprovalDesignation).not.toHaveBeenCalled();
+    await confirmDialog('Retirar autorización');
 
     expect(setPaymentApprovalDesignation).toHaveBeenCalledWith({
       condominiumId: 'c1',
@@ -187,6 +203,9 @@ describe('TeamAccessPage payment approvers (HAB-629)', () => {
 
     await render();
     await act(async () => buttons(host, 'Autorizar aprobación de pagos')[0]?.click());
+    await flush();
+    expect(setPaymentApprovalDesignation).not.toHaveBeenCalled();
+    await confirmDialog('Autorizar');
     await flush();
 
     expect(host.textContent).toContain(

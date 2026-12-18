@@ -129,7 +129,13 @@ test.describe('Pagos — varios administradores sin revisor (HAB-629, regla 3)',
       await expect(delegateRow).toHaveCount(1);
       // A retried run may find the delegate already authorized; the designation is idempotent.
       const authorize = delegateRow.getByRole('button', { name: 'Autorizar aprobación de pagos' });
-      if (await authorize.count()) await authorize.click();
+      if (await authorize.count()) {
+        await authorize.click();
+        // Release F (#640): the designation is confirmed with its effect before it runs.
+        const confirm = ownerPage.getByRole('dialog', { name: 'Autorizar aprobación de pagos' });
+        await expect(confirm).toContainText('Nunca podrá aprobar los que registre');
+        await confirm.getByRole('button', { name: 'Autorizar', exact: true }).click();
+      }
       await expect(delegateRow.getByText('Aprueba pagos de administradores')).toBeVisible();
       await expect(
         delegateRow.getByRole('button', { name: 'Retirar autorización de pagos' }),

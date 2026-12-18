@@ -1,3 +1,4 @@
+import { freePilotLabel, freePilotMonthsFromMetadata } from '../lib/customerInvitation';
 import { useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
 import type { Organization } from './AppShell';
@@ -98,6 +99,17 @@ function structureSummary(input: AdminOnboardingInput) {
   return 'No definida';
 }
 
+function PilotNotice({ months }: { months: number }) {
+  return (
+    <p className="access-message" data-tone="info" role="status">
+      <strong>{freePilotLabel(months)}</strong>
+      {
+        ' · Habitta activará tu piloto cuando termines esta configuración. No se realizará ningún cargo ni se activarán cobros automáticos.'
+      }
+    </p>
+  );
+}
+
 function TrialIntentNotice({ intent }: { intent: SelfServiceTrialIntent }) {
   const trialDays = usePublicTrialDays();
   return (
@@ -124,12 +136,20 @@ export function AdminOnboardingWizard({ organizations, onComplete, onSignOut }: 
     hasOrganization ? null : parseSelfServiceTrialIntent(window.location.search),
   );
 
+  // Release F: months of a free pilot accepted from a customer invitation (no trial intent then).
+  const [pilotMonths, setPilotMonths] = useState<number | null>(null);
+
   useEffect(() => {
     if (hasOrganization || selfServiceIntent || !supabase) return;
     let cancelled = false;
     void supabase.auth.getUser().then(({ data }) => {
       if (cancelled) return;
-      setSelfServiceIntent(selfServiceTrialIntentFromMetadata(data.user?.user_metadata));
+      const months = freePilotMonthsFromMetadata(data.user?.user_metadata);
+      // A free pilot never takes the self-service trial, even with a plan intent left over.
+      setSelfServiceIntent(
+        months ? null : selfServiceTrialIntentFromMetadata(data.user?.user_metadata),
+      );
+      setPilotMonths(months);
     });
     return () => {
       cancelled = true;
@@ -235,6 +255,8 @@ export function AdminOnboardingWizard({ organizations, onComplete, onSignOut }: 
           </p>
           {!hasOrganization && selfServiceIntent ? (
             <TrialIntentNotice intent={selfServiceIntent} />
+          ) : !hasOrganization && pilotMonths ? (
+            <PilotNotice months={pilotMonths} />
           ) : null}
           <ol>
             {steps.map((item, index) => {
@@ -383,6 +405,8 @@ export function AdminOnboardingWizard({ organizations, onComplete, onSignOut }: 
 
                 {!hasOrganization && selfServiceIntent ? (
                   <TrialIntentNotice intent={selfServiceIntent} />
+                ) : !hasOrganization && pilotMonths ? (
+                  <PilotNotice months={pilotMonths} />
                 ) : null}
 
                 <dl className="admin-onboarding-review">
@@ -476,12 +500,16 @@ export function AdminOnboardingWizard({ organizations, onComplete, onSignOut }: 
                   <h2>
                     {selfServiceIntent && !hasOrganization
                       ? 'Tu prueba gratis ya está activa.'
-                      : 'Tu condominio tiene una base operativa real.'}
+                      : pilotMonths && !hasOrganization
+                        ? 'Tu condominio está listo para el piloto.'
+                        : 'Tu condominio tiene una base operativa real.'}
                   </h2>
                   <p>
                     {selfServiceIntent && !hasOrganization
                       ? `Tu condominio ya está listo para comenzar. Tienes ${trialDays} días para configurar la operación y conocer Habitta; no activamos cobros automáticos.`
-                      : 'Habitta ya conoce su identidad, ubicación y estructura física. Los siguientes módulos se configurarán sobre esa información.'}
+                      : pilotMonths && !hasOrganization
+                        ? `Habitta activará tu ${freePilotLabel(pilotMonths).toLocaleLowerCase('es')}. Mientras tanto puedes continuar con unidades, personas y métodos de cobro. No activamos cobros automáticos.`
+                        : 'Habitta ya conoce su identidad, ubicación y estructura física. Los siguientes módulos se configurarán sobre esa información.'}
                   </p>
                 </div>
 

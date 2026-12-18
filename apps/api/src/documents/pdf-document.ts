@@ -15,6 +15,7 @@ import {
 import { PdfPage, serializePdf, textWidth, wrapText, type PdfFont, type Rgb } from './pdf';
 
 const A4: [number, number] = [595.28, 841.89];
+const LETTER: [number, number] = [612, 792];
 const MARGIN_X = 40;
 const MARGIN_TOP = 40;
 const MARGIN_BOTTOM = 48;
@@ -80,7 +81,8 @@ class Layout {
   readonly contentWidth: number;
 
   constructor(private readonly spec: DocumentSpec) {
-    [this.width, this.height] = spec.orientation === 'landscape' ? [A4[1], A4[0]] : A4;
+    const paper = spec.paper === 'letter' ? LETTER : A4;
+    [this.width, this.height] = spec.orientation === 'landscape' ? [paper[1], paper[0]] : paper;
     this.contentWidth = this.width - 2 * MARGIN_X;
     this.newPage();
   }

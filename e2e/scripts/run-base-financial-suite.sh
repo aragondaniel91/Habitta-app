@@ -99,6 +99,37 @@ status=0
 (cd e2e && npx playwright test --project=financial-chromium tests/financial- --reporter=github,json) || status=$?
 # Skips must be the ones the base suite itself classifies.
 npm --prefix e2e run release-a:check -- baseline "${PLAYWRIGHT_JSON_OUTPUT_FILE}" || status=1
+
+# Rollback rehearsals: this branch's e2e/rollback/*.spec.ts, run AFTER the base suite (and after
+# its checkout was checked) with the base web app and Worker on this schema. Each is copied in as a
+# financial-rollback-* spec so the base config serves it; every test in it must run and pass.
+ROLLBACK_SPECS=("${HEAD_ROOT}"/e2e/rollback/*.spec.ts)
+if [[ -e "${ROLLBACK_SPECS[0]}" ]]; then
+  ROLLBACK_REPORT="${PLAYWRIGHT_JSON_OUTPUT_FILE%.json}-rollback.json"
+  ROLLBACK_FILES=()
+  for spec in "${ROLLBACK_SPECS[@]}"; do
+    target="financial-rollback-$(basename "${spec}")"
+    cp "${spec}" "e2e/tests/${target}"
+    ROLLBACK_FILES+=("tests/${target}")
+  done
+  (cd e2e && PLAYWRIGHT_JSON_OUTPUT_FILE="${ROLLBACK_REPORT}" \
+    npx playwright test --project=financial-chromium "${ROLLBACK_FILES[@]}" --reporter=github,json) || status=$?
+  node --input-type=module - "${ROLLBACK_REPORT}" "${HEAD_ROOT}/e2e/scripts/check-release-a-coverage.mjs" <<'JS' || status=1
+import { readFileSync } from 'node:fs';
+const [report, helper] = process.argv.slice(2);
+const { collectTests } = await import(helper);
+const tests = collectTests(JSON.parse(readFileSync(report, 'utf8'))).filter(({ file }) =>
+  file.startsWith('financial-rollback-'),
+);
+const failed = tests.filter(({ status, last }) => status !== 'expected' || last !== 'passed');
+if (!tests.length || failed.length) {
+  for (const test of failed) console.error(`::error title=Rollback rehearsal::${test.file}: ${test.title} (${test.status}/${test.last})`);
+  if (!tests.length) console.error('::error title=Rollback rehearsal::no rollback test ran');
+  process.exit(1);
+}
+console.log(`::notice title=Rollback rehearsal::${tests.length}/${tests.length} passed with the base web app on this schema`);
+JS
+fi
 # Nothing during the run rebuilt the database from other migrations.
 assert_head_schema 'after the suite'
 exit "${status}"

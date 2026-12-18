@@ -133,7 +133,14 @@ export type PaymentReceipt = {
     condominium: { id: string; name: string };
     unit: { id: string; code: string };
     method: { display_name: string; currency_code: string };
-    payment: { payer: string; amount: string; currency_code: string; date: string };
+    payment: {
+      payer: string;
+      amount: string;
+      currency_code: string;
+      date: string;
+      reference?: string | null;
+      submitted_for_person?: { name: string } | null;
+    };
     approval: { allocations: unknown[]; unapplied_credit: string };
   };
 };

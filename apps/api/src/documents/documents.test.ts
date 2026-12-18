@@ -307,6 +307,76 @@ describe('financial document specs', () => {
     expect(allocations.rows[0]!.cells.item).toBe('Cuota noviembre');
   });
 
+  it('Release F (#639): prints the condominium identity, who registered and approved, on letter paper', async () => {
+    const receipt: ReceiptData = {
+      receipt_number: 'REC-2026-000007',
+      issued_at: '2026-12-17T10:00:00Z',
+      snapshot: {
+        condominium: { name: 'Residencias Ávila' },
+        unit: { code: 'A-1' },
+        method: { display_name: 'Transferencia' },
+        payment: { payer: 'Ana Pérez', amount: '40.00', currency_code: 'USD', date: '2026-12-15' },
+        approval: { allocations: [], unapplied_credit: '40.00' },
+      },
+    };
+    const document = paymentReceiptSpec(
+      receipt,
+      {
+        paymentStatus: 'approved',
+        items: new Map(),
+        actors: { registeredBy: 'Ana Pérez', approvedBy: 'Carlos Revisor' },
+        identity: {
+          legalName: 'Junta de Condominio Ávila',
+          legalId: 'RIF J-00000000-0',
+          address: null,
+        },
+        paper: 'letter',
+      },
+      generatedAt,
+    );
+    expect(document.sections[0]).toEqual({
+      kind: 'fields',
+      items: [
+        { label: 'Razón social', value: 'Junta de Condominio Ávila' },
+        { label: 'Identificación fiscal', value: 'RIF J-00000000-0' },
+      ],
+    });
+    const fields = document.sections[1] as { items: Array<{ label: string; value: string }> };
+    expect(fields.items).toEqual(
+      expect.arrayContaining([
+        { label: 'Registrado por', value: 'Ana Pérez' },
+        { label: 'Aprobado por', value: 'Carlos Revisor' },
+      ]),
+    );
+    expect(document.paper).toBe('letter');
+    const pdf = await renderDocument(document, 'pdf');
+    const text = Buffer.from(pdf.bytes).toString('latin1');
+    expect(text).toContain('/MediaBox [0 0 612 792]');
+  });
+
+  it('keeps A4 and the previous fields when nothing else is known', () => {
+    const document = paymentReceiptSpec(
+      {
+        receipt_number: 'REC-1',
+        issued_at: '2026-12-17T10:00:00Z',
+        snapshot: {
+          condominium: { name: 'Residencias Ávila' },
+          unit: { code: 'A-1' },
+          method: { display_name: 'Efectivo' },
+          payment: { payer: 'Ana', amount: '1.00', currency_code: 'USD', date: '2026-12-15' },
+        },
+      },
+      { paymentStatus: 'approved', items: new Map() },
+      generatedAt,
+    );
+    expect(document.paper).toBe('a4');
+    const labels = (document.sections[0] as { items: Array<{ label: string }> }).items.map(
+      (item) => item.label,
+    );
+    expect(labels).not.toContain('Registrado por');
+    expect(labels[0]).toBe('Recibo');
+  });
+
   it('builds the treasury book with opening and closing balances', () => {
     const document = treasuryLedgerSpec(
       {

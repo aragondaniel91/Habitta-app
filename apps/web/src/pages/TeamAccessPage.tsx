@@ -56,10 +56,67 @@ type TeamData = {
   paymentApprovalPolicy?: PaymentApprovalPolicy | null;
 };
 
+/**
+ * Release F (#640): every sensitive change is confirmed with its effect before it runs — suspend
+ * and remove (as before), and now a role change and granting or withdrawing payment approval.
+ * Authorization is unchanged: the same RPCs decide, including HAB-629.
+ */
 type PendingMemberAction = {
   member: TeamMember;
-  action: 'suspend' | 'remove';
+  action: 'suspend' | 'remove' | 'change_role' | 'grant_approval' | 'revoke_approval';
 } | null;
+
+type PendingDialogCopy = {
+  title: PanelMessageKey;
+  description: PanelMessageKey;
+  confirm: PanelMessageKey;
+  busy: PanelMessageKey;
+  cancel: PanelMessageKey;
+  destructive: boolean;
+};
+
+const MEMBER_DIALOG: Record<NonNullable<PendingMemberAction>['action'], PendingDialogCopy> = {
+  suspend: {
+    title: 'team.dialog.suspendTitle',
+    description: 'team.dialog.suspendDescription',
+    confirm: 'team.dialog.suspend',
+    busy: 'team.dialog.suspending',
+    cancel: 'team.dialog.keep',
+    destructive: true,
+  },
+  remove: {
+    title: 'team.dialog.removeTitle',
+    description: 'team.dialog.removeDescription',
+    confirm: 'team.dialog.remove',
+    busy: 'team.dialog.removing',
+    cancel: 'team.dialog.keep',
+    destructive: true,
+  },
+  change_role: {
+    title: 'team.dialog.roleTitle',
+    description: 'team.dialog.roleDescription',
+    confirm: 'team.dialog.role',
+    busy: 'team.dialog.roleBusy',
+    cancel: 'team.dialog.cancel',
+    destructive: false,
+  },
+  grant_approval: {
+    title: 'team.dialog.grantTitle',
+    description: 'team.dialog.grantDescription',
+    confirm: 'team.dialog.grant',
+    busy: 'team.dialog.grantBusy',
+    cancel: 'team.dialog.cancel',
+    destructive: false,
+  },
+  revoke_approval: {
+    title: 'team.dialog.revokeApprovalTitle',
+    description: 'team.dialog.revokeApprovalDescription',
+    confirm: 'team.dialog.revokeApproval',
+    busy: 'team.dialog.revokeApprovalBusy',
+    cancel: 'team.dialog.cancel',
+    destructive: true,
+  },
+};
 
 function dateInputValue(daysFromNow: number) {
   const date = new Date();
@@ -136,6 +193,7 @@ export function TeamAccessPage({
   const [memberBusyId, setMemberBusyId] = useState('');
   const [memberRoles, setMemberRoles] = useState<Record<string, AdministrativeRole>>({});
   const [pendingMemberAction, setPendingMemberAction] = useState<PendingMemberAction>(null);
+  const [pendingInvitation, setPendingInvitation] = useState<AdminInvitation | null>(null);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [deliveryWarning, setDeliveryWarning] = useState('');
@@ -309,6 +367,7 @@ export function TeamAccessPage({
       await revokeAdminInvitation(invitationId);
       if (!ownsScope(actionScope)) return;
       setMessage(t('team.invitation.revoked'));
+      setPendingInvitation(null);
       await load();
     } catch (failure) {
       if (!ownsScope(actionScope)) return;
@@ -365,6 +424,7 @@ export function TeamAccessPage({
           name: member.full_name ?? member.email,
         }),
       );
+      setPendingMemberAction(null);
       await load();
     } catch (failure) {
       if (!ownsScope(actionScope)) return;
@@ -407,6 +467,30 @@ export function TeamAccessPage({
   const pendingMemberBusy = pendingMemberAction
     ? memberBusyId === pendingMemberAction.member.user_id
     : false;
+  const pendingMemberDialog = pendingMemberAction
+    ? MEMBER_DIALOG[pendingMemberAction.action]
+    : null;
+  const pendingRoleFrom = pendingMemberAction
+    ? administrativeRoleLabel(pendingMemberAction.member.role, language)
+    : '';
+  const pendingRoleTo = pendingMemberAction
+    ? administrativeRoleLabel(
+        memberRoles[pendingMemberAction.member.user_id] ?? pendingMemberAction.member.role,
+        language,
+      )
+    : '';
+  const designatedApprovers = scopedData.members.filter(
+    (member) => member.status === 'active' && member.payment_approval_designated,
+  ).length;
+  const confirmPendingMember = () => {
+    if (!pendingMemberAction) return;
+    const { member, action } = pendingMemberAction;
+    if (action === 'grant_approval' || action === 'revoke_approval') {
+      void toggleDesignation(member);
+      return;
+    }
+    void runMemberAction(member, action);
+  };
 
   return (
     <>
@@ -432,6 +516,11 @@ export function TeamAccessPage({
               <span>
                 <strong>{pendingInvitations}</strong> {t('team.metric.pending')}
               </span>
+              {approvalPolicy?.mode === 'designated_administrators' ? (
+                <span data-approvers>
+                  <strong>{designatedApprovers}</strong> {t('team.metric.approvers')}
+                </span>
+              ) : null}
             </div>
           </div>
         ) : (
@@ -449,6 +538,11 @@ export function TeamAccessPage({
                 <span>
                   <strong>{pendingInvitations}</strong> {t('team.metric.pending')}
                 </span>
+                {approvalPolicy?.mode === 'designated_administrators' ? (
+                  <span data-approvers>
+                    <strong>{designatedApprovers}</strong> {t('team.metric.approvers')}
+                  </span>
+                ) : null}
               </div>
             }
             description={t('team.pageDescription', { condominium: condominiumName })}
@@ -584,10 +678,13 @@ export function TeamAccessPage({
             {approvalPolicyCopy ? (
               <div className="team-payment-approval-policy" role="note">
                 <strong>{approvalPolicyCopy.title}</strong>
-                <p>{approvalPolicyCopy.description}</p>
                 {approvalPolicyCopy.warning ? (
                   <p className="team-member-hint">{approvalPolicyCopy.warning}</p>
                 ) : null}
+                <details>
+                  <summary>{t('team.policy.more')}</summary>
+                  <p>{approvalPolicyCopy.description}</p>
+                </details>
               </div>
             ) : null}
 
@@ -608,6 +705,7 @@ export function TeamAccessPage({
                       className={
                         member.status === 'suspended' ? 'team-member--suspended' : undefined
                       }
+                      data-approver={member.payment_approval_designated || undefined}
                       key={member.user_id}
                     >
                       <span>{(member.full_name ?? member.email).slice(0, 2).toUpperCase()}</span>
@@ -621,50 +719,90 @@ export function TeamAccessPage({
                           {t('team.member.since', { date: formatDate(member.joined_at, locale) })}
                         </small>
                       </div>
-                      <Badge tone={member.status === 'active' ? 'success' : 'warning'}>
-                        {member.status === 'active'
-                          ? t('team.member.active')
-                          : t('team.member.suspended')}
-                      </Badge>
-                      {member.payment_approval_designated ? (
-                        <Badge tone="info">{t('team.member.approves')}</Badge>
-                      ) : null}
+                      <div className="team-member-badges">
+                        <Badge tone={member.status === 'active' ? 'success' : 'warning'}>
+                          {member.status === 'active'
+                            ? t('team.member.active')
+                            : t('team.member.suspended')}
+                        </Badge>
+                        {member.payment_approval_designated ? (
+                          <Badge tone="info">
+                            <CheckCircleIcon size={13} /> {t('team.member.approves')}
+                          </Badge>
+                        ) : null}
+                      </div>
 
                       <div className="team-member-controls">
-                        <Select
-                          aria-label={t('team.member.roleOf', {
-                            name: member.full_name ?? member.email,
-                          })}
-                          className="team-member-role-select"
-                          disabled={busy}
-                          onChange={(event) =>
-                            setMemberRoles((current) => ({
-                              ...current,
-                              [member.user_id]: event.target.value as AdministrativeRole,
-                            }))
-                          }
-                          value={selectedRole}
-                        >
-                          {roleOptions.map((option) => (
-                            <option key={option.value} value={option.value}>
-                              {option.label}
-                            </option>
-                          ))}
-                        </Select>
-
-                        {member.status === 'active' ? (
-                          <>
+                        <div className="team-member-access">
+                          <Select
+                            aria-label={t('team.member.roleOf', {
+                              name: member.full_name ?? member.email,
+                            })}
+                            className="team-member-role-select"
+                            disabled={busy}
+                            onChange={(event) =>
+                              setMemberRoles((current) => ({
+                                ...current,
+                                [member.user_id]: event.target.value as AdministrativeRole,
+                              }))
+                            }
+                            value={selectedRole}
+                          >
+                            {roleOptions.map((option) => (
+                              <option key={option.value} value={option.value}>
+                                {option.label}
+                              </option>
+                            ))}
+                          </Select>
+                          {member.status === 'active' ? (
                             <Button
                               disabled={
                                 busy || selectedRole === member.role || wouldRemoveLastAdministrator
                               }
-                              onClick={() => void runMemberAction(member, 'change_role')}
+                              onClick={() =>
+                                setPendingMemberAction({ member, action: 'change_role' })
+                              }
                               size="sm"
                               type="button"
                               variant="secondary"
                             >
                               {t('team.member.saveRole')}
                             </Button>
+                          ) : null}
+                        </div>
+
+                        {approvalPolicy?.can_designate &&
+                        member.status === 'active' &&
+                        member.role === 'condominium_admin' ? (
+                          <div className="team-member-approval">
+                            <small>
+                              {member.payment_approval_designated
+                                ? t('team.member.approvalOn')
+                                : t('team.member.approvalOff')}
+                            </small>
+                            <Button
+                              disabled={busy}
+                              onClick={() =>
+                                setPendingMemberAction({
+                                  member,
+                                  action: member.payment_approval_designated
+                                    ? 'revoke_approval'
+                                    : 'grant_approval',
+                                })
+                              }
+                              size="sm"
+                              type="button"
+                              variant="secondary"
+                            >
+                              {member.payment_approval_designated
+                                ? t('team.member.revokeApproval')
+                                : t('team.member.grantApproval')}
+                            </Button>
+                          </div>
+                        ) : null}
+
+                        <div className="team-member-danger">
+                          {member.status === 'active' ? (
                             <Button
                               disabled={busy || isLastAdministrator}
                               onClick={() => setPendingMemberAction({ member, action: 'suspend' })}
@@ -674,44 +812,27 @@ export function TeamAccessPage({
                             >
                               {t('team.member.suspend')}
                             </Button>
-                          </>
-                        ) : (
+                          ) : (
+                            <Button
+                              disabled={busy}
+                              onClick={() => void runMemberAction(member, 'reactivate')}
+                              size="sm"
+                              type="button"
+                              variant="secondary"
+                            >
+                              {t('team.member.reactivate')}
+                            </Button>
+                          )}
                           <Button
-                            disabled={busy}
-                            onClick={() => void runMemberAction(member, 'reactivate')}
+                            disabled={busy || isLastAdministrator}
+                            onClick={() => setPendingMemberAction({ member, action: 'remove' })}
                             size="sm"
                             type="button"
-                            variant="secondary"
+                            variant="ghost"
                           >
-                            {t('team.member.reactivate')}
+                            {t('team.member.remove')}
                           </Button>
-                        )}
-
-                        <Button
-                          disabled={busy || isLastAdministrator}
-                          onClick={() => setPendingMemberAction({ member, action: 'remove' })}
-                          size="sm"
-                          type="button"
-                          variant="ghost"
-                        >
-                          {t('team.member.remove')}
-                        </Button>
-
-                        {approvalPolicy?.can_designate &&
-                        member.status === 'active' &&
-                        member.role === 'condominium_admin' ? (
-                          <Button
-                            disabled={busy}
-                            onClick={() => void toggleDesignation(member)}
-                            size="sm"
-                            type="button"
-                            variant="secondary"
-                          >
-                            {member.payment_approval_designated
-                              ? t('team.member.revokeApproval')
-                              : t('team.member.grantApproval')}
-                          </Button>
-                        ) : null}
+                        </div>
                       </div>
 
                       {isLastAdministrator ? (
@@ -770,7 +891,7 @@ export function TeamAccessPage({
                   {invitation.status === 'pending' ? (
                     <Button
                       disabled={revokingId === invitation.id}
-                      onClick={() => void revoke(invitation.id)}
+                      onClick={() => setPendingInvitation(invitation)}
                       size="sm"
                       type="button"
                       variant="ghost"
@@ -793,33 +914,38 @@ export function TeamAccessPage({
         </Surface>
       </div>
 
-      {pendingMemberAction ? (
+      {pendingMemberAction && pendingMemberDialog ? (
         <ConfirmDialog
           busy={pendingMemberBusy}
-          busyLabel={t(
-            pendingMemberAction.action === 'remove'
-              ? 'team.dialog.removing'
-              : 'team.dialog.suspending',
-          )}
-          cancelLabel={t('team.dialog.keep')}
-          confirmLabel={t(
-            pendingMemberAction.action === 'remove' ? 'team.dialog.remove' : 'team.dialog.suspend',
-          )}
-          description={t(
-            pendingMemberAction.action === 'remove'
-              ? 'team.dialog.removeDescription'
-              : 'team.dialog.suspendDescription',
-            { name: pendingMemberName, condominium: condominiumName },
-          )}
+          busyLabel={t(pendingMemberDialog.busy)}
+          cancelLabel={t(pendingMemberDialog.cancel)}
+          confirmLabel={t(pendingMemberDialog.confirm)}
+          description={t(pendingMemberDialog.description, {
+            name: pendingMemberName,
+            condominium: condominiumName,
+            from: pendingRoleFrom,
+            to: pendingRoleTo,
+          })}
+          destructive={pendingMemberDialog.destructive}
           onCancel={() => !pendingMemberBusy && setPendingMemberAction(null)}
-          onConfirm={() =>
-            void runMemberAction(pendingMemberAction.member, pendingMemberAction.action)
-          }
-          title={t(
-            pendingMemberAction.action === 'remove'
-              ? 'team.dialog.removeTitle'
-              : 'team.dialog.suspendTitle',
-          )}
+          onConfirm={confirmPendingMember}
+          title={t(pendingMemberDialog.title)}
+        />
+      ) : null}
+
+      {pendingInvitation ? (
+        <ConfirmDialog
+          busy={revokingId === pendingInvitation.id}
+          busyLabel={t('team.history.revoking')}
+          cancelLabel={t('team.dialog.keepInvitation')}
+          confirmLabel={t('team.dialog.revokeInvitation')}
+          description={t('team.dialog.revokeInvitationDescription', {
+            email: pendingInvitation.email,
+          })}
+          destructive
+          onCancel={() => revokingId !== pendingInvitation.id && setPendingInvitation(null)}
+          onConfirm={() => void revoke(pendingInvitation.id)}
+          title={t('team.dialog.revokeInvitationTitle')}
         />
       ) : null}
     </>

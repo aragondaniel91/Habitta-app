@@ -4,7 +4,11 @@ import { createRoot } from 'react-dom/client';
 import App from './App';
 import { CustomerInvitationExperience } from './components/CustomerInvitationExperience';
 import { ResidentInvitationExperience } from './components/ResidentInvitationExperience';
-import { getMyCustomerOnboardingInvitation } from './lib/customerInvitation';
+import {
+  customerInvitationHandoff,
+  hasInvitationHandoff,
+  getMyCustomerOnboardingInvitation,
+} from './lib/customerInvitation';
 import { installClientObservability } from './lib/client-observability';
 import { installApiTimingConsole } from './lib/api-timing';
 import { supabase } from './supabase';
@@ -87,14 +91,9 @@ function CustomerInvitationEntry({ rawToken }: { rawToken: string }) {
         // commercial authority.
         if (supabase) {
           const invitation = await getMyCustomerOnboardingInvitation();
-          if (invitation?.plan_code && invitation.billing_period) {
-            await supabase.auth.updateUser({
-              data: {
-                habitta_plan_intent: invitation.plan_code,
-                habitta_billing_period_intent: invitation.billing_period,
-                habitta_customer_invitation_id: invitation.id,
-              },
-            });
+          if (hasInvitationHandoff(invitation)) {
+            // Release F: a free pilot clears the plan intent so the wizard never starts a trial.
+            await supabase.auth.updateUser({ data: customerInvitationHandoff(invitation) });
           }
         }
         window.location.replace('/');

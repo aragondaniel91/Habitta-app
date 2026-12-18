@@ -278,3 +278,111 @@
 .team-payment-approval-policy p {
   margin: 0;
 }
+
+/*
+ * Release F (#640): each member reads as identity → status → access → payment approval → risky
+ * actions. Authorized payment approvers stand out, and nothing overlaps or is cut at any width.
+ */
+.team-member-list article[data-approver] {
+  box-shadow: inset 4px 0 0 var(--blue);
+  background: linear-gradient(90deg, var(--blue-soft) 0, var(--surface) 38%);
+}
+
+.team-member-badges {
+  display: flex !important;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.4rem !important;
+}
+
+.team-member-badges .badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  white-space: nowrap;
+}
+
+.team-member-controls {
+  display: grid !important;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.6rem !important;
+  border-top: 1px dashed var(--border);
+  padding-top: 0.75rem;
+}
+
+.team-member-access,
+.team-member-approval,
+.team-member-danger {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.55rem;
+}
+
+.team-member-access .team-member-role-select {
+  flex: 1 1 220px;
+  width: auto;
+  max-width: 320px;
+  min-width: 200px;
+}
+
+.team-member-approval {
+  justify-content: space-between;
+  border-radius: var(--radius-sm);
+  padding: 0.5rem 0.65rem;
+  background: var(--surface-subtle, var(--surface));
+}
+
+.team-member-approval small {
+  flex: 1 1 220px;
+  color: var(--text);
+}
+
+.team-member-danger {
+  justify-content: flex-end;
+}
+
+.team-payment-approval-policy details {
+  margin-top: 2px;
+}
+
+.team-payment-approval-policy summary {
+  width: max-content;
+  cursor: pointer;
+  color: var(--blue);
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.team-payment-approval-policy summary:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.team-payment-approval-policy details p {
+  margin: 6px 0 0;
+}
+
+.team-invitation-list article {
+  gap: 0.5rem 0.85rem;
+  padding: 0.7rem 1rem;
+}
+
+@media (max-width: 620px) {
+  .team-member-badges {
+    grid-column: 1 / -1;
+    justify-content: flex-start;
+  }
+
+  .team-member-access .team-member-role-select {
+    max-width: none;
+    min-width: 0;
+  }
+
+  .team-member-access .button,
+  .team-member-approval .button,
+  .team-member-danger .button {
+    flex: 1 1 140px;
+  }
+}

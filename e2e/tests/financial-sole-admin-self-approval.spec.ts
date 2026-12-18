@@ -223,6 +223,19 @@ test.describe('Pagos — administrador único sin revisor de pagos', () => {
     await expect(receiptField('Registrado por')).toHaveText(soleAdmin.name);
     await expect(receiptField('Aprobado por')).toHaveText(soleAdmin.name);
 
+    // Release F (#639): the receipt's paper copy is the API's PDF, saved from «Guardar PDF»;
+    // the browser's direct printing and the paper selector are no longer offered.
+    await expect(receipt.getByRole('button', { name: 'Imprimir o guardar PDF' })).toHaveCount(0);
+    await expect(receipt.getByLabel('Papel')).toHaveCount(0);
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      receipt.getByRole('button', { name: 'Guardar PDF' }).click(),
+    ]);
+    expect(download.suggestedFilename()).toMatch(/\.pdf$/);
+    const pdf = readFileSync(await download.path()).toString('latin1');
+    expect(pdf.startsWith('%PDF-')).toBe(true);
+    expect(pdf).toMatch(/\/MediaBox \[0 0 612 792\]/);
+
     // Persisted facts: the same user registered and approved, with one ledger credit and receipt.
     const [payment] = await readRows<{
       id: string;

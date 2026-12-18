@@ -311,3 +311,26 @@ await admin('platform_save_legal_document_draft', {
   p_requires_reacceptance: false,
 });
 console.log('Legal: 1 borrador de Términos (no publicado)');
+
+// ---------------------------------------------------------------- Release F: free pilot invitation
+// The Worker sends no email in the preview, and by design (HAB-484) the console never sees the
+// one-time link. To rehearse the pilot onboarding end to end, the kit issues one pilot invitation
+// through the same RPC and writes its link to the preview's own run folder (local data only).
+if (process.env.PREVIEW_APP_URL && process.env.PREVIEW_PILOT_LINK_FILE) {
+  const { writeFileSync } = await import('node:fs');
+  const pilot = await admin('create_customer_invitation_v3', {
+    target_email: 'piloto-administradora@example.invalid',
+    target_plan_code: 'comunidad',
+    target_billing_period: 'monthly',
+    target_reference: 'PILOTO-VISTA-PREVIA',
+    target_notes: 'Invitación sintética de vista previa (Release F).',
+    target_expires_at: new Date(Date.now() + 14 * 86400000).toISOString(),
+    target_commercial_condition: 'free_pilot',
+    target_pilot_months: 3,
+  });
+  const link = `${process.env.PREVIEW_APP_URL.replace(/\/$/, '')}/app/bienvenida?invitacion=${encodeURIComponent(pilot.token)}`;
+  writeFileSync(process.env.PREVIEW_PILOT_LINK_FILE, `${link}\n`, { mode: 0o600 });
+  console.log(
+    'Altas: 1 invitación de piloto gratuito (3 meses); enlace en run/pilot-invitation-link',
+  );
+}

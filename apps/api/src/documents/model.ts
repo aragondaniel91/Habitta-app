@@ -68,6 +68,8 @@ export type DocumentSpec = {
   /** File name without extension; sanitized by the engine. */
   fileBase: string;
   orientation?: 'portrait' | 'landscape';
+  /** Paper for the PDF; A4 unless a document asks for US Letter ("carta"). */
+  paper?: 'a4' | 'letter';
   sections: DocSection[];
   /** Printed under every page's footer line. */
   footerNote?: string;

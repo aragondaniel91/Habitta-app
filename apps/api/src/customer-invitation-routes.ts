@@ -17,6 +17,8 @@ type IssuedInvitation = {
   billing_period: 'monthly' | 'annual';
   expires_at: string;
   token: string;
+  commercial_condition?: 'standard' | 'free_pilot';
+  pilot_months?: number | null;
 };
 
 type CustomerInvitationListItem = {
@@ -36,6 +38,13 @@ type CustomerInvitationListItem = {
   onboarding_organization_id: string | null;
   onboarding_condominium_id: string | null;
   onboarding_completed_at: string | null;
+  commercial_condition: 'standard' | 'free_pilot';
+  pilot_months: number | null;
+  subscription_status: string | null;
+  /** Release F: active, decision_pending (free months over, no decision), converted or closed. */
+  pilot_status: 'active' | 'decision_pending' | 'converted' | 'closed' | null;
+  pilot_ends_on: string | null;
+  pilot_billable_from: string | null;
 };
 
 const issueInputSchema = z.object({
@@ -45,6 +54,10 @@ const issueInputSchema = z.object({
   reference: z.string().trim().min(1).max(120).optional(),
   notes: z.string().trim().min(1).max(500).optional(),
   expiresAt: z.string().datetime().optional(),
+  // Release F: a free pilot (1 to 12 months, monthly, guided onboarding, never billed
+  // automatically). The database re-validates every rule; this only shapes the request.
+  commercialCondition: z.enum(['standard', 'free_pilot']).default('standard'),
+  pilotMonths: z.number().int().min(1).max(12).optional(),
 });
 
 export const customerInvitationRoutes = new Hono<AppEnvironment>();
@@ -104,13 +117,15 @@ customerInvitationRoutes.post('/customer-invitations', async (c) => {
   const parsed = issueInputSchema.safeParse(payload);
   if (!parsed.success) return c.json({ error: parsed.error.flatten() }, 400);
 
-  const rpcResponse = await rpcRequest(c, 'create_customer_invitation_v2', {
+  const rpcResponse = await rpcRequest(c, 'create_customer_invitation_v3', {
     target_email: parsed.data.email.toLowerCase(),
     target_plan_code: parsed.data.planCode,
     target_billing_period: parsed.data.billingPeriod,
     target_reference: parsed.data.reference ?? null,
     target_notes: parsed.data.notes ?? null,
     target_expires_at: parsed.data.expiresAt ?? null,
+    target_commercial_condition: parsed.data.commercialCondition,
+    target_pilot_months: parsed.data.pilotMonths ?? null,
   });
 
   const rpcData = (await rpcResponse.json().catch(() => null)) as
@@ -136,6 +151,16 @@ customerInvitationRoutes.post('/customer-invitations', async (c) => {
     if (message.includes('public plan not found')) {
       return c.json(
         { error: 'invalid_plan', publicMessage: 'Selecciona un plan vigente del catálogo.' },
+        422,
+      );
+    }
+    if (message.includes('pilot months') || message.includes('free pilot is billed monthly')) {
+      return c.json(
+        {
+          error: 'invalid_pilot',
+          publicMessage:
+            'Un piloto gratuito dura de 1 a 12 meses y usa facturación mensual al terminar.',
+        },
         422,
       );
     }
@@ -165,12 +190,20 @@ customerInvitationRoutes.post('/customer-invitations', async (c) => {
   const acceptUrl = `${appBaseUrl}/app/bienvenida?invitacion=${encodeURIComponent(invitation.token)}`;
   const notificationEnvironment = resolveNotificationsEnvironment(c.env);
   const periodLabel = invitation.billing_period === 'annual' ? 'anual' : 'mensual';
+  const pilotMonths =
+    invitation.commercial_condition === 'free_pilot' && invitation.pilot_months
+      ? invitation.pilot_months
+      : null;
+  const pilotLine = pilotMonths
+    ? `Piloto gratuito de ${pilotMonths} ${pilotMonths === 1 ? 'mes' : 'meses'}, sin cobros automáticos.`
+    : null;
 
   const subject = 'Tu invitación a Habitta';
   const text = [
     'Habitta te invitó a configurar tu espacio de administración.',
     '',
     `Plan seleccionado: ${invitation.plan_code} · facturación ${periodLabel}.`,
+    ...(pilotLine ? [pilotLine] : []),
     'No se realizará ningún cargo al abrir este enlace.',
     '',
     'Crea o inicia sesión con tu cuenta y completa los datos de tu primer condominio:',
@@ -189,6 +222,7 @@ customerInvitationRoutes.post('/customer-invitations', async (c) => {
   const html = [
     '<p>Habitta te invitó a configurar tu espacio de administración.</p>',
     `<p><strong>Plan seleccionado:</strong> ${escape(invitation.plan_code)} · facturación ${escape(periodLabel)}.</p>`,
+    pilotLine ? `<p><strong>${escape(pilotLine)}</strong></p>` : '',
     '<p>No se realizará ningún cargo al abrir este enlace.</p>',
     '<p>Crea o inicia sesión con tu cuenta y completa los datos de tu primer condominio:</p>',
     `<p><a href="${escape(acceptUrl)}">Comenzar en Habitta</a></p>`,

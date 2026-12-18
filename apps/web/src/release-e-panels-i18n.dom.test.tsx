@@ -436,6 +436,16 @@ describe('Release E — administration panels in English', () => {
       (node) => node.textContent === 'Save role' && !node.disabled,
     )!;
     await click(save);
+    // Release F (#640): a role change is confirmed first, and the confirmation is in English too.
+    const confirm = page.querySelector<HTMLElement>('[role="dialog"], [role="alertdialog"]')!;
+    expect(confirm.textContent).toContain(
+      'Alex Owner will go from Condominium administrator to Accounting in Alpha Towers.',
+    );
+    await click(
+      [...confirm.querySelectorAll<HTMLButtonElement>('button')].find(
+        (node) => node.textContent === 'Change role',
+      )!,
+    );
     expect(page.textContent).toContain(
       'The condominium must keep at least one active administrator.',
     );

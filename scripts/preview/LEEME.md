@@ -75,6 +75,7 @@ Las imágenes subidas solo se aceptan con `PREVIEW_HOST=localhost` (túnel SSH):
 
 Si el candidato incluye BDR (`supabase/migrations/*_bdr_data_export_backup_recovery.sql`):
 
+- **Piloto gratuito (Release F):** la carga deja en **Super Admin > Altas** una invitación de piloto gratuito de 3 meses para `piloto-administradora@example.invalid`. Como el Worker no envía correo y la consola nunca ve el enlace de un solo uso (HAB-484), el enlace queda en `run/pilot-invitation-link` (permisos 600). Ábrelo en una ventana privada, regístrate con ese correo (Mailpit captura la confirmación) y completa el asistente; después, en Altas, usa «Iniciar piloto».
 - **Exportaciones de clientes:** entra a la Web App como el administrador del fixture y abre **Configuración > Respaldo y exportación de datos**. Al pedir una exportación queda «En cola». El Worker local la genera en el minuto siguiente: la vista previa llama a su tarea programada al arrancar y cada 60 s (`/cdn-cgi/handler/scheduled`, solo en local; cada llamada queda en `logs/scheduler.log`). Los archivos van al R2 simulado del Worker local, nunca a Cloudflare.
 - **Super Admin > Respaldo y recuperación** muestra evidencia **sintética**:
   - Dos respaldos de base de datos exitosos y un fallo anterior.

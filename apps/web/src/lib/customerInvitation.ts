@@ -10,9 +10,14 @@ export type CustomerInvitationPreview = {
   email?: string;
   plan_code?: string;
   billing_period?: SelfServiceBillingPeriod;
+  commercial_condition?: CustomerCommercialCondition;
+  pilot_months?: number | null;
   expires_at?: string;
   onboarding_completed?: boolean;
 };
+
+/** Release F: 'free_pilot' is activated by Habitta without a self-service trial or any charge. */
+export type CustomerCommercialCondition = 'standard' | 'free_pilot';
 
 export type CustomerOnboardingInvitation = {
   found: boolean;
@@ -20,6 +25,8 @@ export type CustomerOnboardingInvitation = {
   email?: string;
   plan_code?: string;
   billing_period?: SelfServiceBillingPeriod;
+  commercial_condition?: CustomerCommercialCondition;
+  pilot_months?: number | null;
   accepted_at?: string;
 };
 
@@ -92,6 +99,61 @@ export function invitationTrialIntent(
   if (!invitation?.billing_period) return null;
   if (invitation.plan_code !== 'esencial' && invitation.plan_code !== 'comunidad') return null;
   return { planCode: invitation.plan_code, billingPeriod: invitation.billing_period };
+}
+
+/** Months of a free pilot, or null for a standard invitation. */
+export function freePilotMonths(
+  invitation: Pick<CustomerInvitationPreview, 'commercial_condition' | 'pilot_months'> | null,
+): number | null {
+  if (invitation?.commercial_condition !== 'free_pilot') return null;
+  const months = Number(invitation.pilot_months);
+  return Number.isInteger(months) && months >= 1 && months <= 12 ? months : null;
+}
+
+export function freePilotLabel(months: number) {
+  return `Piloto gratuito de ${months} ${months === 1 ? 'mes' : 'meses'}`;
+}
+
+/**
+ * The handoff written to the user's own metadata after acceptance. A free pilot clears the plan
+ * intent, so the onboarding wizard creates the workspace on the guided path and never starts the
+ * self-service trial. Presentation only: Postgres enforces the plan and the activation.
+ */
+export function customerInvitationHandoff(invitation: CustomerOnboardingInvitation) {
+  const months = freePilotMonths(invitation);
+  if (months) {
+    return {
+      habitta_plan_intent: null,
+      habitta_billing_period_intent: null,
+      habitta_customer_invitation_id: invitation.id,
+      habitta_free_pilot_months: months,
+    };
+  }
+  return {
+    habitta_plan_intent: invitation.plan_code,
+    habitta_billing_period_intent: invitation.billing_period,
+    habitta_customer_invitation_id: invitation.id,
+    habitta_free_pilot_months: null,
+  };
+}
+
+/**
+ * Whether the accepted invitation carries a commercial context to hand off to the wizard: a plan
+ * with its billing period, or a free pilot. A pilot comes without a billing period (so a web app
+ * earlier than Release F never turns it into a trial intent), but it still has to be handed off.
+ */
+export function hasInvitationHandoff(
+  invitation: CustomerOnboardingInvitation | null,
+): invitation is CustomerOnboardingInvitation {
+  return Boolean(
+    invitation?.plan_code && (invitation.billing_period || freePilotMonths(invitation)),
+  );
+}
+
+/** Pilot months recorded at acceptance, read back by the onboarding wizard. */
+export function freePilotMonthsFromMetadata(metadata: Record<string, unknown> | null | undefined) {
+  const months = Number(metadata?.habitta_free_pilot_months);
+  return Number.isInteger(months) && months >= 1 && months <= 12 ? months : null;
 }
 
 export function customerPlanLabel(planCode?: string | null) {

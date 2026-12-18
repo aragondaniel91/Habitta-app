@@ -1623,19 +1623,51 @@ app.get('/v1/condominiums/:id/payments/:paymentId/receipt/export', async (c) => 
   if (!format) return c.json({ error: 'invalid_format' }, 400);
   const id = uuidSchema.parse(c.req.param('id'));
   const paymentId = uuidSchema.parse(c.req.param('paymentId'));
-  const [receipts, payments] = await Promise.all([
+  // Release F (#639): paper size for the PDF ("carta" is the usual size in Venezuela).
+  const paper = c.req.query('paper') === 'letter' ? 'letter' : 'a4';
+  const [receipts, payments, condominiums] = await Promise.all([
     rest(
       c,
       `payment_receipts?payment_id=eq.${paymentId}&condominium_id=eq.${id}&select=receipt_number,issued_at,snapshot`,
     ),
-    rest(c, `payments?id=eq.${paymentId}&condominium_id=eq.${id}&select=status`),
+    rest(
+      c,
+      `payments?id=eq.${paymentId}&condominium_id=eq.${id}&select=id,status,submitted_by_user_id,approved_by`,
+    ),
+    rest(
+      c,
+      `condominiums?id=eq.${id}&select=legal_name,legal_id_type,legal_id_number,address_line1,city,state_region`,
+    ),
   ]);
   if (!receipts.ok) return c.json({ error: 'Request failed' }, receipts.status === 403 ? 403 : 404);
   const receipt = ((await receipts.json()) as ReceiptData[])[0];
   if (!receipt) return c.json({ error: 'Receipt not found' }, 404);
-  const status = payments.ok
-    ? (((await payments.json()) as Array<{ status?: string }>)[0]?.status ?? null)
-    : null;
+  type ReceiptPaymentRow = {
+    id?: string;
+    status?: string;
+    submitted_by_user_id?: string | null;
+    approved_by?: string | null;
+    actor_names?: Record<string, string>;
+  };
+  const paymentRows = payments.ok ? ((await payments.json()) as ReceiptPaymentRow[]) : [];
+  // Same narrow lookup the payment list uses: only names of actors recorded on this payment.
+  const [named] = (await attachPaymentActorNames(id, paymentRows, (name, payload) =>
+    rpc(c, name, payload),
+  )) as ReceiptPaymentRow[];
+  const status = named?.status ?? null;
+  const actorName = (userId?: string | null) =>
+    userId ? (named?.actor_names?.[userId] ?? null) : null;
+  const profile = condominiums.ok
+    ? ((await condominiums.json()) as Array<Record<string, string | null>>)[0]
+    : undefined;
+  const legalId =
+    profile?.legal_id_number && profile.legal_id_type
+      ? `${profile.legal_id_type} ${profile.legal_id_number}`
+      : (profile?.legal_id_number ?? null);
+  const address =
+    [profile?.address_line1, profile?.city, profile?.state_region]
+      .filter((part) => typeof part === 'string' && part.trim())
+      .join(', ') || null;
   const itemIds = [
     ...new Set(
       (receipt.snapshot.approval?.allocations ?? []).map((item) => item.receivable_item_id),
@@ -1656,7 +1688,20 @@ app.get('/v1/condominiums/:id/payments/:paymentId/receipt/export', async (c) => 
         items.set(item.id, item);
   }
   return documentResponse(
-    paymentReceiptSpec(receipt, { paymentStatus: status, items }, new Date()),
+    paymentReceiptSpec(
+      receipt,
+      {
+        paymentStatus: status,
+        items,
+        actors: {
+          registeredBy: actorName(named?.submitted_by_user_id),
+          approvedBy: actorName(named?.approved_by),
+        },
+        identity: { legalName: profile?.legal_name ?? null, legalId, address },
+        paper,
+      },
+      new Date(),
+    ),
     format,
   );
 });
