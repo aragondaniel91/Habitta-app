@@ -144,6 +144,42 @@ role. It never receives `service_role`, and no policy has an exception for it. S
 `REQUIRE_SURVIVOR_PLATFORM_ADMIN=true` on the production run so that the reset refuses to start
 unless the Master Admin is already registered there.
 
+### Deletion authority: owner or Super Admin (2026-12-19)
+
+The reset deletes each condominium through the product's own purge, never by emptying tables. Who
+asks for that purge is `DELETION_AUTHORITY`:
+
+- `owner` (default): `POST /v1/condominiums/:id/danger-zone/delete`, with `OWNER_CREDENTIALS_FILE`
+  holding one owner session per organization.
+- `platform`: `POST /v1/platform/condominiums/:id/delete`, which calls
+  `platform_request_condominium_deletion`. `PLATFORM_ADMIN_SESSION_FILE` (mode 0600) holds one
+  session: the Master Admin's own, obtained by signing in normally. Nobody is impersonated and no
+  owner credential is needed. The script refuses to start unless that session belongs to an
+  allowlisted platform admin whose access works through RLS, and in production unless Supabase
+  Auth validates it. Each deletion writes a `tenant.condominium_deleted` Super Admin audit event.
+
+Both entry points share `habitta_internal.purge_condominium_for_deletion`. That shared function
+keeps the append-only triggers enabled, records the deletion job and returns the R2 key manifest.
+The Worker deletes exactly those keys from the private bucket and closes the job with the same
+session. Data export history goes with its condominium. Export files still held by a job are
+queued for R2 deletion by the export cleanup.
+
+The CI rehearsal and the restore drill run with `DELETION_AUTHORITY=platform`.
+
+The script stops in preflight, before any write, when:
+
+- a SaaS invoice is tied to a condominium or a subscription. Billing records are immutable and can
+  be deleted only with their organization, so such an invoice would stop that condominium's purge
+  halfway. The guard is not relaxed by the reset; resolving it is a separate decision.
+
+It reports, and keeps by design:
+
+- `platform_admin_audit_events`;
+- `legal_acceptances`, whose account link is cleared;
+- `platform_backup_runs`.
+
+It cannot reach R2 objects that no database row references.
+
 ## Incident recovery procedure
 
 For a real production database-loss incident:

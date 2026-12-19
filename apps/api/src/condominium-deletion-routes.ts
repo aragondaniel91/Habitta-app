@@ -81,9 +81,15 @@ const loadRetryKeys = async (c: AppContext, jobId: string) => {
   return Array.isArray(value) ? value : null;
 };
 
-export const condominiumDeletionRoutes = new Hono<AppEnvironment>();
+/**
+ * The deletion flow shared by both entry points: the RPC authorizes and purges in one transaction,
+ * then the Worker deletes exactly the R2 keys the purge reported and records the cleanup with the
+ * same session. Only the RPC differs: the organization owner's danger zone, or the platform admin's
+ * own entry point (HAB-418), each with its own authorization in the database.
+ */
+type DeletionRpc = 'request_condominium_deletion' | 'platform_request_condominium_deletion';
 
-condominiumDeletionRoutes.post('/:id/danger-zone/delete', async (c) => {
+const deleteCondominium = (deletionRpc: DeletionRpc) => async (c: AppContext) => {
   const condominiumId = uuid.safeParse(c.req.param('id'));
   if (!condominiumId.success) return c.json({ error: 'Invalid condominium identifier' }, 400);
 
@@ -96,7 +102,7 @@ condominiumDeletionRoutes.post('/:id/danger-zone/delete', async (c) => {
   const input = deletionSchema.safeParse(rawBody);
   if (!input.success) return c.json({ error: input.error.flatten() }, 400);
 
-  const response = await rpc(c, 'request_condominium_deletion', {
+  const response = await rpc(c, deletionRpc, {
     target_condominium_id: condominiumId.data,
     confirmation_value: input.data.confirmation,
   });
@@ -136,7 +142,22 @@ condominiumDeletionRoutes.post('/:id/danger-zone/delete', async (c) => {
       502,
     );
   }
-});
+};
+
+export const condominiumDeletionRoutes = new Hono<AppEnvironment>();
+
+condominiumDeletionRoutes.post(
+  '/:id/danger-zone/delete',
+  deleteCondominium('request_condominium_deletion'),
+);
+
+/** Mounted under /v1/platform: the Super Admin deletes a test tenant signed in as itself. */
+export const platformCondominiumDeletionRoutes = new Hono<AppEnvironment>();
+
+platformCondominiumDeletionRoutes.post(
+  '/condominiums/:id/delete',
+  deleteCondominium('platform_request_condominium_deletion'),
+);
 
 condominiumDeletionRoutes.post('/deletion-jobs/:jobId/retry-storage-cleanup', async (c) => {
   const jobId = uuid.safeParse(c.req.param('jobId'));

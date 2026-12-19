@@ -120,11 +120,24 @@ jobs:
           set -euo pipefail
           supabase db start
           if [ "$REHEARSE_RESET" = 'true' ]; then
-            # The backup restores the historical RPC definition. Capture the reviewed
-            # checkout's definition before importing the backup, for HAB-418 only.
+            # The backup may restore historical deletion functions. Capture the reviewed checkout's
+            # definitions before importing the backup, for HAB-418 only: the shared tenant purge and
+            # both entry points (owner danger zone and Super Admin), with the reviewed grants.
             psql 'postgresql://postgres:postgres@127.0.0.1:54322/postgres' -XqAt -v ON_ERROR_STOP=1 \
-              -c "select pg_get_functiondef('public.request_condominium_deletion(uuid,text)'::regprocedure) || ';'" \
+              -c "select string_agg(pg_get_functiondef(f::regprocedure) || ';', E'\n' order by n)
+                    from unnest(array[
+                      'habitta_internal.purge_condominium_for_deletion(uuid,uuid,text,uuid)',
+                      'public.request_condominium_deletion(uuid,text)',
+                      'public.platform_request_condominium_deletion(uuid,text)'
+                    ]) with ordinality as t(f, n)" \
               > .restore/reset-purge-rpc.sql
+            cat >> .restore/reset-purge-rpc.sql <<'SQL'
+          revoke all on function habitta_internal.purge_condominium_for_deletion(uuid, uuid, text, uuid) from public, anon, authenticated;
+          revoke execute on function public.request_condominium_deletion(uuid, text) from public, anon;
+          grant execute on function public.request_condominium_deletion(uuid, text) to authenticated;
+          revoke all on function public.platform_request_condominium_deletion(uuid, text) from public, anon;
+          grant execute on function public.platform_request_condominium_deletion(uuid, text) to authenticated;
+          SQL
             test -s .restore/reset-purge-rpc.sql
           fi
       - name: Prepare clean restore target
@@ -440,10 +453,12 @@ jobs:
           printf '%s\n' "$SURVIVOR" > "$REPORTS/survivors.txt"
           # The Master Admin must already be a platform admin in production and keep that access after
           # the reset; the rehearsal refuses to proceed otherwise (founder decision, 29-oct).
-          export SURVIVOR_ALLOWLIST="$REPORTS/survivors.txt" REHEARSAL=true REPORT_DIR="$REPORTS" REQUIRE_SURVIVOR_PLATFORM_ADMIN=true
+          # HAB-418 (2026-12-19): rehearse the procedure production will run, the Super Admin's own
+          # deletion entry point (DELETION_AUTHORITY=platform), as the Master Admin itself.
+          export SURVIVOR_ALLOWLIST="$REPORTS/survivors.txt" REHEARSAL=true REPORT_DIR="$REPORTS" REQUIRE_SURVIVOR_PLATFORM_ADMIN=true DELETION_AUTHORITY=platform
           # Counts and check results only; never the frozen plan, which lists people.
           public_view() {
-            grep -E '^  (condominiums|organizations|customer invitations|profiles to delete|auth users|  to delete|  to survive|subscriptions|subscription terms|units|unit owners|receivable items|payments|deletion jobs already|  condominiums with live email|  deliveries|  distinct recipient|  of those|survivor |tenants deleted|R2 objects|auth accounts|new deletion jobs|inventory fingerprint)|\[(ok|FAIL|note)\]|^ABORT|All verifications passed' \
+            grep -E '^  (condominiums|organizations|customer invitations|profiles to delete|auth users|  to delete|  to survive|subscriptions|subscription terms|units|unit owners|receivable items|payments|deletion jobs already|  SaaS |  free pilots|  support requests|  data export jobs|  Super Admin audit|  legal acceptances|  condominiums with live email|  deliveries|  distinct recipient|  of those|deletion authority|survivor |tenants deleted|R2 objects|auth accounts|new deletion jobs|inventory fingerprint)|\[(ok|FAIL|note)\]|^ABORT|All verifications passed' \
               | grep -v 'tombstone for ' || true
           }
           bash scripts/pre-launch-production-reset.sh > "$REPORTS/inventory.log" 2>&1

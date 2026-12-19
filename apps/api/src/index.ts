@@ -41,6 +41,7 @@ import {
 } from '@habitta/validation';
 import { adminInvitationRoutes } from './admin-invitations';
 import { customerInvitationRoutes } from './customer-invitation-routes';
+import { platformCondominiumDeletionRoutes } from './condominium-deletion-routes';
 import { operationsRoutes } from './operations-routes';
 import { importRoutes } from './import-routes';
 import { privateDocumentRoutes } from './private-document-routes';
@@ -107,6 +108,7 @@ app.route('/v1/condominiums', adminInvitationRoutes);
 app.route('/v1/platform', customerInvitationRoutes);
 app.route('/v1/platform', platformUserRoutes);
 app.route('/v1/platform', recoveryObjectRoutes);
+app.route('/v1/platform', platformCondominiumDeletionRoutes);
 app.route('/v1/legal', legalRoutes);
 app.route('/v1/condominiums', operationsRoutes);
 app.route('/v1/condominiums', importRoutes);
