@@ -147,7 +147,8 @@ jobs:
           set -euo pipefail
           psql -X -q -v ON_ERROR_STOP=1 -f scripts/release/reset-rehearsal-fixture.sql > /dev/null
           printf '7e570000-0000-0000-0000-0000000000a1\n' > "$RUNNER_TEMP/survivors.txt"
-          export SURVIVOR_ALLOWLIST="$RUNNER_TEMP/survivors.txt" REHEARSAL=true REQUIRE_SURVIVOR_PLATFORM_ADMIN=true REPORT_DIR="$RUNNER_TEMP/reset-report"
+          # HAB-418 (2026-12-19): the procedure production will run, the Super Admin's own entry point.
+          export SURVIVOR_ALLOWLIST="$RUNNER_TEMP/survivors.txt" REHEARSAL=true REQUIRE_SURVIVOR_PLATFORM_ADMIN=true REPORT_DIR="$RUNNER_TEMP/reset-report" DELETION_AUTHORITY=platform
           FINGERPRINT="$(bash scripts/pre-launch-production-reset.sh | sed -n 's/^  inventory fingerprint  //p')"
           test -n "$FINGERPRINT"
           REHEARSAL_EXECUTE=true EXPECTED_INVENTORY_FINGERPRINT="$FINGERPRINT" \

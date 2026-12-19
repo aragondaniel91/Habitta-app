@@ -246,6 +246,7 @@ insert into hab571_sd_registry (proname, overloads, anon_allowed, category, reas
   ('platform_extend_free_pilot', 1, false, 'gate', 'habitta_internal.require_platform_admin() raises for non platform admins (Release F)'),
   ('platform_convert_free_pilot', 1, false, 'gate', 'habitta_internal.require_platform_admin() raises for non platform admins (Release F)'),
   ('platform_close_free_pilot', 1, false, 'gate', 'habitta_internal.require_platform_admin() raises for non platform admins (Release F)'),
+  ('platform_request_condominium_deletion', 1, false, 'gate', 'habitta_internal.require_platform_admin() raises for non platform admins; typed confirmation; audited (HAB-418)'),
   ('platform_list_commercial_offers', 1, false, 'gate', 'raises or denies before acting unless the caller is authorized (IF ... THEN RAISE)'),
   ('platform_reactivate_subscription', 1, false, 'gate', 'hab424_require_platform_admin() raises for non platform admins'),
   ('platform_request_subscription_cancellation', 1, false, 'gate', 'hab424_require_platform_admin() raises for non platform admins'),

@@ -1,7 +1,7 @@
 begin;
 
 create extension if not exists pgtap with schema extensions;
-select plan(16);
+select plan(17);
 
 select has_schema('habitta_internal', 'tenant purge authorization lives outside the public API schema');
 select has_table(
@@ -43,21 +43,28 @@ select ok(
 
 select ok(
   position(
-    'disable trigger' in lower(pg_get_functiondef('public.request_condominium_deletion(uuid,text)'::regprocedure))
+    'disable trigger' in lower(pg_get_functiondef('public.request_condominium_deletion(uuid,text)'::regprocedure)
+      || pg_get_functiondef('public.platform_request_condominium_deletion(uuid,text)'::regprocedure)
+      || pg_get_functiondef('habitta_internal.purge_condominium_for_deletion(uuid,uuid,text,uuid)'::regprocedure))
   ) = 0,
   'runtime deletion no longer disables USER triggers'
 );
 select ok(
   position(
-    'enable trigger' in lower(pg_get_functiondef('public.request_condominium_deletion(uuid,text)'::regprocedure))
+    'enable trigger' in lower(pg_get_functiondef('public.request_condominium_deletion(uuid,text)'::regprocedure)
+      || pg_get_functiondef('public.platform_request_condominium_deletion(uuid,text)'::regprocedure)
+      || pg_get_functiondef('habitta_internal.purge_condominium_for_deletion(uuid,uuid,text,uuid)'::regprocedure))
   ) = 0,
   'runtime deletion no longer toggles USER triggers back on'
 );
 select ok(
   position(
     'for update of c' in lower(pg_get_functiondef('public.request_condominium_deletion(uuid,text)'::regprocedure))
+  ) > 0
+  and position(
+    'for update of c' in lower(pg_get_functiondef('public.platform_request_condominium_deletion(uuid,text)'::regprocedure))
   ) > 0,
-  'deletion locks only the target condominium row against same-tenant races'
+  'deletion locks only the target condominium row against same-tenant races (owner and platform entry points)'
 );
 
 select is(
@@ -157,9 +164,16 @@ select is(
   'no purge authorization exists at rest'
 );
 
+-- HAB-418 (2026-12-19): the purge body lives in habitta_internal.purge_condominium_for_deletion;
+-- both entry points authorize first and then delegate to it.
 select ok(
-  position('condominium_id = target_condominium_id' in pg_get_functiondef('public.request_condominium_deletion(uuid,text)'::regprocedure)) > 0,
+  position('condominium_id = target_condominium_id' in pg_get_functiondef('habitta_internal.purge_condominium_for_deletion(uuid,uuid,text,uuid)'::regprocedure)) > 0,
   'dynamic purge deletes remain tenant-filtered'
+);
+select ok(
+  position('habitta_internal.purge_condominium_for_deletion(' in pg_get_functiondef('public.request_condominium_deletion(uuid,text)'::regprocedure)) > 0
+  and position('habitta_internal.purge_condominium_for_deletion(' in pg_get_functiondef('public.platform_request_condominium_deletion(uuid,text)'::regprocedure)) > 0,
+  'both deletion entry points delegate to the same tenant purge'
 );
 
 select * from finish();

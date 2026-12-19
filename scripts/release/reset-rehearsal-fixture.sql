@@ -87,3 +87,31 @@ insert into public.customer_invitations (
   '7e571000-0000-0000-0000-000000000001', '7e572000-0000-0000-0000-000000000001',
   now(), '{}'::jsonb
 );
+
+-- HAB-418 (2026-12-19): the commercial records production holds since the 12-04 drill. A subscription
+-- with a free pilot (Release F), support with a message, an export with a stored file and its
+-- history (which used to abort the purge), and an organization-level SaaS invoice issued by the
+-- platform admin, with its Super Admin audit event. No invoice is tied to a condominium: that case
+-- stops the reset in its preflight, and is covered by hab418_platform_tenant_deletion.sql.
+insert into public.subscriptions(id, condominium_id, status, commercial_status)
+select '7e577000-0000-0000-0000-000000000001', '7e572000-0000-0000-0000-000000000001', 'active', 'confirmed'
+ where not exists (select 1 from public.subscriptions where condominium_id = '7e572000-0000-0000-0000-000000000001');
+insert into public.subscription_pilots(subscription_id, condominium_id, initial_months, starts_on, ends_on)
+select s.id, s.condominium_id, 3, current_date, current_date + 90
+  from public.subscriptions s where s.condominium_id = '7e572000-0000-0000-0000-000000000001';
+insert into public.support_requests(source, category, subject, description, organization_id, condominium_id, requester_user_id) values
+  ('app', 'technical', 'Rehearsal support', 'Synthetic support request', '7e571000-0000-0000-0000-000000000001',
+   '7e572000-0000-0000-0000-000000000001', '7e570000-0000-0000-0000-000000000001');
+insert into public.support_request_messages(request_id, author_kind, body)
+select id, 'customer', 'Synthetic message' from public.support_requests where subject = 'Rehearsal support';
+insert into public.data_export_jobs(id, condominium_id, origin, scope, modules, formats, include_files, status, object_key, sha256, expires_at) values
+  ('7e578000-0000-0000-0000-000000000001', '7e572000-0000-0000-0000-000000000002', 'manual', 'full', array['payments'], array['xlsx'], false,
+   'succeeded', 'exports/rehearsal/condo-b.zip', repeat('c', 64), now() + interval '1 day');
+insert into public.data_export_events(condominium_id, job_id, event_type) values
+  ('7e572000-0000-0000-0000-000000000002', '7e578000-0000-0000-0000-000000000001', 'requested');
+set role authenticated;
+select set_config('request.jwt.claims', json_build_object('sub', '7e570000-0000-0000-0000-0000000000a1', 'role', 'authenticated')::text, false);
+select public.platform_issue_saas_invoice('7e571000-0000-0000-0000-000000000002', null,
+  'Rehearsal organization service', current_date, current_date + 30, 'USD', 15);
+reset role;
+select set_config('request.jwt.claims', '', false);

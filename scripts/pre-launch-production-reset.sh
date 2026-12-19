@@ -42,6 +42,13 @@
 #       EXPECTED_INVENTORY_FINGERPRINT=<64 hex chars from the dry run> ... \
 #       ./scripts/pre-launch-production-reset.sh
 #
+#   Deletion authority (HAB-418, 2026-12-19). DELETION_AUTHORITY=owner (default) deletes each
+#   condominium through its owner's danger zone, with one owner credential per organization.
+#   DELETION_AUTHORITY=platform deletes them through the Super Admin's own entry point
+#   (POST /v1/platform/condominiums/:id/delete -> platform_request_condominium_deletion), signed in
+#   as an allowlisted platform admin: no owner credential, nobody impersonated, the same purge and
+#   the same R2 cleanup, one audit event per condominium.
+#
 # --------------------------------------------------------------------------------------------
 # Secrets
 #
@@ -53,7 +60,8 @@
 #   PGHOST PGPORT PGUSER PGPASSWORD PGDATABASE   the production database
 #   EXPECTED_PROJECT_REF                          kgsfaahixbcwcmykmhat for production
 #   HABITTA_API_BASE_URL                          the production worker
-#   OWNER_CREDENTIALS_FILE                        organization id -> owner JWT, mode 0600
+#   OWNER_CREDENTIALS_FILE                        organization id -> owner JWT, mode 0600 (owner)
+#   PLATFORM_ADMIN_SESSION_FILE                   the Super Admin's own session JWT, mode 0600 (platform)
 #   SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY       Auth Admin API, for deleting accounts
 #   SURVIVOR_ALLOWLIST                            path to the allowlist file, never committed
 #
@@ -72,6 +80,8 @@ CONFIRM="${CONFIRM:-}"
 SURVIVOR_ALLOWLIST="${SURVIVOR_ALLOWLIST:-}"
 EXPECTED_PROJECT_REF="${EXPECTED_PROJECT_REF:-}"
 OWNER_CREDENTIALS_FILE="${OWNER_CREDENTIALS_FILE:-}"
+DELETION_AUTHORITY="${DELETION_AUTHORITY:-owner}"
+PLATFORM_ADMIN_SESSION_FILE="${PLATFORM_ADMIN_SESSION_FILE:-}"
 EXPECTED_MAIN_SHA="${EXPECTED_MAIN_SHA:-}"
 EXPECTED_BACKUP_KEY="${EXPECTED_BACKUP_KEY:-}"
 EXPECTED_DRILL_RUN_ID="${EXPECTED_DRILL_RUN_ID:-}"
@@ -172,11 +182,15 @@ id_array() {
   if [ -z "$ids" ]; then printf "array[]::uuid[]"; else printf "array[%s]::uuid[]" "$ids"; fi
 }
 
+# Mode bits of a credential file, or empty when they cannot be read.
+file_mode() { stat -c '%a' "$1" 2>/dev/null || stat -f '%Lp' "$1" 2>/dev/null || echo ''; }
+
 mkdir -p "$REPORT_DIR"
 record "Habitta Pre-Launch Production Reset"
 record "started_at            $STARTED_AT"
 record "dry_run               $DRY_RUN"
 record "rehearsal             $REHEARSAL"
+record "deletion_authority    $DELETION_AUTHORITY"
 
 # --------------------------------------------------------------------------------- phase 0
 
@@ -213,10 +227,17 @@ if ! q 'select 1' >/dev/null 2>&1; then
 fi
 check 'database reachable' ok
 
+case "$DELETION_AUTHORITY" in
+  owner) credential_setting='OWNER_CREDENTIALS_FILE' ;;
+  platform) credential_setting='PLATFORM_ADMIN_SESSION_FILE' ;;
+  *) abort "DELETION_AUTHORITY must be owner or platform, not '$DELETION_AUTHORITY'." ;;
+esac
+both "  deletion authority    $DELETION_AUTHORITY"
+
 if [ "$REHEARSAL" = 'true' ]; then
   note 'rehearsal mode - production identity, backup and drill checks are skipped'
 else
-  for required in HABITTA_API_BASE_URL OWNER_CREDENTIALS_FILE SUPABASE_URL SUPABASE_SERVICE_ROLE_KEY EXPECTED_PROJECT_REF; do
+  for required in HABITTA_API_BASE_URL "$credential_setting" SUPABASE_URL SUPABASE_SERVICE_ROLE_KEY EXPECTED_PROJECT_REF; do
     if [ -n "${!required:-}" ]; then check "$required is set" ok; else check "$required is set" fail 'required'; fi
   done
 
@@ -374,6 +395,19 @@ for survivor in "${survivors[@]}"; do
   fi
 done
 
+# ------------------------------------------------- what would stop the purge halfway through
+# Tenants are deleted one by one. A blocker found at the third condominium leaves production half
+# reset, so every known blocker is looked for here, before the first write.
+#
+# SaaS billing records are immutable and may be deleted only together with their organization
+# (habitta_internal.saas_billing_immutable). An invoice issued for a condominium, or for one of its
+# subscriptions, therefore stops that condominium's purge. This script does not relax that guard;
+# resolving it is a separate, explicit decision.
+condo_invoices="$(q 'select count(*) from public.saas_invoices
+                     where condominium_id is not null or subscription_id is not null')"
+check 'no SaaS invoice is tied to a condominium or subscription' "$(ok_if "$condo_invoices")" \
+  "$condo_invoices invoice(s) would stop the purge: billing records go only with their organization"
+
 if [ "$failures" -gt 0 ]; then
   abort "$failures preflight check(s) failed. Nothing was written."
 fi
@@ -475,6 +509,17 @@ both "  receivable items      $(q 'select count(*) from public.receivable_items'
 both "  payments              $(q 'select count(*) from public.payments')"
 both "  deletion jobs already $jobs_baseline"
 both ''
+both '  Commercial records (go with their condominium or organization):'
+both "    SaaS invoices, condominium or subscription  $(q 'select count(*) from public.saas_invoices where condominium_id is not null or subscription_id is not null')"
+both "    SaaS invoices, organization level           $(q 'select count(*) from public.saas_invoices where condominium_id is null and subscription_id is null')"
+both "    SaaS payments received                      $(q 'select count(*) from public.saas_payments_received')"
+both "    free pilots                                 $(q 'select count(*) from public.subscription_pilots')"
+both "    support requests                            $(q 'select count(*) from public.support_requests')"
+both "    data export jobs holding a file             $(q "select count(*) from public.data_export_jobs where object_key is not null or pending_object_key is not null")"
+both '  Kept by design (append-only evidence; they lose the link to deleted accounts and organizations):'
+both "    Super Admin audit events                    $(q 'select count(*) from public.platform_admin_audit_events')"
+both "    legal acceptances                           $(q 'select count(*) from public.legal_acceptances')"
+both ''
 both '  Notifications (test tenants must not mail real addresses during or after the reset):'
 both "    condominiums with live email     $(q 'select count(*) from public.condominium_notification_settings where live_email_enabled')"
 both "    deliveries waiting to send       $(q "select count(*) from public.notification_deliveries where status in ('pending','retry','queued','processing')")"
@@ -491,7 +536,7 @@ both "    of those, not a reserved test domain $(q "select count(distinct recipi
 # production half reset.
 declare -A owner_token=()
 
-if [ "$REHEARSAL" != 'true' ] || [ -n "$OWNER_CREDENTIALS_FILE" ]; then
+if [ "$DELETION_AUTHORITY" = 'owner' ] && { [ "$REHEARSAL" != 'true' ] || [ -n "$OWNER_CREDENTIALS_FILE" ]; }; then
   if [ -z "$OWNER_CREDENTIALS_FILE" ] || [ ! -f "$OWNER_CREDENTIALS_FILE" ]; then
     abort 'OWNER_CREDENTIALS_FILE must point at a file mapping organization ids to owner tokens.'
   fi
@@ -638,6 +683,68 @@ ACLPS
   fi
 fi
 
+# ------------------------------------------- platform authority: one session, the Super Admin's own
+# The account behind the session must be on the allowlist and be a platform admin whose access
+# works as itself, through RLS. It is the account the reset keeps, deleting tenants it does not
+# own through the entry point made for that, with every deletion in the Super Admin audit.
+platform_actor=''
+platform_token=''
+if [ "$DELETION_AUTHORITY" = 'platform' ]; then
+  both ''
+  both '  Platform deletion authority:'
+  if [ "$REHEARSAL" = 'true' ] && [ -z "$PLATFORM_ADMIN_SESSION_FILE" ]; then
+    # The rehearsal has no Auth server: the allowlisted platform admin acts as itself in the RPC.
+    for survivor in "${survivors[@]}"; do
+      if [ "$(q "select count(*) from public.platform_admins where user_id = '$survivor'")" -eq 1 ]; then
+        platform_actor="$survivor"; break
+      fi
+    done
+    if [ -n "$platform_actor" ]; then
+      check 'platform deletion authority is an allowlisted platform admin' ok "${platform_actor:0:8}... (rehearsal)"
+    else
+      check 'platform deletion authority is an allowlisted platform admin' fail 'no allowlisted platform admin'
+    fi
+  else
+    if [ -z "$PLATFORM_ADMIN_SESSION_FILE" ] || [ ! -f "$PLATFORM_ADMIN_SESSION_FILE" ]; then
+      abort 'PLATFORM_ADMIN_SESSION_FILE must point at a file holding the Super Admin session.'
+    fi
+    perms="$(file_mode "$PLATFORM_ADMIN_SESSION_FILE")"
+    [ -n "$perms" ] || abort 'Cannot read the mode of PLATFORM_ADMIN_SESSION_FILE.'
+    if [ $(( 8#$perms & 8#077 )) -ne 0 ]; then
+      abort "PLATFORM_ADMIN_SESSION_FILE is readable by group or others (mode $perms). Use chmod 600."
+    fi
+    check 'platform session file is private' ok "mode $perms"
+    platform_token="$(grep -v '^#' "$PLATFORM_ADMIN_SESSION_FILE" | tr -d '[:space:]')"
+    [ -n "$platform_token" ] || abort 'PLATFORM_ADMIN_SESSION_FILE is empty.'
+    platform_actor="$(jwt_subject "$platform_token")"
+    on_list=no
+    for survivor in "${survivors[@]}"; do [ "$survivor" = "$platform_actor" ] && on_list=yes; done
+    if [ -n "$platform_actor" ] && [ "$on_list" = yes ] \
+       && [ "$(admin_access_as "$platform_actor")" = 'yes' ]; then
+      if [ "$REHEARSAL" = 'true' ]; then
+        check 'platform session belongs to an allowlisted platform admin' ok 'not validated remotely (rehearsal)'
+      else
+        # The signature counts in production: an expired or forged session fails here, not midway.
+        probe="$(api_call GET "$SUPABASE_URL/auth/v1/user" \
+          "Authorization: Bearer $platform_token" "apikey: $SUPABASE_SERVICE_ROLE_KEY" || true)"
+        probe_status="$(printf '%s' "$probe" | tail -n1)"
+        probe_sub="$(printf '%s' "$probe" | sed '$d' | grep -oE '"id":"[^"]*"' | head -n1 | sed 's/.*:"//; s/"$//' || true)"
+        if [ "$probe_status" = '200' ] && [ "$probe_sub" = "$platform_actor" ]; then
+          check 'platform session belongs to an allowlisted platform admin' ok 'valid, as itself, through RLS'
+        else
+          check 'platform session belongs to an allowlisted platform admin' fail "the API rejected it (HTTP $probe_status)"
+        fi
+      fi
+    else
+      check 'platform session belongs to an allowlisted platform admin' fail \
+        'the account behind this session is not an allowlisted platform admin with working access'
+    fi
+  fi
+  if [ "$failures" -gt 0 ]; then
+    abort "$failures platform authority check(s) failed. Nothing was written."
+  fi
+fi
+
 heading "Phase 1 - the frozen plan"
 
 both ''
@@ -758,9 +865,15 @@ fi
 heading "Phase 2 - deleting tenants through the official flow"
 
 both ''
-both '  Each condominium goes through POST /v1/condominiums/:id/danger-zone/delete, the path the'
-both '  product itself uses. The append-only triggers stay enabled, a deletion job is recorded, and'
-both '  the worker removes exactly the R2 keys the purge reports. No table is emptied by hand.'
+if [ "$DELETION_AUTHORITY" = 'platform' ]; then
+  both '  Each condominium goes through POST /v1/platform/condominiums/:id/delete, the Super Admin'
+  both "  entry point, as the allowlisted platform admin itself, into the product's own purge: the"
+else
+  both '  Each condominium goes through POST /v1/condominiums/:id/danger-zone/delete, the path the'
+  both '  product itself uses. In the purge the'
+fi
+both '  append-only triggers stay enabled, a deletion job is recorded, and the worker removes'
+both '  exactly the R2 keys the purge reports. No table is emptied by hand.'
 
 deleted_tenants=0
 deleted_objects=0
@@ -775,7 +888,19 @@ for frozen_row in "${frozen_condominiums[@]}"; do
   both ''
   both "  deleting $condo_name ($condo_id)"
 
-  if [ "$REHEARSAL_EXECUTE" = 'true' ]; then
+  if [ "$REHEARSAL_EXECUTE" = 'true' ] && [ "$DELETION_AUTHORITY" = 'platform' ]; then
+    # The platform entry point as the allowlisted platform admin itself: the same RPC the Worker
+    # route calls in production, with its own authorization; R2 is untouched (there is none here).
+    objects="$(psql -X -qAt -v ON_ERROR_STOP=1 <<SQL | tail -n1
+select set_config('request.jwt.claims',
+  json_build_object('sub','$platform_actor','role','authenticated')::text, false);
+set role authenticated;
+select storage_object_count from public.platform_request_condominium_deletion(
+  '$condo_id', 'ELIMINAR ' || (select name from public.condominiums where id = '$condo_id'));
+SQL
+)"
+    both "    deleted (rehearsal, platform), manifest reported ${objects:-0} object(s)"
+  elif [ "$REHEARSAL_EXECUTE" = 'true' ]; then
     # Same RPC, same authorization, different transport. The rehearsal cannot reach the worker, so
     # it calls request_condominium_deletion as the organization owner the RPC requires. It does not
     # weaken or skip that check, and R2 is untouched because there is no R2 here.
@@ -804,12 +929,18 @@ SQL
     # The credential for this condominium's own organization, taken from the frozen row. Falling
     # back to another organization's token would be asking the API to enforce what this script was
     # supposed to have established.
-    condo_token="${owner_token[$condo_org]:-}"
+    if [ "$DELETION_AUTHORITY" = 'platform' ]; then
+      condo_token="$platform_token"
+      deletion_url="$HABITTA_API_BASE_URL/v1/platform/condominiums/$condo_id/delete"
+    else
+      condo_token="${owner_token[$condo_org]:-}"
+      deletion_url="$HABITTA_API_BASE_URL/v1/condominiums/$condo_id/danger-zone/delete"
+    fi
     if [ -z "$condo_token" ]; then
-      abort "No owner credential for organization $condo_org. Stopping with the remaining tenants untouched."
+      abort "No deletion credential for organization $condo_org. Stopping with the remaining tenants untouched."
     fi
 
-    response="$(api_call POST "$HABITTA_API_BASE_URL/v1/condominiums/$condo_id/danger-zone/delete" \
+    response="$(api_call POST "$deletion_url" \
       "Authorization: Bearer $condo_token" \
       'Content-Type: application/json' "$WORK/body.json" || true)"
     status="$(printf '%s' "$response" | tail -n1)"
@@ -943,6 +1074,12 @@ verify_zero 'frozen profiles'       "select count(*) from public.profiles where 
 verify_zero 'notification deliveries' 'select count(*) from public.notification_deliveries'
 verify_zero 'notification events'   'select count(*) from public.notification_events'
 verify_zero 'in-app notifications'  'select count(*) from public.notifications'
+verify_zero 'SaaS invoices'         'select count(*) from public.saas_invoices'
+verify_zero 'free pilots'           'select count(*) from public.subscription_pilots'
+verify_zero 'support requests'      'select count(*) from public.support_requests'
+verify_zero 'data export jobs'      'select count(*) from public.data_export_jobs'
+verify_zero 'data export events'    'select count(*) from public.data_export_events'
+note "export files queued for R2 deletion by the Worker's export cleanup: $(q 'select count(*) from habitta_internal.data_export_orphan_objects')"
 
 both ''
 both '  The surviving accounts:'

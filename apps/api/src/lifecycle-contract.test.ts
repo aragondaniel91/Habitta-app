@@ -97,6 +97,8 @@ const ACTION_SUFFIXES = [
   'dismiss',
   'decision',
   'decline',
+  // HAB-418: the Super Admin deletes a test tenant; the danger zone's platform counterpart, not a create.
+  'delete',
   'download',
   'expenses',
   'export',
